@@ -73,7 +73,7 @@ def add_calibration_subparser(subparsers: argparse._SubParsersAction):
     add_fit_sidewall_subparser(commands)
     add_fit_fringe_subparser(commands)
     candidate = commands.add_parser(
-        'export-candidate', help='Export a replayed calibration candidate for review',
+        'export-candidate', help='Export a replayed rectangle fit and compare holdouts with KPEX/2.5D',
         formatter_class=RichHelpFormatter, allow_abbrev=False)
     candidate.add_argument('--base-catalog', type=Path, required=True, metavar='PATH',
                            help='Technology catalog used to prepare the nominal cases')

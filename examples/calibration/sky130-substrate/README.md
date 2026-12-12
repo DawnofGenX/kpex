@@ -142,3 +142,12 @@ default and adds an opt-in `calibration-rectangle-candidate` scenario. The
 values in aF/µm² and aF/µm, and the evidence digests. Both decisions write a
 review bundle. Use the report's decision before extracting with the review
 scenario.
+
+For each validation rectangle, `holdout_comparisons` records both directions
+of the plate–substrate coupling from the primary solver matrix alongside the
+nominal and review `KPEX/2.5D` predictions. The extractor uses the drawn
+rectangle, study grid, fringe scale mode and technology side halo. It omits
+the finite-pattern offset. Check the extraction residuals independently of
+the fit decision, including for a retained row. See the [comparison
+conventions](../sky130-overlap/README.md#comparing-held-out-rectangles) for
+signs, resolution and numerical sensitivity.

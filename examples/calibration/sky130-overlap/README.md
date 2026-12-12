@@ -248,3 +248,27 @@ the technology selections and the fit, study and qualification digests. The
 committed [eight-rectangle evidence](eight-rectangle-study.md) supports
 historical fit replay from native CSVs. Export requires the complete study
 archive referenced in those records.
+
+## Comparing held-out rectangles
+
+For every validation rectangle, `export-candidate` builds the aligned plates
+on the preparation grid and runs the production `KPEX/2.5D` extractor in
+`CC` mode with both catalogs. It uses the study's fringe scale mode and
+technology side halo. The report's `holdout_comparisons` include the plate
+pair and both couplings to the substrate.
+
+Each circuit coupling is compared separately with the negative off-diagonal
+of the primary native Maxwell matrix in each direction. The row identifies
+the charge conductor. Residuals are prediction minus solver coupling in F.
+A missing circuit branch contributes zero. The `below_resolution` flag marks
+solver values at or below the study's absolute floor in magnitude.
+
+For directions tracked during qualification, `maximum_refinement_change_f`
+is the largest absolute change over the last two steps of each refinement
+axis. It measures observed sensitivity. `numerical_allowance_f` gives the
+qualification threshold. Both fields are absent for untracked directions.
+
+The fit decision and `residual_budget_f` concern the fitted finite rectangles.
+The production model omits the fit's nuisance terms, so an accepted fit can
+still have large extraction residuals. Review these separately before adopting
+a coefficient. If extraction fails, the command publishes no review bundle.

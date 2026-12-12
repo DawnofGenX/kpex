@@ -24,6 +24,7 @@ syntax = "proto3";
 package kpex.calibration;
 
 import "kpex/calibration/coefficients.proto";
+import "kpex/calibration/production_comparison.proto";
 import "kpex/tech/tech_selection.proto";
 
 // A review bundle records the exact table row to apply or retain after
@@ -50,6 +51,9 @@ message CalibrationRectangleCandidateReport {
     Decision decision = 130;
     // Replayed fit diagnostics explaining a decision to retain the base values.
     repeated string retention_reasons = 140;
+    // The residual budget above is a comparison threshold for each direction.
+    // These predictions never determine the fit decision.
+    repeated CalibrationRectangleComparison holdout_comparisons = 150;
 }
 
 message RectangleCapacitanceCoefficients {

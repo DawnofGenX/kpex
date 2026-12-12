@@ -188,6 +188,44 @@ class KLayoutExtractionContext:
                                                                                        init=False, repr=False)
 
     @classmethod
+    def from_isolated_plates(cls, tech: TechInfo, dbu: float,
+                             plates: Mapping[NetName, Tuple[LVSLayerName, kdb.Polygon, kdb.Point]]
+                             ) -> KLayoutExtractionContext:
+        """Build a flat extraction context for one isolated conductor per drawing layer.
+
+        The probe inside each polygon identifies its net and the corresponding port.
+        The supplied layers are the computed layers that an LVS deck would provide.
+        """
+        layout = kdb.Layout()
+        layout.dbu = dbu
+        top = layout.create_cell('plates')
+        drawings = {}
+        for net_name, (layer, shape, _) in plates.items():
+            pair = tech.gds_pair_for_computed_layer_name.get(layer)
+            if pair is None:
+                raise LVSDBError(f"Unknown computed layer '{layer}' for plate '{net_name}'")
+            drawing = layout.layer(*pair)
+            if drawing in drawings:
+                raise LVSDBError(f"Plates require distinct drawing layers, repeated {pair}")
+            drawings[drawing] = layer
+            top.shapes(drawing).insert(shape)
+
+        lvsdb = kdb.LayoutVsSchematic(kdb.RecursiveShapeIterator(layout, top, []))
+        conductors = {}
+        for drawing, layer in drawings.items():
+            conductor = lvsdb.make_polygon_layer(drawing, layer)
+            lvsdb.connect(conductor)
+            conductors[layer] = conductor
+        lvsdb.extract_netlist()
+        for name, (layer, _, probe) in plates.items():
+            net = lvsdb.probe_net(conductors[layer], probe)
+            if net is None:
+                raise LVSDBError(f"Cannot locate plate '{name}' on '{layer}' at {probe}")
+            net.name = name
+            net.circuit().connect_pin(net.circuit().create_pin(name), net)
+        return cls.prepare_extraction(lvsdb, top.name, tech, blackbox_devices=False)
+
+    @classmethod
     def prepare_extraction(cls,
                            lvsdb: kdb.LayoutToNetlist,
                            top_cell: str,

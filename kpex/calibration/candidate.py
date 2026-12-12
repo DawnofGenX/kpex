@@ -34,6 +34,7 @@ from ..common.artifacts import artifact_path, read_message, sha256_file, validat
 from ..tech_catalog import ResolvedTechnology, load_technology_catalog, read_catalog_component
 from ..tech_info import TechInfo
 from .coefficient_bindings import read_targets, validate_coefficient_rows
+from .production_comparison import compare_rectangles
 from .rectangle_replay import replay_rectangle_fit
 from .rectangle_report import RectangleFitFamily, RectangleReport
 from .validation import CalibrationError
@@ -87,6 +88,10 @@ def export_rectangle_candidate(base_catalog_path: Path, fit_path: Path, study_pa
         candidate = load_technology_catalog(catalog_path, scenario_id=_CANDIDATE_ID)
         report.candidate.CopyFrom(candidate.selection.to_proto())
         report.candidate.catalog_path = str(bundle / catalog_name)
+        report.holdout_comparisons.extend(compare_rectangles(
+            evidence, fit.target, TechInfo(base.tech, None, base.selection),
+            TechInfo(candidate.tech, None, candidate.selection), Path(temp),
+        ))
         write_message(staging / report_name, report)
         verified.verify_unchanged()
         output_dir.mkdir()

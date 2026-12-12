@@ -23,6 +23,7 @@
 #
 
 from dataclasses import dataclass
+import math
 from pathlib import Path
 from shutil import copytree
 from typing import List, Optional, Tuple
@@ -40,7 +41,7 @@ from kpex.pdk_config import PDK
 from kpex.tech_catalog import load_technology_catalog
 from kpex.tech_info import TechInfo
 from kpex_protobuf.kpex.calibration.candidate_pb2 import CalibrationRectangleCandidateReport
-from kpex_protobuf.kpex.calibration.coefficients_pb2 import LayerProfileBinding
+from kpex_protobuf.kpex.calibration.coefficients_pb2 import HALO_NORMALIZED, UNSCALED, LayerProfileBinding
 from kpex_protobuf.kpex.calibration.overlap_fit_pb2 import CalibrationOverlapFitReport
 from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationQualificationStudy
 from kpex_protobuf.kpex.calibration.substrate_fit_pb2 import CalibrationSubstrateFitReport
@@ -71,7 +72,7 @@ class RectangleEvidence:
 
 
 def _make_rectangle_evidence(root: Path, family: RectangleFitFamily, catalog_path: Path, *,
-                             holdout_offset_f: float = 0) -> RectangleEvidence:
+                             holdout_offset_f: float = 0, track_substrate: bool = True) -> RectangleEvidence:
     nominal = TechInfo.from_catalog(str(catalog_path), None)
     if family == RectangleFitFamily.OVERLAP:
         specification, matrices = overlap_patterns_and_coupling(holdout_offset_f)
@@ -82,7 +83,7 @@ def _make_rectangle_evidence(root: Path, family: RectangleFitFamily, catalog_pat
             pattern.parallel_plates.lower_layer = 'met1'
             pattern.parallel_plates.upper_layer = 'met2'
         conductor_labels = ('g1_B', 'g2_subs', 'g3_A')
-        pairs = (('A', 'B'), ('A', 'subs'), ('B', 'subs'))
+        pairs = (('A', 'B'), ('A', 'subs'), ('B', 'subs')) if track_substrate else (('A', 'B'),)
     else:
         specification, matrices = substrate_patterns_and_coupling(holdout_offset_f)
         target = specification.targets[0].substrate
@@ -91,6 +92,8 @@ def _make_rectangle_evidence(root: Path, family: RectangleFitFamily, catalog_pat
             pattern.substrate.layer = 'met1'
         conductor_labels = ('g1_subs', 'g2_A')
         pairs = (('A', 'subs'),)
+    if holdout_offset_f:
+        specification.fringe_scale_mode = UNSCALED
     specification.grid_um = '0.0001'
     with pytest.MonkeyPatch.context() as monkeypatch:
         mock_solver(monkeypatch, matrices, conductor_labels=conductor_labels)
@@ -139,7 +142,7 @@ def area_only_overlap_evidence(tmp_path_factory: pytest.TempPathFactory) -> Rect
             row.capacitance = 0
     catalog_path = root / 'technology/catalog.pb.json'
     write_test_catalog(baseline.tech, catalog_path)
-    return _make_rectangle_evidence(root, RectangleFitFamily.OVERLAP, catalog_path)
+    return _make_rectangle_evidence(root, RectangleFitFamily.OVERLAP, catalog_path, track_substrate=False)
 
 
 @pytest.fixture
@@ -191,6 +194,44 @@ def test_rectangle_report_preserves_explicit_zero_coefficients(tmp_path: Path):
     assert not restored.candidate_coefficients.substrate.HasField('area_capacitance_af_per_um2')
 
 
+def test_overlap_holdout_compares_all_directed_pairs_in_production(review_bundle: Path):
+    report = read_message(review_bundle / 'rectangle-candidate.pb.json', CalibrationRectangleCandidateReport())
+    holdout, = report.holdout_comparisons
+    assert (holdout.case_id, holdout.width_um, holdout.length_um) == ('held_out', 3, 6)
+    assert holdout.technology_side_halo_um == 8
+    assert holdout.fringe_scale_mode == HALO_NORMALIZED
+    assert len(holdout.couplings) == 6
+
+    # The aligned top plate is shielded over its area. Each plate still has
+    # substrate fringe along its four edges. Both production scenarios use
+    # the nominal perimeter rows, independent of the fitted overlap term.
+    pairs = {(item.entry.charge_conductor_id, item.entry.excitation_conductor_id): item
+             for item in holdout.couplings}
+    for wire, predicted_af in [('A', 26.009 * 18 + 36.253 * 18), ('B', 32.926 * 18)]:
+        for direction in [(wire, 'subs'), ('subs', wire)]:
+            item = pairs[direction]
+            assert item.solver_coupling_f == approx(2e-15)
+            assert item.base_coupling_f == approx(predicted_af * 1e-18)
+            assert item.candidate_coupling_f == item.base_coupling_f
+            assert item.HasField('maximum_refinement_change_f') and item.maximum_refinement_change_f == 0
+            assert item.numerical_allowance_f == approx(2e-18)
+
+    # The synthetic reference has a small directed mismatch and a finite
+    # perimeter and constant. The accepted area fit maps neither into CC.
+    for direction, solver_af in [(('A', 'B'), 2120.0), (('B', 'A'), 2119.9)]:
+        item = pairs[direction]
+        assert item.solver_coupling_f == approx(solver_af * 1e-18)
+        assert item.base_coupling_f == approx(147.57 * 18e-18)
+        assert item.candidate_coupling_f == approx(100 * 18e-18)
+        assert item.base_residual_f == approx((147.57 * 18 - solver_af) * 1e-18)
+        assert item.candidate_residual_f == approx((100 * 18 - solver_af) * 1e-18)
+        assert abs(item.candidate_residual_f) > report.residual_budget_f
+        # Subtracting two ~2 fF references loses about three decimal digits.
+        assert item.maximum_refinement_change_f == approx(1.5e-18, rel=1e-12)
+        assert item.numerical_allowance_f == approx(2e-18)
+        assert not item.below_resolution
+
+
 def test_export_accepts_last_bit_residual_roundoff(overlap_evidence: RectangleEvidence, tmp_path: Path):
     fit = read_message(overlap_evidence.fit, CalibrationOverlapFitReport())
     fit.fit.validation_samples[0].residual_f += 1e-30
@@ -209,6 +250,16 @@ def test_replayed_overlap_candidate_reaches_extraction(area_only_overlap_evidenc
     review_bundle = destination / 'review'
     catalog = review_bundle / 'catalog.pb.json'
     report = read_message(review_bundle / 'rectangle-candidate.pb.json', CalibrationRectangleCandidateReport())
+    # The top plate is fully shielded with zero perimeter coefficient.
+    holdout, = report.holdout_comparisons
+    upper_substrate, = (item for item in holdout.couplings
+                        if (item.entry.charge_conductor_id, item.entry.excitation_conductor_id) == ('B', 'subs'))
+    assert upper_substrate.HasField('candidate_coupling_f') and upper_substrate.candidate_coupling_f == 0
+    # Its solver value is available even though neither substrate direction
+    # was tracked during this overlap-only qualification.
+    assert upper_substrate.solver_coupling_f == approx(2e-15)
+    assert not upper_substrate.HasField('maximum_refinement_change_f')
+    assert not upper_substrate.HasField('numerical_allowance_f')
     layout = PDKTestConfig(PDKName.SKY130A).gds_path('test_patterns', 'nwell_met1_met2_plates.gds.gz')
     for scenario_id, expected_f in [('nominal', 2.36112e-15), (report.candidate.scenario_id, 1.6e-15)]:
         spice = tmp_path / f'{scenario_id}.spice'
@@ -236,6 +287,15 @@ def test_export_retry_preserves_existing_bundle(overlap_evidence: RectangleEvide
     code, output = overlap_evidence.export(review_bundle.parent)
     assert code != 0 and 'already exists' in output
     assert sha256_file(report_path) == digest
+
+
+def test_extraction_failure_leaves_no_partial_comparison(overlap_evidence: RectangleEvidence, tmp_path: Path):
+    destination = tmp_path / 'export'
+    with patch('kpex.calibration.production_comparison.RCX25Extractor.extract',
+               side_effect=RuntimeError('extraction failed')):
+        code, output = overlap_evidence.export(destination)
+    assert code != 0 and 'held_out' in output and 'extraction failed' in output
+    assert not destination.exists()
 
 
 def test_publication_failure_leaves_no_bundle(overlap_evidence: RectangleEvidence, tmp_path: Path):
@@ -337,6 +397,27 @@ def test_substrate_export_records_and_applies_only_the_replayed_decision(
     candidate = load_technology_catalog(bundle / 'catalog.pb.json', report.candidate.scenario_id)
     row, = (row for row in candidate.tech.process_parasitics.capacitance.substrates if row.layer_name == 'met1')
     values = report.candidate_coefficients.substrate
+
+    holdout, = report.holdout_comparisons
+    assert holdout.case_id == 'held_out'
+    assert len(holdout.couplings) == 2
+    assert holdout.fringe_scale_mode == (HALO_NORMALIZED if applied else UNSCALED)
+    # The unscaled study integrates the substrate fringe only out to the 8 µm halo.
+    fraction = 1.0 if applied else 2 / math.pi * math.atan(0.02 * 26.009 * 8)
+    for item in holdout.couplings:
+        assert {item.entry.charge_conductor_id, item.entry.excitation_conductor_id} == {'A', 'subs'}
+        assert item.base_coupling_f == approx((26.009 * 18 + 36.253 * 18 * fraction) * 1e-18)
+        expected = (100 * 18 + 20 * 18) * 1e-18 if applied else item.base_coupling_f
+        assert item.candidate_coupling_f == approx(expected)
+        # Subtracting two ~2 fF references loses about three decimal digits.
+        assert item.maximum_refinement_change_f == approx(1.5e-18, rel=1e-12)
+        # Native excitation rows contain explicit substrate coupling. The
+        # wire diagonal includes exterior charge and would give 9 fF.
+        reference_af = 2120.0 if applied else 2140.0
+        if item.entry.charge_conductor_id == 'subs':
+            reference_af -= 0.1
+        assert item.solver_coupling_f == approx(reference_af * 1e-18)
+        assert item.candidate_residual_f == item.candidate_coupling_f - item.solver_coupling_f
 
     assert report.target == fit.target
     assert report.candidate == candidate.selection.to_proto()

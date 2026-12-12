@@ -61,25 +61,10 @@ def extract_two_plates(tech: TechInfo, shapes: Tuple[kdb.Polygon, kdb.Polygon],
                        probes: Tuple[kdb.Point, kdb.Point], report_path: Path, *,
                        scale_ratio_to_fit_halo: bool, marker: Optional[kdb.Box] = None
                        ) -> Tuple[Dict[NetCoupleKey, float], str]:
-    layout = kdb.Layout()
-    layout.dbu = 0.001
-    top = layout.create_cell('plates')
-    drawings = [layout.layer(*tech.gds_pair(layer)) for layer in ('met1', 'met2')]
-    for drawing, shape in zip(drawings, shapes):
-        top.shapes(drawing).insert(shape)
-
-    lvsdb = kdb.LayoutVsSchematic(kdb.RecursiveShapeIterator(layout, top, []))
-    conductors = [lvsdb.make_polygon_layer(drawing, name)
-                  for drawing, name in zip(drawings, ('met1_con', 'met2_con'))]
-    for conductor in conductors:
-        lvsdb.connect(conductor)
-    lvsdb.extract_netlist()
-    for conductor, point, name in zip(conductors, probes, ('A', 'B')):
-        net = lvsdb.probe_net(conductor, point)
-        net.name = name
-        net.circuit().connect_pin(net.circuit().create_pin(name), net)
-
-    context = KLayoutExtractionContext.prepare_extraction(lvsdb, top.name, tech, blackbox_devices=False)
+    context = KLayoutExtractionContext.from_isolated_plates(tech, 0.001, {
+        'A': ('met1_con', shapes[0], probes[0]),
+        'B': ('met2_con', shapes[1], probes[1]),
+    })
     exclusions = None
     if marker is not None:
         exclusions = Exclusions.from_region(kdb.Region(marker), substrate_layer_name=tech.internal_substrate_layer_name)
