@@ -43,6 +43,11 @@ surface-placement probes per rectangle are additional diagnostics.
 
 ## Wide-plate study
 
+**Hold the wide-plate sweep.** The order-three [coarse pilot](wide-pilot.md)
+reached the working-set stop on the smallest rectangle. The same mesh
+completed at order two. Check refinement at a feasible order under the
+same guard before expanding the study.
+
 The [wide-plate workflow](workflow-wide-palace.pb.json) repeats the same
 eleven settings on eight larger rectangles. Keep its fit separate from the
 narrow rectangles. The [earlier study](study-report.md#model-and-applicability)

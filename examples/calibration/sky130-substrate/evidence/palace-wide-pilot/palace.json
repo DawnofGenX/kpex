@@ -1,0 +1,13 @@
+{
+  "GitTag": "v0.19.0-541-gbe4b5d36",
+  "Problem": {
+    "DegreesOfFreedom": 626559,
+    "MPISize": 1,
+    "MeshElements": 133608,
+    "MultigridDegreesOfFreedom": [
+      24920,
+      189236,
+      626559
+    ]
+  }
+}

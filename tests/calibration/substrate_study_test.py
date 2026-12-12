@@ -28,6 +28,7 @@ from pathlib import Path
 
 import pytest
 
+from kpex.calibration.qualification import charge_rows
 from kpex.common.artifacts import read_message, sha256_file
 from kpex_protobuf.kpex.calibration.coefficients_pb2 import SubstrateTarget
 from kpex_protobuf.kpex.calibration.patterns_pb2 import TRAINING, VALIDATION
@@ -37,17 +38,49 @@ from kpex_protobuf.kpex.calibration.qualification_pb2 import (
 )
 from kpex_protobuf.kpex.calibration.substrate_fit_pb2 import CalibrationSubstrateFitReport
 from kpex_protobuf.kpex.calibration.workflow_pb2 import CalibrationWorkflowSpecification
-from tests.common.calibration_palace_evidence import PalaceRectangleEvidence
+from tests.common.calibration_palace_evidence import PalaceRectangleEvidence, read_palace_matrices
 from tests.common.numeric_assertions import approx
+
+
+ROOT = Path(__file__).resolve().parents[2] / 'examples/calibration/sky130-substrate'
+
+
+def _check_evidence_digests(root: Path):
+    for line in (root / 'SHA256SUMS').read_text(encoding='utf-8').splitlines():
+        digest, relative = line.split('  ', 1)
+        assert sha256_file(root / relative) == digest, relative
+
+
+def test_wide_pilot_replays_both_directions_at_order_two():
+    root = ROOT / 'evidence/palace-wide-pilot'
+    _check_evidence_digests(root)
+
+    metadata = pytest.importorskip('klayout_pex_plugins.palace.protobuf.calibration_pb2')
+    requested = read_message(ROOT / 'workflow-wide-palace.pb.json', CalibrationWorkflowSpecification())
+    coarse, = (run for run in requested.runs if run.id == 'mesh-coarse')
+    stopped = read_message(root / 'calibration-input.pb.json', metadata.CalibrationInput())
+    probe = read_message(root / 'order-2/calibration-input.pb.json', metadata.CalibrationInput())
+    expected = metadata.CalibrationControls()
+    assert coarse.options.solver_controls.Unpack(expected)
+    assert stopped.controls == expected
+    assert stopped.controls.polynomial_order == 3
+    # The separate diagnostic must not silently change the electrostatic problem.
+    stopped.controls.polynomial_order = 2
+    assert stopped == probe
+
+    energy, charge = read_palace_matrices(root / 'order-2', 'subs')
+    assert list(energy.conductor_ids) == list(charge.conductor_ids) == ['subs', 'A']
+    # The energy result alone is symmetric. Both enclosing-charge directions
+    # are needed to detect swapping the excitation and charge indices.
+    for i, j, expected_af in [(0, 1, 9864.936370024465), (1, 0, 9790.684846792017)]:
+        assert -charge_rows(energy)[i, j] == approx(9867.702054998e-18)
+        assert -charge_rows(charge)[i, j] == approx(expected_af * 1e-18)
 
 
 def test_eight_rectangle_substrate_evidence_matches_published_fit():
     pytest.importorskip('klayout_pex_plugins.palace.options')
-    root = (Path(__file__).resolve().parents[2]
-            / 'examples/calibration/sky130-substrate/evidence/palace-eight-rectangles')
-    for line in (root / 'SHA256SUMS').read_text(encoding='utf-8').splitlines():
-        digest, relative = line.split('  ', 1)
-        assert sha256_file(root / relative) == digest, relative
+    root = ROOT / 'evidence/palace-eight-rectangles'
+    _check_evidence_digests(root)
     workflow = read_message(root / 'workflow.pb.json', CalibrationWorkflowSpecification())
     study = read_message(root / 'study.pb.json', CalibrationQualificationStudy())
     qualification = read_message(root / 'qualification.pb.json', CalibrationQualificationReport())
@@ -132,8 +165,7 @@ def test_fitted_substrate_area_exceeds_nominal_parallel_plate_bound():
     from kpex_protobuf.kpex.pex25d.pex25d_scene_pb2 import PEX25DScene
     from kpex_protobuf.kpex.pex25d.pex25d_units_pb2 import Units
 
-    root = (Path(__file__).resolve().parents[2]
-            / 'examples/calibration/sky130-substrate/evidence/palace-eight-rectangles')
+    root = ROOT / 'evidence/palace-eight-rectangles'
     scene = PEX25DScene.FromString((root / 'reference-scene.pex25d.scene.pb').read_bytes())
     assert scene.units.length == Units.LENGTH_UNIT_UM
     grid = scene.units.grid_numerator / scene.units.grid_denominator
