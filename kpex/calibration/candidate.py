@@ -22,78 +22,132 @@
 # --------------------------------------------------------------------------------
 #
 
-"""Export one replayed rectangle decision in a standalone review catalog."""
+"""Assemble replayed fit decisions in a standalone review catalog."""
 
+from dataclasses import dataclass
 from hashlib import sha256
 from math import isfinite
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
-from typing import Tuple
+from typing import Dict, List, Set, Tuple
 
-from ..common.artifacts import artifact_path, read_message, sha256_file, validate_output_directory, write_message
+from ..common.artifacts import (
+    artifact_path, read_message, sha256_file, validate_output_directory, verify_artifacts, write_message,
+)
 from ..tech_catalog import ResolvedTechnology, load_technology_catalog, read_catalog_component
 from ..tech_info import TechInfo
+from ..version import __version__
 from .coefficient_bindings import read_targets, validate_coefficient_rows
 from .production_comparison import compare_rectangles
-from .rectangle_replay import replay_rectangle_fit
+from .rectangle_replay import VerifiedRectangleFit, replay_rectangle_fit
 from .rectangle_report import RectangleFitFamily, RectangleReport
 from .validation import CalibrationError
 from kpex_protobuf.kpex.calibration.candidate_pb2 import (
-    CalibrationRectangleCandidateReport, RectangleCapacitanceCoefficients,
+    CalibrationCandidateFit, CalibrationCandidateFitInput, CalibrationCandidateReport, CalibrationCandidateRow,
+    CalibrationCandidateSpecification, CandidateCapacitanceCoefficients,
 )
 from kpex_protobuf.kpex.calibration.overlap_fit_pb2 import CalibrationOverlapFitReport
+from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationCollection
 from kpex_protobuf.kpex.calibration.substrate_fit_pb2 import CalibrationSubstrateFitReport
 from kpex_protobuf.kpex.tech.process_parasitics_pb2 import CapacitanceInfo
 from kpex_protobuf.kpex.tech.tech_catalog_pb2 import TechnologyCatalog, TechnologyDataset, TechnologyDatasetFile
 from kpex_protobuf.kpex.tech.tech_selection_pb2 import TechnologySelectionRecord
 
-_CANDIDATE_ID: str = 'calibration-rectangle-candidate'
+_CANDIDATE_ID: str = 'calibration-candidate'
 _ATTOFARAD_IN_FARADS: float = 1e-18
 
 
-def export_rectangle_candidate(base_catalog_path: Path, fit_path: Path, study_path: Path,
-                               qualification_path: Path, output_dir: Path,
-                               family: RectangleFitFamily) -> Tuple[Path, Path]:
-    """Publish an opt-in review scenario reflecting a verified rectangle fit decision."""
+@dataclass(frozen=True)
+class _RectangleDecision:
+    fit: CalibrationCandidateFit
+    row_index: int
+    study_path: Path
+    verified: VerifiedRectangleFit
+
+
+def _fit_inputs(directory: Path, entry: CalibrationCandidateFitInput
+                ) -> Tuple[RectangleFitFamily, Path, Path, Path]:
+    # The arm selects the report type. External paths are resolved relative
+    # to the specification, which may sit outside a solver study directory.
+    match entry.WhichOneof('fit'):
+        case 'overlap_fit_path':
+            family, fit = RectangleFitFamily.OVERLAP, entry.overlap_fit_path
+        case 'substrate_fit_path':
+            family, fit = RectangleFitFamily.SUBSTRATE, entry.substrate_fit_path
+        case _:
+            raise CalibrationError('Each candidate fit input requires one overlap or substrate fit report path')
+    paths = (fit, entry.study_path, entry.qualification_path)
+    if any(not value.strip() or '\x00' in value for value in paths):
+        raise CalibrationError('Each candidate fit input requires fit, study and qualification paths without NULs')
+    return family, directory / fit, directory / entry.study_path, directory / entry.qualification_path
+
+
+def export_candidate(specification_path: Path, base_catalog_path: Path, output_dir: Path) -> Tuple[Path, Path]:
+    """Publish an opt-in review scenario assembled from verified fit decisions."""
     validate_output_directory(output_dir)
     output_dir = output_dir.parent.resolve() / output_dir.name
-    base_catalog_path = base_catalog_path.resolve()
-    verified = replay_rectangle_fit(fit_path, study_path, qualification_path, family)
-    fit = verified.report
-    evidence = verified.qualification
-    base = load_technology_catalog(base_catalog_path, scenario_id='nominal')
-    _verify_nominal_selection(base, fit)
-    base_values, candidate_values, row_index = _resolve_values(base, fit)
-    applying = fit.fit.status == fit.fit.ACCEPTED
+    specification_path = specification_path.absolute()
+    specification_digest = sha256_file(specification_path)
+    specification = read_message(specification_path, CalibrationCandidateSpecification())
+    if specification.schema_version != 1 or not specification.fits:
+        raise CalibrationError('Expected a schema version 1 candidate specification with at least one fit input')
+    inputs = [_fit_inputs(specification_path.parent, entry) for entry in specification.fits]
 
-    report = CalibrationRectangleCandidateReport(
-        schema_version=1, target=fit.target, base=base.selection.to_proto(),
-        base_coefficients=base_values, candidate_coefficients=candidate_values,
-        fit_sha256=verified.fit_sha256, study_sha256=fit.study_sha256, qualification_sha256=fit.qualification_sha256,
-        stabilized_case_ids=[case.case_id for case in evidence.report.cases],
-        residual_budget_f=fit.residual_budget_f, condition_number=fit.fit.condition_number,
-        replay_kpex_version=fit.kpex_version,
-        decision=(CalibrationRectangleCandidateReport.APPLY_FITTED_COEFFICIENTS if applying
-                  else CalibrationRectangleCandidateReport.RETAIN_BASE_COEFFICIENTS),
-        retention_reasons=fit.fit.diagnostics,
+    base_catalog_path = base_catalog_path.resolve()
+    base = load_technology_catalog(base_catalog_path, scenario_id='nominal')
+    base_technology = TechInfo(base.tech, None, base.selection)
+    report = CalibrationCandidateReport(
+        schema_version=1, specification_sha256=specification_digest, base=base.selection.to_proto(),
+        replay_kpex_version=__version__,
     )
+    decisions: List[_RectangleDecision] = []
+    assigned: Dict[Tuple[RectangleFitFamily, int], str] = {}
+    for entry, (family, fit_path, study_path, qualification_path) in zip(specification.fits, inputs, strict=True):
+        verified = replay_rectangle_fit(fit_path, study_path, qualification_path, family)
+        fit = verified.report
+        _verify_nominal_selection(base, fit)
+        row, row_index = _resolve_values(base_technology, fit)
+        key = family, row_index
+        if key in assigned:
+            raise CalibrationError(f"Candidate targets '{assigned[key]}' and '{row.target.id}' "
+                                   'assign the same canonical capacitance row')
+        assigned[key] = row.target.id
+        applying = fit.fit.status == fit.fit.ACCEPTED
+        result = report.fits.add(
+            input=entry, rows=[row], fit_sha256=verified.fit_sha256, study_sha256=fit.study_sha256,
+            qualification_sha256=fit.qualification_sha256,
+            stabilized_case_ids=[case.case_id for case in verified.qualification.report.cases],
+            residual_budget_f=fit.residual_budget_f, condition_number=fit.fit.condition_number,
+            decision=(CalibrationCandidateFit.APPLY_FITTED_COEFFICIENTS if applying
+                      else CalibrationCandidateFit.RETAIN_BASE_COEFFICIENTS),
+        )
+        if not applying:
+            result.retention_reasons.extend(fit.fit.diagnostics)
+        decisions.append(_RectangleDecision(result, row_index, study_path, verified))
+
     bundle = output_dir / 'review'
     catalog_name = 'catalog.pb.json'
-    report_name = 'rectangle-candidate.pb.json'
+    report_name = 'candidate.pb.json'
     with TemporaryDirectory(prefix='.kpex-candidate-', dir=output_dir.parent) as temp:
         staging = Path(temp) / bundle.name
         staging.mkdir()
         catalog_path = staging / catalog_name
-        _stage_catalog(base_catalog_path, report, catalog_path, row_index)
+        _stage_catalog(base_catalog_path, report.base.catalog_sha256, catalog_path, decisions)
         candidate = load_technology_catalog(catalog_path, scenario_id=_CANDIDATE_ID)
+        candidate_technology = TechInfo(candidate.tech, None, candidate.selection)
         report.candidate.CopyFrom(candidate.selection.to_proto())
         report.candidate.catalog_path = str(bundle / catalog_name)
-        report.holdout_comparisons.extend(compare_rectangles(
-            evidence, fit.target, TechInfo(base.tech, None, base.selection),
-            TechInfo(candidate.tech, None, candidate.selection), Path(temp),
-        ))
+        for decision in decisions:
+            decision.fit.holdout_comparisons.extend(compare_rectangles(
+                decision.verified.qualification, decision.verified.report.target,
+                base_technology, candidate_technology, Path(temp),
+            ))
         write_message(staging / report_name, report)
-        verified.verify_unchanged()
+        _verify_evidence_unchanged(decisions)
+        if sha256_file(specification_path) != specification_digest:
+            raise CalibrationError('Candidate specification changed during export')
+        if sha256_file(base_catalog_path) != report.base.catalog_sha256:
+            raise CalibrationError('Base catalog changed during candidate export')
         output_dir.mkdir()
         try:
             staging.rename(bundle)
@@ -104,6 +158,29 @@ def export_rectangle_candidate(base_catalog_path: Path, fit_path: Path, study_pa
                 pass
             raise
     return bundle / catalog_name, bundle / report_name
+
+
+def _verify_evidence_unchanged(decisions: List[_RectangleDecision]):
+    # Recheck the transitive artifacts as well as the three root digests
+    # before publication. Shared collections only need their bytes read once.
+    checked: Set[Tuple[Path, str]] = set()
+    for decision in decisions:
+        study = decision.verified.qualification.report.study
+        for item in study.collections:
+            collection = item.collection
+            path = artifact_path(decision.study_path.parent, collection.path)
+            key = path, collection.sha256
+            if key in checked:
+                continue
+            if sha256_file(path) != collection.sha256:
+                raise CalibrationError(f"Collection '{path}' changed during candidate export")
+            saved = read_message(path, CalibrationCollection())
+            verify_artifacts(path.parent, saved.artifacts)
+            if sha256_file(path) != collection.sha256:
+                raise CalibrationError(f"Collection '{path}' changed during candidate export")
+            checked.add(key)
+    for decision in decisions:
+        decision.verified.verify_unchanged()
 
 
 def _verify_nominal_selection(base: ResolvedTechnology, report: RectangleReport):
@@ -119,7 +196,8 @@ def _verify_nominal_selection(base: ResolvedTechnology, report: RectangleReport)
                 or technology.resolved_technology_sha256 != base.selection.resolved_technology_sha256
                 or technology.physical_stack_sha256 != base.selection.process_stack.sha256
                 or report.physical_stack_sha256 != technology.physical_stack_sha256):
-            raise CalibrationError(f"Case '{case_id}' does not match the base nominal technology selection")
+            raise CalibrationError(f"Case '{case_id}' for target '{report.target.id}' "
+                                   'does not match the base nominal technology selection')
 
 
 def _to_attofarads(value: float) -> float:
@@ -129,13 +207,13 @@ def _to_attofarads(value: float) -> float:
     return converted
 
 
-def _resolve_values(base: ResolvedTechnology, fit: RectangleReport
-                    ) -> Tuple[RectangleCapacitanceCoefficients, RectangleCapacitanceCoefficients, int]:
+def _resolve_values(base: TechInfo, fit: RectangleReport) -> Tuple[CalibrationCandidateRow, int]:
     bindings = read_targets([fit.target])
-    row, = validate_coefficient_rows(TechInfo(base.tech, None, base.selection), bindings)
+    row, = validate_coefficient_rows(base, bindings)
     tables = base.tech.process_parasitics.capacitance
-    base_values = RectangleCapacitanceCoefficients()
-    candidate_values = RectangleCapacitanceCoefficients()
+    review = CalibrationCandidateRow(target=fit.target)
+    base_values = review.base_coefficients
+    candidate_values = review.candidate_coefficients
     applying = fit.fit.status == fit.fit.ACCEPTED
     if isinstance(row, CapacitanceInfo.OverlapCapacitance) and isinstance(fit, CalibrationOverlapFitReport):
         row_index = tuple(tables.overlaps).index(row)
@@ -153,15 +231,15 @@ def _resolve_values(base: ResolvedTechnology, fit: RectangleReport
         raise NotImplementedError(f'Rectangle candidate coefficients for {type(row).__name__} and {type(fit).__name__}')
     if not applying:
         candidate_values.CopyFrom(base_values)
-    return base_values, candidate_values, row_index
+    return review, row_index
 
 
-def _stage_catalog(base_path: Path, report: CalibrationRectangleCandidateReport, candidate_path: Path,
-                   row_index: int):
+def _stage_catalog(base_path: Path, catalog_sha256: str, candidate_path: Path,
+                   decisions: List[_RectangleDecision]):
     # Check raw bytes against the already resolved source identity before using
     # their references. Resolve the copy below to verify referenced byte hashes.
     raw = base_path.read_bytes()
-    if sha256(raw).hexdigest() != report.base.catalog_sha256:
+    if sha256(raw).hexdigest() != catalog_sha256:
         raise CalibrationError('Base catalog changed during candidate export')
     candidate_path.write_bytes(raw)
     catalog = read_message(candidate_path, TechnologyCatalog())
@@ -189,27 +267,18 @@ def _stage_catalog(base_path: Path, report: CalibrationRectangleCandidateReport,
     scenario = catalog.scenarios.add()
     scenario.CopyFrom(nominal)
     scenario.id = _CANDIDATE_ID
-    match report.decision:
-        case CalibrationRectangleCandidateReport.APPLY_FITTED_COEFFICIENTS:
-            _stage_capacitance_dataset(catalog, candidate_path.parent, nominal.capacitance, report, row_index)
-            scenario.capacitance = _CANDIDATE_ID
-            scenario.description = 'Review scenario with a replayed rectangle fit applied to one capacitance row'
-        case CalibrationRectangleCandidateReport.RETAIN_BASE_COEFFICIENTS:
-            scenario.description = 'Review scenario retaining nominal capacitance coefficients after fit rejection'
-        case _:
-            raise NotImplementedError(f'Publishing rectangle candidate decision {report.decision}')
+    applied = [decision for decision in decisions
+               if decision.fit.decision == CalibrationCandidateFit.APPLY_FITTED_COEFFICIENTS]
+    if applied:
+        _stage_capacitance_dataset(catalog, candidate_path.parent, nominal.capacitance, applied)
+        scenario.capacitance = _CANDIDATE_ID
+        scenario.description = 'Review scenario assembled from replayed calibration fits'
+    else:
+        scenario.description = 'Review scenario retaining nominal capacitance coefficients after fit rejection'
     write_message(candidate_path, catalog, replace=True)
 
 
-def _stage_capacitance_dataset(catalog: TechnologyCatalog, directory: Path, source_id: str,
-                               report: CalibrationRectangleCandidateReport, row_index: int):
-    source, = (item for item in catalog.datasets if item.kind == TechnologyDatasetFile.CAPACITANCE
-               and item.id == source_id)
-    dataset = read_message(artifact_path(directory, source.file.path), TechnologyDataset())
-    dataset.id = _CANDIDATE_ID
-    dataset.description = 'Review candidate derived from the nominal capacitance dataset and a replayed rectangle fit'
-    tables = dataset.capacitance.capacitance
-    coefficients = report.candidate_coefficients
+def _apply_coefficients(tables: CapacitanceInfo, coefficients: CandidateCapacitanceCoefficients, row_index: int):
     if coefficients.HasField('overlap'):
         tables.overlaps[row_index].capacitance = coefficients.overlap.area_capacitance_af_per_um2
     elif coefficients.HasField('substrate'):
@@ -219,15 +288,26 @@ def _stage_capacitance_dataset(catalog: TechnologyCatalog, directory: Path, sour
     else:
         raise NotImplementedError('Rectangle candidate coefficient kind')
 
-    provenance = dataset.provenance
-    fit_source_id = f'rectangle-fit-{report.fit_sha256}'
-    provenance.sources.add(id=fit_source_id, description='Replayed rectangle fit report',
-                           uri=f'urn:sha256:{report.fit_sha256}', sha256=report.fit_sha256)
-    provenance.assumptions.add(
-        id=fit_source_id, description=f"Review coefficients for target '{report.target.id}'",
-        reason='The other rows retain the authored base data revision; this replacement does not establish process qualification',
-        source_ids=[fit_source_id],
-    )
+
+def _stage_capacitance_dataset(catalog: TechnologyCatalog, directory: Path, source_id: str,
+                               decisions: List[_RectangleDecision]):
+    source, = (item for item in catalog.datasets if item.kind == TechnologyDatasetFile.CAPACITANCE
+               and item.id == source_id)
+    dataset = read_message(artifact_path(directory, source.file.path), TechnologyDataset())
+    dataset.id = _CANDIDATE_ID
+    dataset.description = 'Review candidate derived from the nominal capacitance dataset and replayed fits'
+    for decision in decisions:
+        fit = decision.fit
+        row, = fit.rows
+        _apply_coefficients(dataset.capacitance.capacitance, row.candidate_coefficients, decision.row_index)
+        fit_source_id = f'rectangle-fit-{fit.fit_sha256}'
+        dataset.provenance.sources.add(id=fit_source_id, description='Replayed rectangle fit report',
+                                       uri=f'urn:sha256:{fit.fit_sha256}', sha256=fit.fit_sha256)
+        dataset.provenance.assumptions.add(
+            id=fit_source_id, description=f"Review coefficients for target '{row.target.id}'",
+            reason='Unchanged rows retain the authored base data revision. Fitted values are for review.',
+            source_ids=[fit_source_id],
+        )
 
     relative = f'capacitance/{_CANDIDATE_ID}.pb.json'
     result = directory / relative

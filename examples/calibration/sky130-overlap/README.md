@@ -205,21 +205,38 @@ terms, with no upper shielding plate.
 
 ## Export a candidate for review
 
-Use a completed overlap fit from a qualified study whose complete solver
-artifacts you retain. Supply the catalog used to prepare the nominal cases and the exact
-study and qualification files recorded in the fit.
+List completed fits in a `CalibrationCandidateSpecification` and supply the
+catalog used to prepare their nominal cases. Each fit input names its report
+and the exact study and qualification report linked by the fit. Relative paths
+are resolved beside this specification.
+
+```json
+{
+  "schema_version": 1,
+  "fits": [
+    {
+      "overlap_fit_path": "overlap/fit/fit-overlap.pb.json",
+      "study_path": "overlap/study.pb.json",
+      "qualification_path": "overlap/qualified/qualification.pb.json"
+    },
+    {
+      "substrate_fit_path": "substrate/fit/fit-substrate.pb.json",
+      "study_path": "substrate/study.pb.json",
+      "qualification_path": "substrate/qualified/qualification.pb.json"
+    }
+  ]
+}
+```
 
 ```sh
 kpex calibrate export-candidate \
   --base-catalog /path/to/nominal/catalog.pb.json \
-  --overlap-fit fit/fit-overlap.pb.json \
-  --study study.pb.json \
-  --qualification qualified/qualification.pb.json \
-  --out-dir overlap-review
+  --specification candidate-specification.pb.json \
+  --out-dir rectangle-review
 ```
 
-The exporter replays qualification and the fit without launching a solver.
-The fit's case membership, roles, numerical eligibility decisions and results
+The exporter replays qualification and each fit without launching a solver.
+Each fit's case membership, roles, numerical eligibility decisions and results
 must agree with replay. The comparison allows floating-point roundoff on
 computed results. Keep the study's referenced collections, the preparations and scenes,
 run manifests, checkpoints and native outputs covered by their artifact
@@ -229,31 +246,35 @@ numerical eligibility and consistency with the base catalog. It does not
 authenticate the source of the solver files or establish agreement with
 silicon measurements.
 
-The export writes a standalone `overlap-review/review/catalog.pb.json`
-and a protobuf JSON change report `overlap-review/review/rectangle-candidate.pb.json`.
+The export writes a standalone `rectangle-review/review/catalog.pb.json`
+and a protobuf JSON change report `rectangle-review/review/candidate.pb.json`.
 The original default remains selected unless you explicitly request the
 review scenario. Select it with `--corner` when running 2.5D extraction.
 
 ```sh
 kpex extract --pdk sky130A --2.5D --mode CC \
   --lvsdb /path/to/layout.lvsdb \
-  --tech-catalog overlap-review/review/catalog.pb.json \
-  --corner calibration-rectangle-candidate
+  --tech-catalog rectangle-review/review/catalog.pb.json \
+  --corner calibration-candidate
 ```
 
-An accepted fit applies only the directed overlap area coefficient in the
-review scenario. A replayed rejection retains the nominal row and records the
-fit diagnostics. The report includes both coefficient values, the decision,
-the technology selections and the fit, study and qualification digests. The
+An accepted overlap fit applies the directed area coefficient. An accepted
+substrate fit applies the area and perimeter coefficients for its bound row. A
+replayed rejection retains its nominal row and records the fit diagnostics.
+All inputs must resolve to the same nominal technology selection. Two fit
+inputs that claim the same directed overlap row or the same substrate row
+cause the entire export to fail, including when one would retain that row.
+The report records the base and candidate selections, the specification
+digest, and each fit's decision, evidence digests and row values. The
 committed [eight-rectangle evidence](eight-rectangle-study.md) supports
 historical fit replay from native CSVs. Export requires the complete study
 archive referenced in those records.
 
 ## Comparing held-out rectangles
 
-For every validation rectangle, `export-candidate` builds the aligned plates
+For every validation rectangle in each fit, `export-candidate` builds the aligned plates
 on the preparation grid and runs the production `KPEX/2.5D` extractor in
-`CC` mode with both catalogs. It uses the study's fringe scale mode and
+`CC` mode with the nominal catalog and the final assembled scenario. It uses the study's fringe scale mode and
 technology side halo. The report's `holdout_comparisons` include the plate
 pair and both couplings to the substrate.
 

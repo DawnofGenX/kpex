@@ -27,36 +27,61 @@ import "kpex/calibration/coefficients.proto";
 import "kpex/calibration/production_comparison.proto";
 import "kpex/tech/tech_selection.proto";
 
-// A review bundle records the exact table row to apply or retain after
-// replaying one rectangle fit. It carries no approval to promote the values.
-message CalibrationRectangleCandidateReport {
+// Author-supplied paths. Relative paths are resolved beside the specification.
+message CalibrationCandidateFitInput {
+    string study_path = 1;
+    string qualification_path = 2;
+    oneof fit {
+        string overlap_fit_path = 10;
+        string substrate_fit_path = 11;
+    }
+}
+
+message CalibrationCandidateSpecification {
     uint32 schema_version = 1;
-    CalibrationTarget target = 10;
-    RectangleCapacitanceCoefficients base_coefficients = 20;
-    RectangleCapacitanceCoefficients candidate_coefficients = 30;
-    kpex.tech.TechnologySelectionRecord base = 40;
-    kpex.tech.TechnologySelectionRecord candidate = 50;
-    string fit_sha256 = 60;
-    string study_sha256 = 70;
-    string qualification_sha256 = 80;
-    repeated string stabilized_case_ids = 90;
-    double residual_budget_f = 100;
-    double condition_number = 110;
-    string replay_kpex_version = 120;
+    repeated CalibrationCandidateFitInput fits = 10;
+}
+
+// The review kit preserves the original catalog default and adds an opt-in
+// scenario. The report carries no approval to promote its values.
+message CalibrationCandidateReport {
+    uint32 schema_version = 1;
+    string specification_sha256 = 10;
+    kpex.tech.TechnologySelectionRecord base = 20;
+    kpex.tech.TechnologySelectionRecord candidate = 30;
+    string replay_kpex_version = 40;
+    // In specification order.
+    repeated CalibrationCandidateFit fits = 50;
+}
+
+message CalibrationCandidateFit {
+    CalibrationCandidateFitInput input = 1;
+    string fit_sha256 = 10;
+    string study_sha256 = 20;
+    string qualification_sha256 = 30;
+    repeated string stabilized_case_ids = 40;
+    double residual_budget_f = 50;
+    double condition_number = 60;
     enum Decision {
         DECISION_UNSPECIFIED = 0;
         APPLY_FITTED_COEFFICIENTS = 10;
         RETAIN_BASE_COEFFICIENTS = 20;
     }
-    Decision decision = 130;
-    // Replayed fit diagnostics explaining a decision to retain the base values.
-    repeated string retention_reasons = 140;
-    // The residual budget above is a comparison threshold for each direction.
-    // These predictions never determine the fit decision.
-    repeated CalibrationRectangleComparison holdout_comparisons = 150;
+    Decision decision = 70;
+    repeated string retention_reasons = 80;
+    repeated CalibrationCandidateRow rows = 90;
+    // Compared against the final assembled scenario. These predictions
+    // are reviewed independently of the fit decision.
+    repeated CalibrationRectangleComparison holdout_comparisons = 100;
 }
 
-message RectangleCapacitanceCoefficients {
+message CalibrationCandidateRow {
+    CalibrationTarget target = 1;
+    CandidateCapacitanceCoefficients base_coefficients = 10;
+    CandidateCapacitanceCoefficients candidate_coefficients = 20;
+}
+
+message CandidateCapacitanceCoefficients {
     message Overlap {
         optional double area_capacitance_af_per_um2 = 1;
     }

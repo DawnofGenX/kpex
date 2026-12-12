@@ -121,12 +121,14 @@ Use the complete saved artifacts from a qualified study and a completed
 `fit-substrate` report. The compact archive in this example supports numerical
 fit replay from the native CSVs. Export requires its complete study archive.
 
+Create a `CalibrationCandidateSpecification` with the substrate fit, study
+and qualification report paths. For a substrate-only review, include just
+the `substrate_fit_path` input from the [candidate example](../sky130-overlap/README.md#export-a-candidate-for-review).
+
 ```sh
 kpex calibrate export-candidate \
   --base-catalog /path/to/nominal/catalog.pb.json \
-  --substrate-fit fit/fit-substrate.pb.json \
-  --study study.pb.json \
-  --qualification qualified/qualification.pb.json \
+  --specification candidate-specification.pb.json \
   --out-dir substrate-review
 ```
 
@@ -137,15 +139,15 @@ nominal values and records the reasons. The finite-pattern offset stays in
 the fit report.
 
 The standalone `substrate-review/review/catalog.pb.json` keeps the original
-default and adds an opt-in `calibration-rectangle-candidate` scenario. The
-`rectangle-candidate.pb.json` report records the decision, base and candidate
+default and adds an opt-in `calibration-candidate` scenario. The
+`candidate.pb.json` report records each fit decision, base and candidate row
 values in aF/µm² and aF/µm, and the evidence digests. Both decisions write a
 review bundle. Use the report's decision before extracting with the review
 scenario.
 
 For each validation rectangle, `holdout_comparisons` records both directions
 of the plate–substrate coupling from the primary solver matrix alongside the
-nominal and review `KPEX/2.5D` predictions. The extractor uses the drawn
+nominal and final assembled `KPEX/2.5D` predictions. The extractor uses the drawn
 rectangle, study grid, fringe scale mode and technology side halo. It omits
 the finite-pattern offset. Check the extraction residuals independently of
 the fit decision, including for a retained row. See the [comparison

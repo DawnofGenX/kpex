@@ -24,6 +24,7 @@
 
 from dataclasses import dataclass
 import math
+from os.path import relpath
 from pathlib import Path
 from shutil import copytree
 from typing import List, Optional, Tuple
@@ -32,18 +33,23 @@ from unittest.mock import patch
 from google.protobuf.json_format import MessageToDict
 import pytest
 
+from kpex.calibration.production_comparison import compare_rectangles
 from kpex.calibration.rectangle_report import RectangleFitFamily, fit_qualified_rectangles
-from kpex.calibration.qualification import qualify_study
+from kpex.calibration.qualification import QualificationEvaluation, qualify_study
 from kpex.common.artifacts import read_message, sha256_file, write_message
 from kpex.kpex_cli import KpexCLI
 from kpex.netlist.spice_rc_netlist import SpiceRCNetlist
 from kpex.pdk_config import PDK
 from kpex.tech_catalog import load_technology_catalog
 from kpex.tech_info import TechInfo
-from kpex_protobuf.kpex.calibration.candidate_pb2 import CalibrationRectangleCandidateReport
-from kpex_protobuf.kpex.calibration.coefficients_pb2 import HALO_NORMALIZED, UNSCALED, LayerProfileBinding
+from kpex_protobuf.kpex.calibration.candidate_pb2 import (
+    CalibrationCandidateFitInput, CalibrationCandidateReport, CalibrationCandidateSpecification,
+)
+from kpex_protobuf.kpex.calibration.coefficients_pb2 import HALO_NORMALIZED, UNSCALED, CalibrationTarget, LayerProfileBinding
 from kpex_protobuf.kpex.calibration.overlap_fit_pb2 import CalibrationOverlapFitReport
 from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationQualificationStudy
+from kpex_protobuf.kpex.calibration.production_comparison_pb2 import CalibrationRectangleComparison
+from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationCollection
 from kpex_protobuf.kpex.calibration.substrate_fit_pb2 import CalibrationSubstrateFitReport
 from tests.common.calibration_study import (
     make_study, mock_solver, overlap_patterns_and_coupling, substrate_patterns_and_coupling,
@@ -64,12 +70,27 @@ class RectangleEvidence:
     qualification: Path
     family: RectangleFitFamily
 
+    def entry(self, directory: Path, fit: Optional[Path] = None) -> CalibrationCandidateFitInput:
+        entry = CalibrationCandidateFitInput(study_path=relpath(self.study, directory),
+                                             qualification_path=relpath(self.qualification, directory))
+        setattr(entry, f'{self.family.name.lower()}_fit_path', relpath(fit or self.fit, directory))
+        return entry
+
     def export(self, output: Path, fit: Optional[Path] = None, base: Optional[Path] = None) -> Tuple[int, str]:
-        return run_cli(KpexCLI().main, [
-            'kpex', 'calibrate', 'export-candidate', '--base-catalog', str(base or self.source),
-            f'--{self.family.name.lower()}-fit', str(fit or self.fit), '--study', str(self.study),
-            '--qualification', str(self.qualification), '--out-dir', str(output),
-        ])
+        specification = _write_specification(output, self.entry(output.parent, fit))
+        return _export(specification, base or self.source, output)
+
+
+def _write_specification(output: Path, *entries: CalibrationCandidateFitInput) -> Path:
+    return write_message(output.with_suffix('.pb.json'),
+                         CalibrationCandidateSpecification(schema_version=1, fits=entries), replace=True)
+
+
+def _export(specification: Path, base: Path, output: Path) -> Tuple[int, str]:
+    return run_cli(KpexCLI().main, [
+        'kpex', 'calibrate', 'export-candidate', '--base-catalog', str(base),
+        '--specification', str(specification), '--out-dir', str(output),
+    ])
 
 
 def _make_rectangle_evidence(root: Path, family: RectangleFitFamily, catalog_path: Path, *,
@@ -157,20 +178,23 @@ def review_bundle(overlap_evidence: RectangleEvidence, tmp_path: Path) -> Path:
 def test_overlap_export_proves_the_single_changed_row_and_preserves_nominal(
         overlap_evidence: RectangleEvidence, review_bundle: Path):
     catalog = review_bundle / 'catalog.pb.json'
-    report = read_message(review_bundle / 'rectangle-candidate.pb.json', CalibrationRectangleCandidateReport())
+    report = read_message(review_bundle / 'candidate.pb.json', CalibrationCandidateReport())
     fit = read_message(overlap_evidence.fit, CalibrationOverlapFitReport())
     source = load_technology_catalog(overlap_evidence.source)
 
-    assert report.target == fit.target
-    assert report.decision == report.APPLY_FITTED_COEFFICIENTS
-    assert not report.retention_reasons
-    assert report.base_coefficients.overlap.area_capacitance_af_per_um2 == 147.57
-    assert report.candidate_coefficients.overlap.area_capacitance_af_per_um2 == pytest.approx(100.0)
+    fit_result, = report.fits
+    reviewed_row, = fit_result.rows
+    assert report.specification_sha256 == sha256_file(review_bundle.parent.with_suffix('.pb.json'))
+    assert reviewed_row.target == fit.target
+    assert fit_result.decision == fit_result.APPLY_FITTED_COEFFICIENTS
+    assert not fit_result.retention_reasons
+    assert reviewed_row.base_coefficients.overlap.area_capacitance_af_per_um2 == 147.57
+    assert reviewed_row.candidate_coefficients.overlap.area_capacitance_af_per_um2 == pytest.approx(100.0)
     assert report.base == source.selection.to_proto()
-    assert report.fit_sha256 == sha256_file(overlap_evidence.fit)
-    assert report.study_sha256 == sha256_file(overlap_evidence.study)
-    assert report.qualification_sha256 == sha256_file(overlap_evidence.qualification)
-    assert set(report.stabilized_case_ids) == {'training_1', 'training_2', 'training_3', 'training_4', 'held_out'}
+    assert fit_result.fit_sha256 == sha256_file(overlap_evidence.fit)
+    assert fit_result.study_sha256 == sha256_file(overlap_evidence.study)
+    assert fit_result.qualification_sha256 == sha256_file(overlap_evidence.qualification)
+    assert set(fit_result.stabilized_case_ids) == {'training_1', 'training_2', 'training_3', 'training_4', 'held_out'}
     assert load_technology_catalog(catalog).tech == source.tech
     assert load_technology_catalog(catalog, 'nominal').tech == source.tech
     resolved = load_technology_catalog(catalog, report.candidate.scenario_id)
@@ -183,21 +207,23 @@ def test_overlap_export_proves_the_single_changed_row_and_preserves_nominal(
 
 
 def test_rectangle_report_preserves_explicit_zero_coefficients(tmp_path: Path):
-    report = CalibrationRectangleCandidateReport()
-    report.base_coefficients.substrate.area_capacitance_af_per_um2 = 0
-    report.base_coefficients.substrate.perimeter_capacitance_af_per_um = 0
-    report.candidate_coefficients.CopyFrom(report.base_coefficients)
-    report.candidate_coefficients.substrate.ClearField('area_capacitance_af_per_um2')
-    path = write_message(tmp_path / 'rectangle-candidate.pb.json', report)
-    restored = read_message(path, CalibrationRectangleCandidateReport())
-    assert restored.base_coefficients.substrate.HasField('area_capacitance_af_per_um2')
-    assert restored.candidate_coefficients.substrate.HasField('perimeter_capacitance_af_per_um')
-    assert not restored.candidate_coefficients.substrate.HasField('area_capacitance_af_per_um2')
+    report = CalibrationCandidateReport()
+    row = report.fits.add().rows.add()
+    row.base_coefficients.substrate.area_capacitance_af_per_um2 = 0
+    row.base_coefficients.substrate.perimeter_capacitance_af_per_um = 0
+    row.candidate_coefficients.CopyFrom(row.base_coefficients)
+    row.candidate_coefficients.substrate.ClearField('area_capacitance_af_per_um2')
+    path = write_message(tmp_path / 'candidate.pb.json', report)
+    restored = read_message(path, CalibrationCandidateReport())
+    restored_row = restored.fits[0].rows[0]
+    assert restored_row.base_coefficients.substrate.HasField('area_capacitance_af_per_um2')
+    assert restored_row.candidate_coefficients.substrate.HasField('perimeter_capacitance_af_per_um')
+    assert not restored_row.candidate_coefficients.substrate.HasField('area_capacitance_af_per_um2')
 
 
 def test_overlap_holdout_compares_all_directed_pairs_in_production(review_bundle: Path):
-    report = read_message(review_bundle / 'rectangle-candidate.pb.json', CalibrationRectangleCandidateReport())
-    holdout, = report.holdout_comparisons
+    report = read_message(review_bundle / 'candidate.pb.json', CalibrationCandidateReport())
+    holdout, = report.fits[0].holdout_comparisons
     assert (holdout.case_id, holdout.width_um, holdout.length_um) == ('held_out', 3, 6)
     assert holdout.technology_side_halo_um == 8
     assert holdout.fringe_scale_mode == HALO_NORMALIZED
@@ -226,7 +252,7 @@ def test_overlap_holdout_compares_all_directed_pairs_in_production(review_bundle
         assert item.candidate_coupling_f == approx(100 * 18e-18)
         assert item.base_residual_f == approx((147.57 * 18 - solver_af) * 1e-18)
         assert item.candidate_residual_f == approx((100 * 18 - solver_af) * 1e-18)
-        assert abs(item.candidate_residual_f) > report.residual_budget_f
+        assert abs(item.candidate_residual_f) > report.fits[0].residual_budget_f
         # Subtracting two ~2 fF references loses about three decimal digits.
         assert item.maximum_refinement_change_f == approx(1.5e-18, rel=1e-12)
         assert item.numerical_allowance_f == approx(2e-18)
@@ -252,8 +278,8 @@ def test_review_against_independent_plate_references(review_bundle: Path, tmp_pa
 
 @pytest.mark.parametrize('selection', ['base', 'candidate'])
 def test_displacement_review_rejects_mismatched_selection(review_bundle: Path, selection: str):
-    report_path = review_bundle / 'rectangle-candidate.pb.json'
-    report = read_message(report_path, CalibrationRectangleCandidateReport())
+    report_path = review_bundle / 'candidate.pb.json'
+    report = read_message(report_path, CalibrationCandidateReport())
     getattr(report, selection).resolved_technology_sha256 = 'f' * 64
     write_message(report_path, report, replace=True)
     with pytest.raises(ValueError, match='nominal' if selection == 'base' else 'recorded selection'):
@@ -267,8 +293,8 @@ def test_export_accepts_last_bit_residual_roundoff(overlap_evidence: RectangleEv
     destination = tmp_path / 'export'
     code, output = overlap_evidence.export(destination, edited)
     assert code == 0, output
-    report_path = destination / 'review/rectangle-candidate.pb.json'
-    assert read_message(report_path, CalibrationRectangleCandidateReport()).fit_sha256 == sha256_file(edited)
+    report_path = destination / 'review/candidate.pb.json'
+    assert read_message(report_path, CalibrationCandidateReport()).fits[0].fit_sha256 == sha256_file(edited)
 
 
 def test_replayed_overlap_candidate_reaches_extraction(area_only_overlap_evidence: RectangleEvidence, tmp_path: Path):
@@ -277,9 +303,9 @@ def test_replayed_overlap_candidate_reaches_extraction(area_only_overlap_evidenc
     assert code == 0, output
     review_bundle = destination / 'review'
     catalog = review_bundle / 'catalog.pb.json'
-    report = read_message(review_bundle / 'rectangle-candidate.pb.json', CalibrationRectangleCandidateReport())
+    report = read_message(review_bundle / 'candidate.pb.json', CalibrationCandidateReport())
     # The top plate is fully shielded with zero perimeter coefficient.
-    holdout, = report.holdout_comparisons
+    holdout, = report.fits[0].holdout_comparisons
     upper_substrate, = (item for item in holdout.couplings
                         if (item.entry.charge_conductor_id, item.entry.excitation_conductor_id) == ('B', 'subs'))
     assert upper_substrate.HasField('candidate_coupling_f') and upper_substrate.candidate_coupling_f == 0
@@ -310,7 +336,7 @@ def test_replayed_overlap_candidate_reaches_extraction(area_only_overlap_evidenc
 
 
 def test_export_retry_preserves_existing_bundle(overlap_evidence: RectangleEvidence, review_bundle: Path):
-    report_path = review_bundle / 'rectangle-candidate.pb.json'
+    report_path = review_bundle / 'candidate.pb.json'
     digest = sha256_file(report_path)
     code, output = overlap_evidence.export(review_bundle.parent)
     assert code != 0 and 'already exists' in output
@@ -419,14 +445,16 @@ def test_substrate_export_records_and_applies_only_the_replayed_decision(
     code, output = evidence.export(destination)
     assert code == 0, output
     bundle = destination / 'review'
-    report = read_message(bundle / 'rectangle-candidate.pb.json', CalibrationRectangleCandidateReport())
+    report = read_message(bundle / 'candidate.pb.json', CalibrationCandidateReport())
     fit = read_message(evidence.fit, CalibrationSubstrateFitReport())
     source = load_technology_catalog(evidence.source)
     candidate = load_technology_catalog(bundle / 'catalog.pb.json', report.candidate.scenario_id)
     row, = (row for row in candidate.tech.process_parasitics.capacitance.substrates if row.layer_name == 'met1')
-    values = report.candidate_coefficients.substrate
+    fit_result, = report.fits
+    reviewed_row, = fit_result.rows
+    values = reviewed_row.candidate_coefficients.substrate
 
-    holdout, = report.holdout_comparisons
+    holdout, = report.fits[0].holdout_comparisons
     assert holdout.case_id == 'held_out'
     assert len(holdout.couplings) == 2
     assert holdout.fringe_scale_mode == (HALO_NORMALIZED if applied else UNSCALED)
@@ -447,26 +475,26 @@ def test_substrate_export_records_and_applies_only_the_replayed_decision(
         assert item.solver_coupling_f == approx(reference_af * 1e-18)
         assert item.candidate_residual_f == item.candidate_coupling_f - item.solver_coupling_f
 
-    assert report.target == fit.target
+    assert reviewed_row.target == fit.target
     assert report.candidate == candidate.selection.to_proto()
     assert report.base == source.selection.to_proto()
-    assert report.fit_sha256 == sha256_file(evidence.fit)
-    assert report.base_coefficients.substrate.area_capacitance_af_per_um2 == 26.009
-    assert report.base_coefficients.substrate.perimeter_capacitance_af_per_um == 36.253
+    assert fit_result.fit_sha256 == sha256_file(evidence.fit)
+    assert reviewed_row.base_coefficients.substrate.area_capacitance_af_per_um2 == 26.009
+    assert reviewed_row.base_coefficients.substrate.perimeter_capacitance_af_per_um == 36.253
     assert values.area_capacitance_af_per_um2 == row.area_capacitance
     assert values.perimeter_capacitance_af_per_um == row.perimeter_capacitance
     if applied:
-        assert report.decision == report.APPLY_FITTED_COEFFICIENTS
-        assert not report.retention_reasons
+        assert fit_result.decision == fit_result.APPLY_FITTED_COEFFICIENTS
+        assert not fit_result.retention_reasons
         assert row.area_capacitance == pytest.approx(100.0)
         assert row.perimeter_capacitance == pytest.approx(20.0)
         row.area_capacitance = 26.009
         row.perimeter_capacitance = 36.253
     else:
-        assert report.decision == report.RETAIN_BASE_COEFFICIENTS
-        assert report.retention_reasons == fit.fit.diagnostics
-        assert any('residual budget' in reason for reason in report.retention_reasons)
-        assert report.base_coefficients == report.candidate_coefficients
+        assert fit_result.decision == fit_result.RETAIN_BASE_COEFFICIENTS
+        assert fit_result.retention_reasons == fit.fit.diagnostics
+        assert any('residual budget' in reason for reason in fit_result.retention_reasons)
+        assert reviewed_row.base_coefficients == reviewed_row.candidate_coefficients
         assert candidate.selection.capacitance == source.selection.capacitance
     assert candidate.tech == source.tech
     assert load_technology_catalog(bundle / 'catalog.pb.json').tech == source.tech
@@ -482,10 +510,12 @@ def test_overlap_export_retains_nominal_after_a_replayed_fit_rejection(
     destination = tmp_path / 'export'
     code, output = overlap_evidence.export(destination, fit=fit_path)
     assert code == 0, output
-    report = read_message(destination / 'review/rectangle-candidate.pb.json', CalibrationRectangleCandidateReport())
-    assert report.decision == report.RETAIN_BASE_COEFFICIENTS
-    assert report.retention_reasons == fit.fit.diagnostics
-    assert report.candidate_coefficients == report.base_coefficients
+    report = read_message(destination / 'review/candidate.pb.json', CalibrationCandidateReport())
+    fit_result, = report.fits
+    reviewed_row, = fit_result.rows
+    assert fit_result.decision == fit_result.RETAIN_BASE_COEFFICIENTS
+    assert fit_result.retention_reasons == fit.fit.diagnostics
+    assert reviewed_row.candidate_coefficients == reviewed_row.base_coefficients
     assert report.candidate.datasets.capacitance == report.base.datasets.capacitance
 
 
@@ -534,13 +564,127 @@ def test_export_cannot_publish_a_fit_without_stabilized_cases(
     assert not destination.exists()
 
 
-@pytest.mark.parametrize('fits', [[], ['--overlap-fit', 'overlap.pb.json', '--substrate-fit', 'substrate.pb.json']])
-def test_export_requires_exactly_one_rectangle_fit(tmp_path: Path, fits: List[str]):
+@pytest.mark.parametrize('fits, message', [
+    ((), 'at least one fit input'),
+    ((CalibrationCandidateFitInput(),), 'requires one overlap or substrate'),
+    ((CalibrationCandidateFitInput(overlap_fit_path='fit.pb.json'),), 'requires fit, study and qualification paths'),
+    ((CalibrationCandidateFitInput(overlap_fit_path='fit.pb.json', study_path='study.pb.json',
+                                   qualification_path='invalid\x00name'),), 'without NULs'),
+])
+def test_export_requires_complete_specification(tmp_path: Path, fits: Tuple[CalibrationCandidateFitInput, ...],
+                                                message: str):
     output_dir = tmp_path / 'export'
-    code, output = run_cli(KpexCLI().main, [
-        'kpex', 'calibrate', 'export-candidate', '--base-catalog', str(tmp_path / 'unused-catalog.pb.json'),
-        '--study', str(tmp_path / 'unused-study.pb.json'), '--qualification', str(tmp_path / 'unused-qualification.pb.json'),
-        '--out-dir', str(output_dir), *fits,
-    ])
-    assert code != 0 and '--overlap-fit' in output and '--substrate-fit' in output
+    specification = _write_specification(output_dir, *fits)
+    code, output = _export(specification, tmp_path / 'unused-catalog.pb.json', output_dir)
+    assert code != 0 and message in output
     assert not output_dir.exists()
+
+
+@pytest.mark.parametrize('fixture', ['substrate_evidence', 'rejected_substrate_evidence'])
+def test_combined_export_compares_holdouts_against_the_assembled_catalog(
+        request: pytest.FixtureRequest, overlap_evidence: RectangleEvidence, tmp_path: Path, fixture: str):
+    substrate = request.getfixturevalue(fixture)
+    destination = tmp_path / 'export'
+    # The overlap holdout contains both kinds of coupling. Its plate-to-
+    # substrate prediction must see a substrate decision listed after it.
+    entries = [evidence.entry(tmp_path) for evidence in (overlap_evidence, substrate)]
+    specification = _write_specification(destination, *entries)
+    code, output = _export(specification, overlap_evidence.source, destination)
+    assert code == 0, output
+    bundle = destination / 'review'
+    report = read_message(bundle / 'candidate.pb.json', CalibrationCandidateReport())
+    overlap_result, substrate_result = report.fits
+    assert [item.input for item in report.fits] == entries
+    assert [item.fit_sha256 for item in report.fits] == [sha256_file(e.fit) for e in (overlap_evidence, substrate)]
+    assert overlap_result.decision == overlap_result.APPLY_FITTED_COEFFICIENTS
+    accepted = fixture == 'substrate_evidence'
+    assert substrate_result.decision == (substrate_result.APPLY_FITTED_COEFFICIENTS if accepted
+                                         else substrate_result.RETAIN_BASE_COEFFICIENTS)
+    assert bool(substrate_result.retention_reasons) == (not accepted)
+    substrate_row, = substrate_result.rows
+    holdout, = overlap_result.holdout_comparisons
+    pairs = {(item.entry.charge_conductor_id, item.entry.excitation_conductor_id): item
+             for item in holdout.couplings}
+    assert pairs['A', 'B'].base_coupling_f == approx(147.57 * 18e-18)
+    assert pairs['A', 'B'].candidate_coupling_f == approx(100 * 18e-18)
+    nominal_substrate_f = (26.009 + 36.253) * 18e-18
+    final_substrate_f = (100 + 20) * 18e-18 if accepted else nominal_substrate_f
+    assert pairs['A', 'subs'].base_coupling_f == approx(nominal_substrate_f)
+    assert pairs['A', 'subs'].candidate_coupling_f == approx(final_substrate_f)
+
+    catalog = bundle / 'catalog.pb.json'
+    nominal = load_technology_catalog(overlap_evidence.source)
+    assert load_technology_catalog(catalog).tech == nominal.tech
+    resolved = load_technology_catalog(catalog, 'calibration-candidate')
+    assert resolved.selection.to_proto() == report.candidate
+    provenance_sources = report.candidate.datasets.capacitance.provenance.sources
+    fit_sources = [source.sha256 for source in provenance_sources if source.id.startswith('rectangle-fit-')]
+    assert fit_sources == [overlap_result.fit_sha256, substrate_result.fit_sha256][:2 if accepted else 1]
+    tables = resolved.tech.process_parasitics.capacitance
+    overlap, = (r for r in tables.overlaps if (r.top_layer_name, r.bottom_layer_name) == ('met2', 'met1'))
+    wire, = (r for r in tables.substrates if r.layer_name == 'met1')
+    assert overlap.capacitance == pytest.approx(100)
+    assert wire.area_capacitance == pytest.approx(100 if accepted else 26.009)
+    assert wire.perimeter_capacitance == pytest.approx(20 if accepted else 36.253)
+    if not accepted:
+        assert substrate_row.base_coefficients == substrate_row.candidate_coefficients
+    overlap.capacitance = 147.57
+    wire.area_capacitance, wire.perimeter_capacitance = 26.009, 36.253
+    assert resolved.tech == nominal.tech
+
+
+def test_retention_and_assignment_cannot_claim_the_same_canonical_row(
+        overlap_evidence: RectangleEvidence, tmp_path: Path):
+    retained, fit = fit_qualified_rectangles(overlap_evidence.study, overlap_evidence.qualification,
+                                             tmp_path / 'rejected-fit', 5e-19, RectangleFitFamily.OVERLAP)
+    assert fit.fit.status == fit.fit.REJECTED
+    destination = tmp_path / 'export'
+    specification = _write_specification(destination, overlap_evidence.entry(tmp_path),
+                                         overlap_evidence.entry(tmp_path, retained))
+    code, output = _export(specification, overlap_evidence.source, destination)
+    assert code != 0 and 'assign the same canonical capacitance row' in output
+    assert not destination.exists()
+
+
+def test_a_mismatched_second_fit_aborts_the_whole_export(
+        overlap_evidence: RectangleEvidence, area_only_overlap_evidence: RectangleEvidence, tmp_path: Path):
+    destination = tmp_path / 'export'
+    specification = _write_specification(destination, overlap_evidence.entry(tmp_path),
+                                         area_only_overlap_evidence.entry(tmp_path))
+    code, output = _export(specification, overlap_evidence.source, destination)
+    assert code != 0 and 'does not match the base nominal' in output
+    assert not destination.exists()
+
+
+@pytest.mark.parametrize('edited', ['specification', 'collection artifact'])
+def test_export_rechecks_specification_and_evidence_after_extraction(
+        overlap_evidence: RectangleEvidence, tmp_path: Path, edited: str):
+    evidence = overlap_evidence
+    if edited == 'collection artifact':
+        source = evidence.study.parent
+        copied = copytree(source, tmp_path / 'evidence')
+        evidence = RectangleEvidence(evidence.source, copied / evidence.fit.relative_to(source),
+                                     copied / evidence.study.relative_to(source),
+                                     copied / evidence.qualification.relative_to(source), evidence.family)
+    destination = tmp_path / 'export'
+    specification = _write_specification(destination, evidence.entry(tmp_path))
+    changed = specification
+    if edited == 'collection artifact':
+        study = read_message(evidence.study, CalibrationQualificationStudy())
+        collection = evidence.study.parent / study.collections[0].collection.path
+        saved = read_message(collection, CalibrationCollection())
+        changed = collection.parent / saved.run_manifest.path
+
+    def change_after_extraction(evaluation: QualificationEvaluation, target: CalibrationTarget,
+                                base: TechInfo, candidate: TechInfo, scratch: Path
+                                ) -> List[CalibrationRectangleComparison]:
+        comparisons = compare_rectangles(evaluation, target, base, candidate, scratch)
+        with changed.open('ab') as stream:
+            stream.write(b'\n')
+        return comparisons
+
+    with patch('kpex.calibration.candidate.compare_rectangles', side_effect=change_after_extraction):
+        code, output = _export(specification, evidence.source, destination)
+    assert code != 0 and 'changed' in output
+    assert str(changed.name) in output or edited == 'specification'
+    assert not destination.exists()

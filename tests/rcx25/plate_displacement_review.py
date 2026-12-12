@@ -21,7 +21,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # --------------------------------------------------------------------------------
 #
-"""Render the production response of a rectangle review bundle against the #729 references."""
+"""Render the production response of a calibration review bundle against the #729 references."""
 
 import argparse
 from copy import deepcopy
@@ -32,7 +32,7 @@ from typing import Tuple
 from kpex.common.artifacts import read_message
 from kpex.pdk_config import PDK
 from kpex.tech_info import TechInfo
-from kpex_protobuf.kpex.calibration.candidate_pb2 import CalibrationRectangleCandidateReport
+from kpex_protobuf.kpex.calibration.candidate_pb2 import CalibrationCandidateReport
 from tests.common.plate_displacement import (
     BUDGET_AF, EDGE_MOTION, NOMINAL_HALO_UM, PAIRS, WIDTH_SHIFT_NM,
     observable_af, plate_references_af, plate_totals_af, within_plate_budget,
@@ -41,7 +41,7 @@ from tests.common.plate_displacement import (
 
 def _technologies(bundle: Path) -> Tuple[TechInfo, TechInfo]:
     """The saved fields describe only the shipped stack and plate geometry."""
-    report = read_message(bundle / 'rectangle-candidate.pb.json', CalibrationRectangleCandidateReport())
+    report = read_message(bundle / 'candidate.pb.json', CalibrationCandidateReport())
     base = TechInfo.from_catalog(PDK.SKY130A.config.tech_catalog_path, None, scenario_id='nominal')
     if report.base.resolved_technology_sha256 != base.selection.resolved_technology_sha256:
         raise ValueError('The displacement references require the shipped nominal sky130A technology')

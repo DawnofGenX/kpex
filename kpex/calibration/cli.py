@@ -73,19 +73,12 @@ def add_calibration_subparser(subparsers: argparse._SubParsersAction):
     add_fit_sidewall_subparser(commands)
     add_fit_fringe_subparser(commands)
     candidate = commands.add_parser(
-        'export-candidate', help='Export a replayed rectangle fit and compare holdouts with KPEX/2.5D',
+        'export-candidate', help='Assemble replayed fits and compare holdouts with KPEX/2.5D',
         formatter_class=RichHelpFormatter, allow_abbrev=False)
     candidate.add_argument('--base-catalog', type=Path, required=True, metavar='PATH',
                            help='Technology catalog used to prepare the nominal cases')
-    rectangle_fit = candidate.add_mutually_exclusive_group(required=True)
-    rectangle_fit.add_argument('--overlap-fit', type=Path, metavar='PATH',
-                               help='Completed overlap fit report in protobuf JSON')
-    rectangle_fit.add_argument('--substrate-fit', type=Path, metavar='PATH',
-                               help='Completed substrate fit report in protobuf JSON')
-    candidate.add_argument('--study', type=Path, required=True, metavar='PATH',
-                           help='Original study with its referenced collection artifacts')
-    candidate.add_argument('--qualification', type=Path, required=True, metavar='PATH',
-                           help='Qualification report linked by the fit')
+    candidate.add_argument('--specification', type=Path, required=True, metavar='CANDIDATE.pb.json',
+                           help='Candidate specification listing fit, study and qualification files')
     candidate.add_argument('--out-dir', type=Path, required=True, metavar='NEW_DIR',
                            help='New directory for the standalone review catalog and change report')
     add_log_level_argument(candidate)
@@ -125,13 +118,9 @@ def run_calibration_command(args: argparse.Namespace):
         from .fit_cli import run_fit_substrate_command
         return run_fit_substrate_command(args)
     if args.calibration_command == 'export-candidate':
-        from .candidate import export_rectangle_candidate
-        from .rectangle_report import RectangleFitFamily
-        fit_path, family = ((args.overlap_fit, RectangleFitFamily.OVERLAP) if args.overlap_fit is not None
-                            else (args.substrate_fit, RectangleFitFamily.SUBSTRATE))
+        from .candidate import export_candidate
         try:
-            catalog, report = export_rectangle_candidate(args.base_catalog, fit_path, args.study,
-                                                         args.qualification, args.out_dir, family)
+            catalog, report = export_candidate(args.specification, args.base_catalog, args.out_dir)
         except (CalibrationError, ArtifactError, OSError, TechDefError) as exc:
             error(str(exc))
             sys.exit(ExitCode.USAGE)
