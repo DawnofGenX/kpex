@@ -53,6 +53,7 @@ from tests.common.lvsdb_fixtures import lvsdb_fixture_path
 from tests.common.numeric_assertions import approx
 from tests.common.pdk_test_config import PDKName, PDKTestConfig
 from tests.common.tech_catalog import write_test_catalog
+from tests.rcx25.plate_displacement_review import displacement_review
 
 
 @dataclass(frozen=True)
@@ -230,6 +231,33 @@ def test_overlap_holdout_compares_all_directed_pairs_in_production(review_bundle
         assert item.maximum_refinement_change_f == approx(1.5e-18, rel=1e-12)
         assert item.numerical_allowance_f == approx(2e-18)
         assert not item.below_resolution
+
+
+def test_review_against_independent_plate_references(review_bundle: Path, tmp_path: Path):
+    # The bundle may have moved. Each solver and each catalog must supply its
+    # own aligned reference, including when a fit worsens the absolute value.
+    moved = review_bundle.rename(tmp_path / 'moved')
+    review = displacement_review(moved)
+    assert review.count(' | total | ') == 3 * 4 * 3
+    assert review.count(' | change | ') == 3 * 3 * 3
+    middle = review.split('## Width 3000 nm, displacement 200 nm')[1].split('## Width 6000 nm')[0]
+    assert ('| aligned | `A`–`B` | total | 4598.045 | 4595.663 | 3984.390 | -613.655 / -611.273 | miss | '
+            '2700.000 | -1898.045 / -1895.663 | miss |') in middle
+    assert ('| translated | `A`–`B` | change | -65.203 | -67.031 | 62.568 | +127.771 / +129.599 | miss | '
+            '57.309 | +122.513 / +124.340 | miss |') in middle
+    # A zero response misses the direction even inside the absolute budget.
+    assert '| translated | `A`–`subs` | change | 3.058 | 3.142 | 0.000 | -3.058 / -3.142 | miss |' in middle
+    assert '| translated | `B`–`subs` | change | 5.938 | 5.914 | 15.643 | +9.705 / +9.729 | pass |' in middle
+
+
+@pytest.mark.parametrize('selection', ['base', 'candidate'])
+def test_displacement_review_rejects_mismatched_selection(review_bundle: Path, selection: str):
+    report_path = review_bundle / 'rectangle-candidate.pb.json'
+    report = read_message(report_path, CalibrationRectangleCandidateReport())
+    getattr(report, selection).resolved_technology_sha256 = 'f' * 64
+    write_message(report_path, report, replace=True)
+    with pytest.raises(ValueError, match='nominal' if selection == 'base' else 'recorded selection'):
+        displacement_review(review_bundle)
 
 
 def test_export_accepts_last_bit_residual_roundoff(overlap_evidence: RectangleEvidence, tmp_path: Path):
