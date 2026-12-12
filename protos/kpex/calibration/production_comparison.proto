@@ -25,16 +25,31 @@ package kpex.calibration;
 
 import "kpex/calibration/coefficients.proto";
 import "kpex/calibration/qualification.proto";
+import "kpex/calibration/preparation.proto";
+import "kpex/calibration/solving.proto";
+import "kpex/pex25d/pex25d_units.proto";
+import "kpex/result/solver_execution.proto";
 
-// The same held-out drawn layout is extracted with two technology selections.
-// The enclosing candidate report identifies both selections and the fit decision.
-message CalibrationRectangleComparison {
-    string case_id = 1;
-    double width_um = 10;
-    double length_um = 20;
-    double technology_side_halo_um = 30;
-    FringeScaleMode fringe_scale_mode = 40;
-    repeated CalibrationCouplingComparison couplings = 60;
+enum CalibrationValidationDimension {
+    VALIDATION_DIMENSION_UNSPECIFIED = 0;
+    LENGTH_HOLDOUT = 1;
+    GAP_HOLDOUT = 2;
+    OFFSET_HOLDOUT = 3;
+    GEOMETRY_HOLDOUT = 4;
+}
+
+// Production extraction of the exact drawn qualification case, without fitted end corrections.
+message CalibrationProductionComparison {
+    CalibrationCase case = 1;
+    kpex.pex25d.Units units = 2;
+    repeated CalibrationValidationDimension validation_dimensions = 3;
+    LayerProfileBinding conductor_a = 4;
+    LayerProfileBinding conductor_b = 5; // Absent for the substrate family.
+    double technology_side_halo_um = 6;
+    FringeScaleMode fringe_scale_mode = 7;
+    kpex.result.SolverIdentity solver = 8;
+    CalibrationSolveOptions solver_options = 9;
+    repeated CalibrationCouplingComparison couplings = 10;
 }
 
 message CalibrationCouplingComparison {

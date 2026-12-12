@@ -258,25 +258,45 @@ kpex extract --pdk sky130A --2.5D --mode CC \
   --corner calibration-candidate
 ```
 
-An accepted overlap fit applies the directed area coefficient. An accepted
-substrate fit applies the area and perimeter coefficients for its bound row. A
-replayed rejection retains its nominal row and records the fit diagnostics.
+The selected fit report determines which coefficients can change.
+
+| Input | Applied values for an accepted fit |
+| --- | --- |
+| `overlap_fit_path` | Area capacitance in aF/µm² for the ordered upper and lower layers |
+| `substrate_fit_path` | Area capacitance in aF/µm² and perimeter capacitance in aF/µm |
+| `sidewall_fit_path` | Full facing-pair numerator in aF and signed separation offset in µm |
+| `fringe_fit_path` | Both ordered edge-to-receiver capacitances in aF/µm together |
+
+For a sidewall or directional fringe study, use the same three paths per
+entry as in the example, with the corresponding fit field from the table.
+The exporter checks the fixed overlap used to fit both fringe rows against
+the final candidate. A different overlap changes the area subtraction and
+the fringe integral. Repeat the dependent fit before proposing those rows.
+
+A completed rejection retains its nominal rows and records the diagnostics.
 All inputs must resolve to the same nominal technology selection. Two fit
-inputs that claim the same directed overlap row or the same substrate row
-cause the entire export to fail, including when one would retain that row.
+inputs that claim the same table row cause the entire export to fail, even
+when one would retain that row.
+
 The report records the base and candidate selections, the specification
 digest, and each fit's decision, evidence digests and row values. The
 committed [eight-rectangle evidence](eight-rectangle-study.md) supports
 historical fit replay from native CSVs. Export requires the complete study
 archive referenced in those records.
 
-## Comparing held-out rectangles
+## Comparing held-out layouts
 
-For every validation rectangle in each fit, `export-candidate` builds the aligned plates
-on the preparation grid and runs the production `KPEX/2.5D` extractor in
-`CC` mode with the nominal catalog and the final assembled scenario. It uses the study's fringe scale mode and
-technology side halo. The report's `holdout_comparisons` include the plate
-pair and both couplings to the substrate.
+For each holdout, `export-candidate` builds the drawn conductors on the
+preparation grid and runs the production `KPEX/2.5D` extractor in `CC`
+mode with the nominal catalog and the final assembled scenario. Both use the
+study's fringe scale mode and technology side halo. The report records the
+geometry, layer bindings, solver settings and validation dimensions.
+
+Rectangle studies use the held-out shapes. Wire and fringe studies include
+both the independent lengths and all lengths at the held-out gaps or signed
+lateral offsets. A layout held out on both dimensions appears once with
+both roles. The report includes the mutual coupling and both substrate
+couplings for two conductors, and the substrate coupling for a single plate.
 
 Each circuit coupling is compared separately with the negative off-diagonal
 of the primary native Maxwell matrix in each direction. The row identifies
@@ -289,7 +309,8 @@ is the largest absolute change over the last two steps of each refinement
 axis. It measures observed sensitivity. `numerical_allowance_f` gives the
 qualification threshold. Both fields are absent for untracked directions.
 
-The fit decision and `residual_budget_f` concern the fitted finite rectangles.
-The production model omits the fit's nuisance terms, so an accepted fit can
+The fit decision and `residual_budget_f` concern the fitted study geometries.
+The production model omits finite-length end corrections and the other
+nuisance terms of the fit, so an accepted fit can
 still have large extraction residuals. Review these separately before adopting
 a coefficient. If extraction fails, the command publishes no review bundle.

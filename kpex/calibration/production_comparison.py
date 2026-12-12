@@ -22,12 +22,12 @@
 # --------------------------------------------------------------------------------
 #
 
-"""Compare both review scenarios with the same held-out rectangle measurements."""
+"""Compare both review scenarios with the same held-out solver measurements."""
 
 from itertools import permutations
 import math
 from pathlib import Path
-from typing import Dict, List, Tuple
+from typing import Dict, List, Set, Tuple
 
 import klayout.db as kdb
 
@@ -43,8 +43,13 @@ from .validation import CalibrationError
 from kpex_protobuf.kpex.calibration.coefficients_pb2 import (
     CalibrationTarget, HALO_NORMALIZED, LayerProfileBinding,
 )
-from kpex_protobuf.kpex.calibration.patterns_pb2 import VALIDATION
-from kpex_protobuf.kpex.calibration.production_comparison_pb2 import CalibrationRectangleComparison
+from kpex_protobuf.kpex.calibration.patterns_pb2 import (
+    DIRECTIONAL_FRINGE, PARALLEL_PLATES, PARALLEL_WIRES, SUBSTRATE, VALIDATION,
+)
+from kpex_protobuf.kpex.calibration.production_comparison_pb2 import (
+    CalibrationProductionComparison, GAP_HOLDOUT, GEOMETRY_HOLDOUT,
+    LENGTH_HOLDOUT, OFFSET_HOLDOUT,
+)
 from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationQualificationCaseResult
 from kpex_protobuf.kpex.tech.tech_pb2 import ComputedLayerInfo
 
@@ -64,21 +69,46 @@ def _plate_layer(technology: TechInfo, binding: LayerProfileBinding) -> str:
     return layer
 
 
+def _plate_boxes(case: CalibrationQualificationCaseResult, halo_grid: float) -> Dict[str, kdb.Box]:
+    """Bound each drawn conductor and its edge search on the native grid."""
+    dimensions = case.pattern.dimensions_grid
+    family = case.pattern.family
+    if family in (PARALLEL_PLATES, SUBSTRATE):
+        x_bounds = {'A': (0, dimensions.width)}
+        if family == PARALLEL_PLATES:
+            x_bounds['B'] = (0, dimensions.width)
+    elif family == PARALLEL_WIRES:
+        x_bounds = {'A': (0, dimensions.width),
+                    'B': (dimensions.width + dimensions.gap, 2 * dimensions.width + dimensions.gap)}
+    elif family == DIRECTIONAL_FRINGE:
+        receiver_left = dimensions.width + dimensions.lateral_offset
+        x_bounds = {'A': (0, dimensions.width),
+                    'B': (receiver_left, receiver_left + dimensions.receiver_width)}
+    else:
+        raise NotImplementedError(f"Production geometry for pattern family {family} is not implemented")
+    x_edges = [coordinate for bounds in x_bounds.values() for coordinate in bounds]
+    # Edge search includes the first grid point outside the halo. Check every signed extent,
+    # including a translated receiver's right edge, before constructing native KLayout boxes.
+    if not math.isfinite(halo_grid) or halo_grid < 0:
+        raise CalibrationError(f"Case '{case.case_id}' has an invalid technology side halo")
+    margin = int(halo_grid) + 1
+    if any(not is_supported_native_coordinate(edge + direction * margin)
+           for edge in (*x_edges, dimensions.length) for direction in (-1, 1)):
+        raise CalibrationError(f"Case '{case.case_id}' with its side halo exceeds the KLayout coordinate range")
+    return {name: kdb.Box(left, 0, right, dimensions.length) for name, (left, right) in x_bounds.items()}
+
+
 def _predict(technology: TechInfo, bindings: Dict[str, LayerProfileBinding],
              case: CalibrationQualificationCaseResult, scale: bool, report_path: Path
              ) -> Dict[Tuple[str, str], float]:
-    dimensions = case.pattern.dimensions_grid
     dbu = float(micrometers(1, case.units))
-    halo = technology.tech.process_parasitics.side_halo / dbu
-    # The edge search includes the first grid point outside the halo.
-    if not math.isfinite(halo) or halo < 0 or not is_supported_native_coordinate(
-            max(dimensions.width, dimensions.length) + int(halo) + 1):
-        raise CalibrationError(f"Case '{case.case_id}' with its side halo exceeds the KLayout coordinate range")
-    box = kdb.Box(0, 0, dimensions.width, dimensions.length)
-    plates = {name: (_plate_layer(technology, binding), kdb.Polygon(box), box.center())
-              for name, binding in bindings.items()}
+    bounds = _plate_boxes(case, technology.tech.process_parasitics.side_halo / dbu)
+    if set(bounds) != set(bindings):
+        raise CalibrationError(f"Case '{case.case_id}' conductor bindings do not match its geometry")
+    boxes = {name: (_plate_layer(technology, bindings[name]), kdb.Polygon(box), box.center())
+             for name, box in bounds.items()}
     try:
-        context = KLayoutExtractionContext.from_isolated_plates(technology, dbu, plates)
+        context = KLayoutExtractionContext.from_isolated_plates(technology, dbu, boxes)
         extractor = RCX25Extractor(pex_context=context, pex_mode=PEXMode.CC, scale_ratio_to_fit_halo=scale,
                                    delaunay_amax=0.0, delaunay_b=0.5, tech_info=technology,
                                    report_path=str(report_path), report_caps=False)
@@ -101,36 +131,50 @@ def _predict(technology: TechInfo, bindings: Dict[str, LayerProfileBinding],
     return result
 
 
-def compare_rectangles(evidence: QualificationEvaluation, target: CalibrationTarget,
-                       base: TechInfo, candidate: TechInfo, scratch: Path) -> List[CalibrationRectangleComparison]:
-    """Run the production CC extractor on validation cases from a verified rectangle fit."""
-    if target.HasField('overlap'):
-        bindings = {'A': target.overlap.bottom, 'B': target.overlap.top}
-    elif target.HasField('substrate'):
-        bindings = {'A': target.substrate.layer}
-    else:
-        raise CalibrationError(f"Target '{target.id}' requires an overlap or substrate binding")
-
-    comparisons = []
+def compare_production(evidence: QualificationEvaluation, base: TechInfo, candidate: TechInfo, scratch: Path,
+                       additional_validation_case_ids: Set[str]) -> List[CalibrationProductionComparison]:
+    """Compare production extraction on length and geometry holdouts, without fitted end terms."""
+    cases = {case.case_id: case for case in evidence.report.cases}
+    unknown = additional_validation_case_ids.difference(cases)
+    if unknown:
+        raise CalibrationError(f"Unknown additional validation cases: {', '.join(sorted(unknown))}")
+    results = []
     for case in evidence.report.cases:
-        if case.pattern.role != VALIDATION:
+        family = case.pattern.family
+        if family not in (PARALLEL_PLATES, PARALLEL_WIRES, SUBSTRATE, DIRECTIONAL_FRINGE):
+            raise NotImplementedError(f"Production comparison for pattern family {family} is not implemented")
+        if case.pattern.role != VALIDATION and case.case_id not in additional_validation_case_ids:
             continue
         reference = evidence.references[case.case_id]
+        targets = {target.id: target for target in reference.run.preparation.targets}
+        bindings = _case_bindings(case, targets)
         preparation = reference.run.preparation
-        scale = preparation.fringe_scale_mode == HALO_NORMALIZED
-        comparison = CalibrationRectangleComparison(
-            case_id=case.case_id,
-            width_um=float(micrometers(case.pattern.dimensions_grid.width, case.units)),
-            length_um=float(micrometers(case.pattern.dimensions_grid.length, case.units)),
+        comparison = CalibrationProductionComparison(
+            units=case.units,
             technology_side_halo_um=preparation.technology_side_halo_um,
             fringe_scale_mode=preparation.fringe_scale_mode,
+            solver=reference.run.manifest.solver,
+            solver_options=reference.run.manifest.options,
+            conductor_a=bindings['A'],
         )
+        comparison.case.CopyFrom(case.pattern)
+        if 'B' in bindings:
+            comparison.conductor_b.CopyFrom(bindings['B'])
+        if case.pattern.role == VALIDATION:
+            comparison.validation_dimensions.append(
+                LENGTH_HOLDOUT if family in (PARALLEL_WIRES, DIRECTIONAL_FRINGE) else GEOMETRY_HOLDOUT)
+        if case.case_id in additional_validation_case_ids:
+            if family not in (PARALLEL_WIRES, DIRECTIONAL_FRINGE):
+                raise CalibrationError(f"Case '{case.case_id}' has no gap or offset to hold out")
+            comparison.validation_dimensions.append(GAP_HOLDOUT if family == PARALLEL_WIRES else OFFSET_HOLDOUT)
+        scale = preparation.fringe_scale_mode == HALO_NORMALIZED
         baseline = _predict(base, bindings, case, scale, scratch / 'base.rdb')
         proposed = _predict(candidate, bindings, case, scale, scratch / 'candidate.rdb')
         native = reference.evaluation.native_matrix
         values = charge_rows(native)
         positions = {name: index for index, name in enumerate(native.conductor_ids)}
-        if set(positions) != {*bindings, case.pattern.measurement.reference.profile}:
+        expected_names = {*bindings, case.pattern.measurement.reference.profile}
+        if set(positions) != expected_names:
             raise CalibrationError(f"Case '{case.case_id}' lacks a matching native conductor matrix")
         for (charge, excitation), base_f in baseline.items():
             solver_f = -float(values[positions[charge], positions[excitation]])
@@ -138,8 +182,7 @@ def compare_rectangles(evidence: QualificationEvaluation, target: CalibrationTar
             item = comparison.couplings.add(
                 solver_coupling_f=solver_f, base_coupling_f=base_f, candidate_coupling_f=candidate_f,
                 base_residual_f=base_f - solver_f, candidate_residual_f=candidate_f - solver_f,
-                below_resolution=abs(solver_f) <= evidence.report.study.tolerance.absolute_floor_f,
-            )
+                below_resolution=abs(solver_f) <= evidence.report.study.tolerance.absolute_floor_f)
             item.entry.charge_conductor_id = charge
             item.entry.excitation_conductor_id = excitation
             item.entry.derivation = case.primary_derivation
@@ -148,5 +191,27 @@ def compare_rectangles(evidence: QualificationEvaluation, target: CalibrationTar
             if changes:
                 item.maximum_refinement_change_f = max(abs(delta.signed_delta_f) for delta in changes)
                 item.numerical_allowance_f = changes[0].allowed_change_f
-        comparisons.append(comparison)
-    return comparisons
+        results.append(comparison)
+    return results
+
+
+def _case_bindings(case: CalibrationQualificationCaseResult,
+                   targets: Dict[str, CalibrationTarget]) -> Dict[str, LayerProfileBinding]:
+    matches = []
+    for target_id in case.pattern.target_ids:
+        target = targets.get(target_id)
+        if target is None:
+            raise CalibrationError(f"Case '{case.case_id}' refers to missing target '{target_id}'")
+        if case.pattern.family == PARALLEL_PLATES and target.HasField('overlap'):
+            matches.append({'A': target.overlap.bottom, 'B': target.overlap.top})
+        elif case.pattern.family == SUBSTRATE and target.HasField('substrate'):
+            matches.append({'A': target.substrate.layer})
+        elif case.pattern.family == PARALLEL_WIRES and target.HasField('sidewall'):
+            matches.append({'A': target.sidewall.layer, 'B': target.sidewall.layer})
+        elif case.pattern.family == DIRECTIONAL_FRINGE and target.HasField('sideoverlap'):
+            edge, receiver = target.sideoverlap.edge, target.sideoverlap.receiver
+            if edge.process_profile == case.pattern.layers[0] and receiver.process_profile == case.pattern.layers[1]:
+                matches.append({'A': edge, 'B': receiver})
+    if len(matches) != 1:
+        raise CalibrationError(f"Case '{case.case_id}' needs one unambiguous production geometry binding")
+    return matches[0]

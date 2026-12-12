@@ -22,18 +22,22 @@
 # --------------------------------------------------------------------------------
 #
 
+from copy import deepcopy
 from dataclasses import dataclass
 import math
 from os.path import relpath
 from pathlib import Path
 from shutil import copytree
-from typing import List, Optional, Tuple
+from typing import List, Optional, Set, Tuple
 from unittest.mock import patch
 
 from google.protobuf.json_format import MessageToDict
 import pytest
 
-from kpex.calibration.production_comparison import compare_rectangles
+from kpex.calibration.fit_evidence import micrometers
+from kpex.calibration.fringe_report import fit_qualified_fringe
+from kpex.calibration.sidewall_report import fit_qualified_sidewall
+from kpex.calibration.production_comparison import compare_production
 from kpex.calibration.rectangle_report import RectangleFitFamily, fit_qualified_rectangles
 from kpex.calibration.qualification import QualificationEvaluation, qualify_study
 from kpex.common.artifacts import read_message, sha256_file, write_message
@@ -45,14 +49,19 @@ from kpex.tech_info import TechInfo
 from kpex_protobuf.kpex.calibration.candidate_pb2 import (
     CalibrationCandidateFitInput, CalibrationCandidateReport, CalibrationCandidateSpecification,
 )
-from kpex_protobuf.kpex.calibration.coefficients_pb2 import HALO_NORMALIZED, UNSCALED, CalibrationTarget, LayerProfileBinding
+from kpex_protobuf.kpex.calibration.coefficients_pb2 import HALO_NORMALIZED, UNSCALED, LayerProfileBinding
+from kpex_protobuf.kpex.calibration.fringe_fit_pb2 import CalibrationFringeFitReport
+from kpex_protobuf.kpex.calibration.sidewall_fit_pb2 import CalibrationSidewallFitReport
 from kpex_protobuf.kpex.calibration.overlap_fit_pb2 import CalibrationOverlapFitReport
 from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationQualificationStudy
-from kpex_protobuf.kpex.calibration.production_comparison_pb2 import CalibrationRectangleComparison
+from kpex_protobuf.kpex.calibration.production_comparison_pb2 import (
+    CalibrationProductionComparison, GAP_HOLDOUT, GEOMETRY_HOLDOUT, LENGTH_HOLDOUT, OFFSET_HOLDOUT,
+)
 from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationCollection
 from kpex_protobuf.kpex.calibration.substrate_fit_pb2 import CalibrationSubstrateFitReport
+from tests.common.calibration_fringe import nominal_fringe_evidence, reference_weights
 from tests.common.calibration_study import (
-    make_study, mock_solver, overlap_patterns_and_coupling, substrate_patterns_and_coupling,
+    make_study, mock_solver, nominal_sidewall_evidence, overlap_patterns_and_coupling, substrate_patterns_and_coupling,
 )
 from tests.common.cli_runner import run_cli
 from tests.common.lvsdb_fixtures import lvsdb_fixture_path
@@ -224,7 +233,10 @@ def test_rectangle_report_preserves_explicit_zero_coefficients(tmp_path: Path):
 def test_overlap_holdout_compares_all_directed_pairs_in_production(review_bundle: Path):
     report = read_message(review_bundle / 'candidate.pb.json', CalibrationCandidateReport())
     holdout, = report.fits[0].holdout_comparisons
-    assert (holdout.case_id, holdout.width_um, holdout.length_um) == ('held_out', 3, 6)
+    assert holdout.case.id == 'held_out'
+    assert list(holdout.validation_dimensions) == [GEOMETRY_HOLDOUT]
+    assert micrometers(holdout.case.dimensions_grid.width, holdout.units) == 3
+    assert micrometers(holdout.case.dimensions_grid.length, holdout.units) == 6
     assert holdout.technology_side_halo_um == 8
     assert holdout.fringe_scale_mode == HALO_NORMALIZED
     assert len(holdout.couplings) == 6
@@ -455,7 +467,7 @@ def test_substrate_export_records_and_applies_only_the_replayed_decision(
     values = reviewed_row.candidate_coefficients.substrate
 
     holdout, = report.fits[0].holdout_comparisons
-    assert holdout.case_id == 'held_out'
+    assert holdout.case.id == 'held_out'
     assert len(holdout.couplings) == 2
     assert holdout.fringe_scale_mode == (HALO_NORMALIZED if applied else UNSCALED)
     # The unscaled study integrates the substrate fringe only out to the 8 µm halo.
@@ -566,7 +578,7 @@ def test_export_cannot_publish_a_fit_without_stabilized_cases(
 
 @pytest.mark.parametrize('fits, message', [
     ((), 'at least one fit input'),
-    ((CalibrationCandidateFitInput(),), 'requires one overlap or substrate'),
+    ((CalibrationCandidateFitInput(),), 'requires one overlap, substrate, sidewall or fringe'),
     ((CalibrationCandidateFitInput(overlap_fit_path='fit.pb.json'),), 'requires fit, study and qualification paths'),
     ((CalibrationCandidateFitInput(overlap_fit_path='fit.pb.json', study_path='study.pb.json',
                                    qualification_path='invalid\x00name'),), 'without NULs'),
@@ -618,7 +630,7 @@ def test_combined_export_compares_holdouts_against_the_assembled_catalog(
     resolved = load_technology_catalog(catalog, 'calibration-candidate')
     assert resolved.selection.to_proto() == report.candidate
     provenance_sources = report.candidate.datasets.capacitance.provenance.sources
-    fit_sources = [source.sha256 for source in provenance_sources if source.id.startswith('rectangle-fit-')]
+    fit_sources = [source.sha256 for source in provenance_sources if source.id.startswith('calibration-fit-')]
     assert fit_sources == [overlap_result.fit_sha256, substrate_result.fit_sha256][:2 if accepted else 1]
     tables = resolved.tech.process_parasitics.capacitance
     overlap, = (r for r in tables.overlaps if (r.top_layer_name, r.bottom_layer_name) == ('met2', 'met1'))
@@ -675,16 +687,167 @@ def test_export_rechecks_specification_and_evidence_after_extraction(
         saved = read_message(collection, CalibrationCollection())
         changed = collection.parent / saved.run_manifest.path
 
-    def change_after_extraction(evaluation: QualificationEvaluation, target: CalibrationTarget,
-                                base: TechInfo, candidate: TechInfo, scratch: Path
-                                ) -> List[CalibrationRectangleComparison]:
-        comparisons = compare_rectangles(evaluation, target, base, candidate, scratch)
+    def change_after_extraction(evaluation: QualificationEvaluation, base: TechInfo, candidate: TechInfo,
+                                scratch: Path, additional_validation_case_ids: Set[str]
+                                ) -> List[CalibrationProductionComparison]:
+        comparisons = compare_production(evaluation, base, candidate, scratch, additional_validation_case_ids)
         with changed.open('ab') as stream:
             stream.write(b'\n')
         return comparisons
 
-    with patch('kpex.calibration.candidate.compare_rectangles', side_effect=change_after_extraction):
+    with patch('kpex.calibration.candidate.compare_production', side_effect=change_after_extraction):
         code, output = _export(specification, evidence.source, destination)
     assert code != 0 and 'changed' in output
     assert str(changed.name) in output or edited == 'specification'
     assert not destination.exists()
+
+
+LengthStudies = Tuple[Tuple[Path, Path], Tuple[Path, Path]]
+LengthEntries = Tuple[CalibrationCandidateFitInput, CalibrationCandidateFitInput]
+
+
+@pytest.fixture(scope='module')
+def length_studies(tmp_path_factory: pytest.TempPathFactory) -> LengthStudies:
+    # One independent 5 aF length error per family. Reuse the qualified
+    # matrices on either side of the residual budget without preparing twice.
+    sidewall = nominal_sidewall_evidence(tmp_path_factory.mktemp('wire-evidence'), held_out_length_error_f=5e-18)
+    fringe = nominal_fringe_evidence(tmp_path_factory.mktemp('fringe-evidence'), held_out_length_error_f=5e-18)
+    return sidewall, fringe
+
+
+def _length_entries(studies: LengthStudies, root: Path,
+                    budget_f: float = 1e-17) -> LengthEntries:
+    sidewall, fringe = studies
+    wire_path, _ = fit_qualified_sidewall(*sidewall, root / 'wires', budget_f, ('1.2',))
+    fringe_path, _ = fit_qualified_fringe(*fringe, root / 'fringe', budget_f, ('0.8',))
+    return (CalibrationCandidateFitInput(study_path=str(sidewall[0]), qualification_path=str(sidewall[1]),
+                                         sidewall_fit_path=str(wire_path)),
+            CalibrationCandidateFitInput(study_path=str(fringe[0]), qualification_path=str(fringe[1]),
+                                         fringe_fit_path=str(fringe_path)))
+
+
+@pytest.fixture(scope='module')
+def accepted_length_entries(length_studies: LengthStudies, tmp_path_factory: pytest.TempPathFactory) -> LengthEntries:
+    return _length_entries(length_studies, tmp_path_factory.mktemp('length-fits'))
+
+
+@pytest.mark.parametrize('applying', [True, False])
+def test_export_preserves_signed_sidewall_and_both_ordered_fringe_rows(
+        accepted_length_entries: LengthEntries, length_studies: LengthStudies, tmp_path: Path, applying: bool):
+    output = tmp_path / 'export'
+    entries = accepted_length_entries if applying else _length_entries(length_studies, tmp_path, 1e-18)
+    source = Path(PDK.SKY130A.config.tech_catalog_path)
+    code, message = _export(_write_specification(output, *entries), source, output)
+    assert code == 0, message
+    report = read_message(output / 'review/candidate.pb.json', CalibrationCandidateReport())
+    wire, fringe = report.fits
+    assert wire.sidewall.width_um == '1.0'
+    assert list(wire.sidewall.validation_gaps_um) == ['1.2']
+    assert list(fringe.fringe.validation_offsets_um) == ['0.8']
+    assert fringe.fringe.fixed_overlap_input.id == 'overlap'
+    assert fringe.fringe.overlap_coefficient_f_per_um2 == approx(147.57e-18)
+    for result, prefix in ((wire, 'gap'), (fringe, 'section')):
+        assert result.decision == (result.APPLY_FITTED_COEFFICIENTS if applying else result.RETAIN_BASE_COEFFICIENTS)
+        assert bool(result.retention_reasons) == (not applying)
+        # 4 length holdouts plus 4 cross-section holdouts share one layout.
+        expected = ({f'{prefix}{i}_length6' for i in range(4)}
+                    | {f'{prefix}3_length{length}' for length in (2, 4, 6, 8)})
+        assert len(result.holdout_comparisons) == len(expected)
+        assert {item.case.id for item in result.holdout_comparisons} == expected
+        for case in result.holdout_comparisons:
+            section, length = case.case.id.split('_')
+            roles = {LENGTH_HOLDOUT} if length == 'length6' else set()
+            if section == f'{prefix}3':
+                roles.add(GAP_HOLDOUT if prefix == 'gap' else OFFSET_HOLDOUT)
+            assert set(case.validation_dimensions) == roles
+            assert len(case.couplings) == 6
+            assert {(pair.entry.charge_conductor_id, pair.entry.excitation_conductor_id) for pair in case.couplings} == {
+                ('A', 'B'), ('B', 'A'), ('A', 'subs'), ('subs', 'A'), ('B', 'subs'), ('subs', 'B'),
+            }
+            if not applying:
+                assert all(pair.candidate_coupling_f == pair.base_coupling_f for pair in case.couplings)
+    catalog = output / 'review/catalog.pb.json'
+    nominal = load_technology_catalog(source, scenario_id='nominal')
+    candidate = load_technology_catalog(catalog, scenario_id=report.candidate.scenario_id)
+    expected_tech = deepcopy(nominal.tech)
+    sidewall, = wire.rows
+    upward, downward = fringe.rows
+    assert [(row.target.sideoverlap.edge.canonical_layer, row.target.sideoverlap.receiver.canonical_layer)
+            for row in fringe.rows] == [('met1', 'met2'), ('met2', 'met1')]
+    if applying:
+        tables = expected_tech.process_parasitics.capacitance
+        met1, = (row for row in tables.sidewalls if row.layer_name == 'met1')
+        values = sidewall.candidate_coefficients.sidewall
+        # Use the numerical recovery accuracy of the sidewall fit. Verify
+        # exact application of those recovered parameters in the table below.
+        assert values.coefficient_af == approx(30, rel=1e-6)
+        assert values.separation_offset_um == approx(-0.05, rel=1e-6)
+        met1.capacitance = values.coefficient_af
+        met1.offset = values.separation_offset_um
+        for source_layer, receiver, row, expected_af in (('met1', 'met2', upward, 40), ('met2', 'met1', downward, 70)):
+            value = row.candidate_coefficients.sideoverlap.capacitance_af_per_um
+            assert value == approx(expected_af)
+            table_row, = (item for item in tables.sideoverlaps
+                          if (item.in_layer_name, item.out_layer_name) == (source_layer, receiver))
+            table_row.capacitance = value
+        # Both facing edges together contribute the full numerator exactly once.
+        longest = next(item for item in wire.holdout_comparisons if item.case.id == 'gap3_length8')
+        mutual, = (pair for pair in longest.couplings
+                   if (pair.entry.charge_conductor_id, pair.entry.excitation_conductor_id) == ('A', 'B'))
+        expected_f = 8 * values.coefficient_af * 1e-18 / (1.2 + values.separation_offset_um)
+        assert mutual.candidate_coupling_f == approx(expected_f)
+        assert mutual.base_coupling_f != approx(mutual.candidate_coupling_f)
+        # Partial overlap exercises the sign of the displacement and both
+        # directed edge weights. The synthetic fit intercept is absent here.
+        partial = next(item for item in fringe.holdout_comparisons if item.case.id == 'section2_length6')
+        ab, = (pair for pair in partial.couplings
+               if (pair.entry.charge_conductor_id, pair.entry.excitation_conductor_id) == ('A', 'B'))
+        forward, reverse, width = reference_weights(2, 1, -0.5, overlap_af=147.57)
+        assert ab.candidate_coupling_f == approx(6e-18 * (40 * forward + 70 * reverse + 147.57 * width))
+    else:
+        assert all(row.base_coefficients == row.candidate_coefficients for row in (sidewall, upward, downward))
+    assert candidate.tech == expected_tech
+
+
+def test_candidate_rejects_fringe_fitted_with_a_different_overlap(
+        accepted_length_entries: LengthEntries, overlap_evidence: RectangleEvidence, tmp_path: Path):
+    # The conflicting overlap occurs later in the specification.
+    _, fringe = accepted_length_entries
+    output = tmp_path / 'export'
+    specification = _write_specification(output, fringe, overlap_evidence.entry(tmp_path))
+    code, message = _export(specification, overlap_evidence.source, output)
+    assert code != 0 and 'Repeat the fringe fit' in message and 'up' in message and 'down' in message
+    assert not output.exists()
+
+
+@pytest.mark.parametrize('change', ['offset sign', 'gap role', 'reversed coefficients', 'fixed overlap'])
+def test_length_candidate_rejects_modified_fit_evidence(
+        accepted_length_entries: LengthEntries, tmp_path: Path, change: str):
+    wire, fringe = deepcopy(accepted_length_entries)
+    if change in ('offset sign', 'gap role'):
+        entry = wire
+        path = Path(entry.sidewall_fit_path)
+        report = read_message(path, CalibrationSidewallFitReport())
+        path = tmp_path / 'edited-sidewall.pb.json'
+        entry.sidewall_fit_path = str(path)
+        if change == 'offset sign':
+            report.fit.separation_offset_um *= -1
+        else:
+            report.fit.validation_samples[0].ClearField('gap_role')
+    else:
+        entry = fringe
+        path = Path(entry.fringe_fit_path)
+        report = read_message(path, CalibrationFringeFitReport())
+        path = tmp_path / 'edited-fringe.pb.json'
+        entry.fringe_fit_path = str(path)
+        if change == 'fixed overlap':
+            report.overlap_coefficient_f_per_um2 *= 2
+        else:
+            fit = report.fit
+            fit.edge_to_receiver_coefficient_f_per_um, fit.receiver_to_edge_coefficient_f_per_um = (
+                fit.receiver_to_edge_coefficient_f_per_um, fit.edge_to_receiver_coefficient_f_per_um)
+    write_message(path, report, replace=True)
+    output = tmp_path / 'export'
+    code, message = _export(_write_specification(output, entry), Path(PDK.SKY130A.config.tech_catalog_path), output)
+    assert code != 0 and 'differs from the replayed fit' in message
+    assert not output.exists()

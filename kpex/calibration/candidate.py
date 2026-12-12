@@ -37,15 +37,20 @@ from ..common.artifacts import (
 from ..tech_catalog import ResolvedTechnology, load_technology_catalog, read_catalog_component
 from ..tech_info import TechInfo
 from ..version import __version__
-from .coefficient_bindings import read_targets, validate_coefficient_rows
-from .production_comparison import compare_rectangles
-from .rectangle_replay import VerifiedRectangleFit, replay_rectangle_fit
-from .rectangle_report import RectangleFitFamily, RectangleReport
+from .coefficient_bindings import (
+    CalibrationCoefficientKind, CoefficientRow, read_fixed_inputs, read_targets, validate_coefficient_rows,
+)
+from .production_comparison import compare_production
+from .fit_replay import FitReport, VerifiedFit, replay_fit
 from .validation import CalibrationError
 from kpex_protobuf.kpex.calibration.candidate_pb2 import (
     CalibrationCandidateFit, CalibrationCandidateFitInput, CalibrationCandidateReport, CalibrationCandidateRow,
     CalibrationCandidateSpecification, CandidateCapacitanceCoefficients,
 )
+from kpex_protobuf.kpex.calibration.coefficients_pb2 import CalibrationTarget
+from kpex_protobuf.kpex.calibration.fringe_fit_pb2 import CalibrationFringeFitReport
+from kpex_protobuf.kpex.calibration.patterns_pb2 import VALIDATION
+from kpex_protobuf.kpex.calibration.sidewall_fit_pb2 import CalibrationSidewallFitReport
 from kpex_protobuf.kpex.calibration.overlap_fit_pb2 import CalibrationOverlapFitReport
 from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationCollection
 from kpex_protobuf.kpex.calibration.substrate_fit_pb2 import CalibrationSubstrateFitReport
@@ -58,28 +63,32 @@ _ATTOFARAD_IN_FARADS: float = 1e-18
 
 
 @dataclass(frozen=True)
-class _RectangleDecision:
+class _FitDecision:
     fit: CalibrationCandidateFit
-    row_index: int
+    row_indices: Tuple[int, ...]
     study_path: Path
-    verified: VerifiedRectangleFit
+    verified: VerifiedFit
 
 
 def _fit_inputs(directory: Path, entry: CalibrationCandidateFitInput
-                ) -> Tuple[RectangleFitFamily, Path, Path, Path]:
+                ) -> Tuple[FitReport, Path, Path, Path]:
     # The arm selects the report type. External paths are resolved relative
     # to the specification, which may sit outside a solver study directory.
     match entry.WhichOneof('fit'):
         case 'overlap_fit_path':
-            family, fit = RectangleFitFamily.OVERLAP, entry.overlap_fit_path
+            prototype, fit = CalibrationOverlapFitReport(), entry.overlap_fit_path
         case 'substrate_fit_path':
-            family, fit = RectangleFitFamily.SUBSTRATE, entry.substrate_fit_path
+            prototype, fit = CalibrationSubstrateFitReport(), entry.substrate_fit_path
+        case 'sidewall_fit_path':
+            prototype, fit = CalibrationSidewallFitReport(), entry.sidewall_fit_path
+        case 'fringe_fit_path':
+            prototype, fit = CalibrationFringeFitReport(), entry.fringe_fit_path
         case _:
-            raise CalibrationError('Each candidate fit input requires one overlap or substrate fit report path')
+            raise CalibrationError('Each candidate fit input requires one overlap, substrate, sidewall or fringe report')
     paths = (fit, entry.study_path, entry.qualification_path)
     if any(not value.strip() or '\x00' in value for value in paths):
         raise CalibrationError('Each candidate fit input requires fit, study and qualification paths without NULs')
-    return family, directory / fit, directory / entry.study_path, directory / entry.qualification_path
+    return prototype, directory / fit, directory / entry.study_path, directory / entry.qualification_path
 
 
 def export_candidate(specification_path: Path, base_catalog_path: Path, output_dir: Path) -> Tuple[Path, Path]:
@@ -100,21 +109,27 @@ def export_candidate(specification_path: Path, base_catalog_path: Path, output_d
         schema_version=1, specification_sha256=specification_digest, base=base.selection.to_proto(),
         replay_kpex_version=__version__,
     )
-    decisions: List[_RectangleDecision] = []
-    assigned: Dict[Tuple[RectangleFitFamily, int], str] = {}
-    for entry, (family, fit_path, study_path, qualification_path) in zip(specification.fits, inputs, strict=True):
-        verified = replay_rectangle_fit(fit_path, study_path, qualification_path, family)
+    decisions: List[_FitDecision] = []
+    assigned: Dict[Tuple[CalibrationCoefficientKind, Tuple[str, ...]], str] = {}
+    for entry, (prototype, fit_path, study_path, qualification_path) in zip(specification.fits, inputs, strict=True):
+        verified = replay_fit(fit_path, study_path, qualification_path, prototype)
         fit = verified.report
-        _verify_nominal_selection(base, fit)
-        row, row_index = _resolve_values(base_technology, fit)
-        key = family, row_index
-        if key in assigned:
-            raise CalibrationError(f"Candidate targets '{assigned[key]}' and '{row.target.id}' "
-                                   'assign the same canonical capacitance row')
-        assigned[key] = row.target.id
+        targets = ((fit.edge_to_receiver_target, fit.receiver_to_edge_target)
+                   if isinstance(fit, CalibrationFringeFitReport) else (fit.target,))
+        _verify_nominal_selection(base, fit, targets)
+        bindings = read_targets(targets)
+        rows = validate_coefficient_rows(base_technology, bindings)
+        for binding in bindings:
+            if binding.row_key in assigned:
+                raise CalibrationError(f"Candidate targets '{assigned[binding.row_key]}' and '{binding.binding_id}' "
+                                       'assign the same canonical capacitance row')
+            assigned[binding.row_key] = binding.binding_id
+        resolved = [_resolve_values(base_technology, fit, target, row)
+                    for target, row in zip(targets, rows, strict=True)]
         applying = fit.fit.status == fit.fit.ACCEPTED
         result = report.fits.add(
-            input=entry, rows=[row], fit_sha256=verified.fit_sha256, study_sha256=fit.study_sha256,
+            input=entry, rows=[row for row, _ in resolved],
+            fit_sha256=verified.fit_sha256, study_sha256=fit.study_sha256,
             qualification_sha256=fit.qualification_sha256,
             stabilized_case_ids=[case.case_id for case in verified.qualification.report.cases],
             residual_budget_f=fit.residual_budget_f, condition_number=fit.fit.condition_number,
@@ -123,7 +138,14 @@ def export_candidate(specification_path: Path, base_catalog_path: Path, output_d
         )
         if not applying:
             result.retention_reasons.extend(fit.fit.diagnostics)
-        decisions.append(_RectangleDecision(result, row_index, study_path, verified))
+        if isinstance(fit, CalibrationSidewallFitReport):
+            result.sidewall.width_um = fit.width_um
+            result.sidewall.validation_gaps_um.extend(fit.validation_gaps_um)
+        elif isinstance(fit, CalibrationFringeFitReport):
+            result.fringe.fixed_overlap_input.CopyFrom(fit.fixed_overlap_input)
+            result.fringe.overlap_coefficient_f_per_um2 = fit.overlap_coefficient_f_per_um2
+            result.fringe.validation_offsets_um.extend(fit.validation_offsets_um)
+        decisions.append(_FitDecision(result, tuple(index for _, index in resolved), study_path, verified))
 
     bundle = output_dir / 'review'
     catalog_name = 'catalog.pb.json'
@@ -138,9 +160,12 @@ def export_candidate(specification_path: Path, base_catalog_path: Path, output_d
         report.candidate.CopyFrom(candidate.selection.to_proto())
         report.candidate.catalog_path = str(bundle / catalog_name)
         for decision in decisions:
-            decision.fit.holdout_comparisons.extend(compare_rectangles(
-                decision.verified.qualification, decision.verified.report.target,
-                base_technology, candidate_technology, Path(temp),
+            fit = decision.verified.report
+            if isinstance(fit, CalibrationFringeFitReport) and fit.fit.status == fit.fit.ACCEPTED:
+                _verify_fixed_overlap(candidate_technology, fit)
+            decision.fit.holdout_comparisons.extend(compare_production(
+                decision.verified.qualification, base_technology, candidate_technology, Path(temp),
+                _held_out_sections(fit),
             ))
         write_message(staging / report_name, report)
         _verify_evidence_unchanged(decisions)
@@ -160,7 +185,28 @@ def export_candidate(specification_path: Path, base_catalog_path: Path, output_d
     return bundle / catalog_name, bundle / report_name
 
 
-def _verify_evidence_unchanged(decisions: List[_RectangleDecision]):
+def _held_out_sections(fit: FitReport) -> Set[str]:
+    if isinstance(fit, CalibrationSidewallFitReport):
+        return {sample.case_id for sample in fit.fit.validation_samples if sample.gap_role == VALIDATION}
+    if isinstance(fit, CalibrationFringeFitReport):
+        return {sample.case_id for sample in fit.fit.validation_samples if sample.cross_section_role == VALIDATION}
+    if isinstance(fit, (CalibrationSubstrateFitReport, CalibrationOverlapFitReport)):
+        return set()
+    raise NotImplementedError(f'Holdout selection for {type(fit).__name__}')
+
+
+def _verify_fixed_overlap(candidate: TechInfo, fit: CalibrationFringeFitReport):
+    # The overlap enters both the subtracted area term and the fringe integral.
+    # Check the final dataset so declaration order cannot hide a changed row.
+    bindings = read_fixed_inputs([fit.fixed_overlap_input])
+    overlap, = validate_coefficient_rows(candidate, bindings)
+    if overlap.capacitance * _ATTOFARAD_IN_FARADS != fit.overlap_coefficient_f_per_um2:
+        raise CalibrationError(f"Fixed overlap '{fit.fixed_overlap_input.id}' differs in the candidate. "
+                               f"Repeat the fringe fit for '{fit.edge_to_receiver_target.id}' and "
+                               f"'{fit.receiver_to_edge_target.id}' with the proposed overlap coefficient")
+
+
+def _verify_evidence_unchanged(decisions: List[_FitDecision]):
     # Recheck the transitive artifacts as well as the three root digests
     # before publication. Shared collections only need their bytes read once.
     checked: Set[Tuple[Path, str]] = set()
@@ -183,7 +229,7 @@ def _verify_evidence_unchanged(decisions: List[_RectangleDecision]):
         decision.verified.verify_unchanged()
 
 
-def _verify_nominal_selection(base: ResolvedTechnology, report: RectangleReport):
+def _verify_nominal_selection(base: ResolvedTechnology, report: FitReport, targets: Tuple[CalibrationTarget, ...]):
     base_selection = base.selection.to_proto()
     if not report.case_technologies:
         raise CalibrationError('Fit has no case technology selections')
@@ -196,7 +242,8 @@ def _verify_nominal_selection(base: ResolvedTechnology, report: RectangleReport)
                 or technology.resolved_technology_sha256 != base.selection.resolved_technology_sha256
                 or technology.physical_stack_sha256 != base.selection.process_stack.sha256
                 or report.physical_stack_sha256 != technology.physical_stack_sha256):
-            raise CalibrationError(f"Case '{case_id}' for target '{report.target.id}' "
+            names = ', '.join(target.id for target in targets)
+            raise CalibrationError(f"Case '{case_id}' for target '{names}' "
                                    'does not match the base nominal technology selection')
 
 
@@ -207,11 +254,10 @@ def _to_attofarads(value: float) -> float:
     return converted
 
 
-def _resolve_values(base: TechInfo, fit: RectangleReport) -> Tuple[CalibrationCandidateRow, int]:
-    bindings = read_targets([fit.target])
-    row, = validate_coefficient_rows(base, bindings)
+def _resolve_values(base: TechInfo, fit: FitReport, target: CalibrationTarget, row: CoefficientRow
+                    ) -> Tuple[CalibrationCandidateRow, int]:
     tables = base.tech.process_parasitics.capacitance
-    review = CalibrationCandidateRow(target=fit.target)
+    review = CalibrationCandidateRow(target=target)
     base_values = review.base_coefficients
     candidate_values = review.candidate_coefficients
     applying = fit.fit.status == fit.fit.ACCEPTED
@@ -227,15 +273,29 @@ def _resolve_values(base: TechInfo, fit: RectangleReport) -> Tuple[CalibrationCa
         if applying:
             candidate_values.substrate.area_capacitance_af_per_um2 = _to_attofarads(fit.fit.area_capacitance_f_per_um2)
             candidate_values.substrate.perimeter_capacitance_af_per_um = _to_attofarads(fit.fit.perimeter_capacitance_f_per_um)
+    elif isinstance(row, CapacitanceInfo.SidewallCapacitance) and isinstance(fit, CalibrationSidewallFitReport):
+        row_index = tuple(tables.sidewalls).index(row)
+        base_values.sidewall.coefficient_af = row.capacitance
+        base_values.sidewall.separation_offset_um = row.offset
+        if applying:
+            candidate_values.sidewall.coefficient_af = _to_attofarads(fit.fit.coefficient_f)
+            candidate_values.sidewall.separation_offset_um = fit.fit.separation_offset_um
+    elif isinstance(row, CapacitanceInfo.SideOverlapCapacitance) and isinstance(fit, CalibrationFringeFitReport):
+        row_index = tuple(tables.sideoverlaps).index(row)
+        base_values.sideoverlap.capacitance_af_per_um = row.capacitance
+        if applying:
+            coefficient = (fit.fit.edge_to_receiver_coefficient_f_per_um if target == fit.edge_to_receiver_target
+                           else fit.fit.receiver_to_edge_coefficient_f_per_um)
+            candidate_values.sideoverlap.capacitance_af_per_um = _to_attofarads(coefficient)
     else:
-        raise NotImplementedError(f'Rectangle candidate coefficients for {type(row).__name__} and {type(fit).__name__}')
+        raise NotImplementedError(f'Candidate coefficients for {type(row).__name__} and {type(fit).__name__}')
     if not applying:
         candidate_values.CopyFrom(base_values)
     return review, row_index
 
 
 def _stage_catalog(base_path: Path, catalog_sha256: str, candidate_path: Path,
-                   decisions: List[_RectangleDecision]):
+                   decisions: List[_FitDecision]):
     # Check raw bytes against the already resolved source identity before using
     # their references. Resolve the copy below to verify referenced byte hashes.
     raw = base_path.read_bytes()
@@ -285,12 +345,18 @@ def _apply_coefficients(tables: CapacitanceInfo, coefficients: CandidateCapacita
         row = tables.substrates[row_index]
         row.area_capacitance = coefficients.substrate.area_capacitance_af_per_um2
         row.perimeter_capacitance = coefficients.substrate.perimeter_capacitance_af_per_um
+    elif coefficients.HasField('sidewall'):
+        row = tables.sidewalls[row_index]
+        row.capacitance = coefficients.sidewall.coefficient_af
+        row.offset = coefficients.sidewall.separation_offset_um
+    elif coefficients.HasField('sideoverlap'):
+        tables.sideoverlaps[row_index].capacitance = coefficients.sideoverlap.capacitance_af_per_um
     else:
-        raise NotImplementedError('Rectangle candidate coefficient kind')
+        raise NotImplementedError(f'Candidate coefficient kind for {coefficients}')
 
 
 def _stage_capacitance_dataset(catalog: TechnologyCatalog, directory: Path, source_id: str,
-                               decisions: List[_RectangleDecision]):
+                               decisions: List[_FitDecision]):
     source, = (item for item in catalog.datasets if item.kind == TechnologyDatasetFile.CAPACITANCE
                and item.id == source_id)
     dataset = read_message(artifact_path(directory, source.file.path), TechnologyDataset())
@@ -298,13 +364,14 @@ def _stage_capacitance_dataset(catalog: TechnologyCatalog, directory: Path, sour
     dataset.description = 'Review candidate derived from the nominal capacitance dataset and replayed fits'
     for decision in decisions:
         fit = decision.fit
-        row, = fit.rows
-        _apply_coefficients(dataset.capacitance.capacitance, row.candidate_coefficients, decision.row_index)
-        fit_source_id = f'rectangle-fit-{fit.fit_sha256}'
-        dataset.provenance.sources.add(id=fit_source_id, description='Replayed rectangle fit report',
+        for row, index in zip(fit.rows, decision.row_indices, strict=True):
+            _apply_coefficients(dataset.capacitance.capacitance, row.candidate_coefficients, index)
+        targets = ', '.join(row.target.id for row in fit.rows)
+        fit_source_id = f'calibration-fit-{fit.fit_sha256}'
+        dataset.provenance.sources.add(id=fit_source_id, description='Replayed calibration fit report',
                                        uri=f'urn:sha256:{fit.fit_sha256}', sha256=fit.fit_sha256)
         dataset.provenance.assumptions.add(
-            id=fit_source_id, description=f"Review coefficients for target '{row.target.id}'",
+            id=fit_source_id, description=f'Review coefficients for {targets}',
             reason='Unchanged rows retain the authored base data revision. Fitted values are for review.',
             source_ids=[fit_source_id],
         )

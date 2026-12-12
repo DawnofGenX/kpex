@@ -25,6 +25,7 @@
 """Fit edge-to-receiver and receiver-to-edge table rows from qualified evidence."""
 
 from dataclasses import replace
+from fractions import Fraction
 from pathlib import Path
 from typing import Dict, List, Sequence, Tuple
 
@@ -168,6 +169,13 @@ def fit_qualified_fringe(study_path: Path, qualification_path: Path, output_dir:
     offsets = validation_coordinates(validation_offsets_um, 'Validation offsets')
     validate_output_directory(output_dir)
     digest, evaluation = read_verified_qualification(study_path, qualification_path)
+    report = build_fringe_fit(evaluation, digest, budget_f, offsets)
+    return write_fit_report(output_dir / 'fit-fringe.pb.json', report, qualification_path, digest)
+
+
+def build_fringe_fit(evaluation: QualificationEvaluation, digest: str, budget_f: float,
+                       offsets: Sequence[Fraction]) -> CalibrationFringeFitReport:
+    """Compute a report from verified evidence without writing any files."""
     require_available_coordinates(offsets,
         (micrometers(case.pattern.dimensions_grid.lateral_offset, case.units)
          for case in evaluation.report.cases), 'offsets')
@@ -205,4 +213,4 @@ def fit_qualified_fringe(study_path: Path, qualification_path: Path, output_dir:
         add_refinement_sensitivity(report.refinement_sensitivity, report.fit.diagnostics, evaluation.report.cases,
                                    {item.case_id: item.coupling_f for item in observations}, report.solver.name, budget_f, refit)
     report.fit.status = CalibrationFringeFitResult.REJECTED if report.fit.diagnostics else CalibrationFringeFitResult.ACCEPTED
-    return write_fit_report(output_dir / 'fit-fringe.pb.json', report, qualification_path, digest)
+    return report

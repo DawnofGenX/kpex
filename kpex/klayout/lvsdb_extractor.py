@@ -191,10 +191,10 @@ class KLayoutExtractionContext:
     def from_isolated_plates(cls, tech: TechInfo, dbu: float,
                              plates: Mapping[NetName, Tuple[LVSLayerName, kdb.Polygon, kdb.Point]]
                              ) -> KLayoutExtractionContext:
-        """Build a flat extraction context for one isolated conductor per drawing layer.
+        """Build a flat extraction context for isolated conductors.
 
-        The probe inside each polygon identifies its net and the corresponding port.
-        The supplied layers are the computed layers that an LVS deck would provide.
+        Each probe identifies a distinct net and its port. Several disconnected
+        polygons may share the same drawing and computed layer.
         """
         layout = kdb.Layout()
         layout.dbu = dbu
@@ -203,24 +203,31 @@ class KLayoutExtractionContext:
         for net_name, (layer, shape, _) in plates.items():
             pair = tech.gds_pair_for_computed_layer_name.get(layer)
             if pair is None:
-                raise LVSDBError(f"Unknown computed layer '{layer}' for plate '{net_name}'")
+                raise LVSDBError(f"Unknown computed layer '{layer}' for conductor '{net_name}'")
             drawing = layout.layer(*pair)
-            if drawing in drawings:
-                raise LVSDBError(f"Plates require distinct drawing layers, repeated {pair}")
+            if drawing in drawings and drawings[drawing] != layer:
+                raise LVSDBError(f"Conductors on drawing {pair} resolve to different computed layers")
             drawings[drawing] = layer
             top.shapes(drawing).insert(shape)
 
         lvsdb = kdb.LayoutVsSchematic(kdb.RecursiveShapeIterator(layout, top, []))
-        conductors = {}
+        computed_layers = {}
         for drawing, layer in drawings.items():
             conductor = lvsdb.make_polygon_layer(drawing, layer)
             lvsdb.connect(conductor)
-            conductors[layer] = conductor
+            computed_layers[layer] = conductor
         lvsdb.extract_netlist()
+        probed_nets = {}
+        cluster_ids = set()
         for name, (layer, _, probe) in plates.items():
-            net = lvsdb.probe_net(conductors[layer], probe)
+            net = lvsdb.probe_net(computed_layers[layer], probe)
             if net is None:
-                raise LVSDBError(f"Cannot locate plate '{name}' on '{layer}' at {probe}")
+                raise LVSDBError(f"Cannot locate conductor '{name}' on '{layer}' at {probe}")
+            if net.cluster_id in cluster_ids:
+                raise LVSDBError(f"Conductors must be electrically distinct; '{name}' overlaps another conductor")
+            probed_nets[name] = net
+            cluster_ids.add(net.cluster_id)
+        for name, net in probed_nets.items():
             net.name = name
             net.circuit().connect_pin(net.circuit().create_pin(name), net)
         return cls.prepare_extraction(lvsdb, top.name, tech, blackbox_devices=False)

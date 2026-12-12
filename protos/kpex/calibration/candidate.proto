@@ -34,6 +34,8 @@ message CalibrationCandidateFitInput {
     oneof fit {
         string overlap_fit_path = 10;
         string substrate_fit_path = 11;
+        string sidewall_fit_path = 12;
+        string fringe_fit_path = 13;
     }
 }
 
@@ -72,7 +74,21 @@ message CalibrationCandidateFit {
     repeated CalibrationCandidateRow rows = 90;
     // Compared against the final assembled scenario. These predictions
     // are reviewed independently of the fit decision.
-    repeated CalibrationRectangleComparison holdout_comparisons = 100;
+    repeated CalibrationProductionComparison holdout_comparisons = 100;
+
+    message SidewallStudy {
+        string width_um = 1;
+        repeated string validation_gaps_um = 10;
+    }
+    message FringeStudy {
+        CalibrationFixedInput fixed_overlap_input = 1;
+        optional double overlap_coefficient_f_per_um2 = 10;
+        repeated string validation_offsets_um = 20;
+    }
+    oneof length_study {
+        SidewallStudy sidewall = 110;
+        FringeStudy fringe = 120;
+    }
 }
 
 message CalibrationCandidateRow {
@@ -89,8 +105,17 @@ message CandidateCapacitanceCoefficients {
         optional double area_capacitance_af_per_um2 = 1;
         optional double perimeter_capacitance_af_per_um = 10;
     }
+    message Sidewall {
+        optional double coefficient_af = 1; // Full facing-edge pair.
+        optional double separation_offset_um = 10; // Signed.
+    }
+    message SideOverlap {
+        optional double capacitance_af_per_um = 1; // Ordered edge to receiver.
+    }
     oneof coefficient {
         Overlap overlap = 1;
         Substrate substrate = 10;
+        Sidewall sidewall = 20;
+        SideOverlap sideoverlap = 30;
     }
 }
