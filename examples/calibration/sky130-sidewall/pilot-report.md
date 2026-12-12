@@ -1,6 +1,6 @@
 # Coarse SKY130 `met1` sidewall pilot
 
-The [pilot specification](pilot-patterns.pb.json) prepared one nominal
+The [historical 16 µm pilot specification](pilot-patterns-16um.pb.json) prepared one nominal
 `sky130A` `met1` wire pair, each `1 µm` wide and `4 µm` long, at a
 `0.28 µm` drawn gap and a `16 µm` physical stack margin. FasterCap used
 an open exterior and the [documented coarse controls](README.md#pilot-and-full-run).

@@ -6,6 +6,14 @@
         {
           "first_conductor_id": "A",
           "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
         }
       ],
       "reference_collection_id": "reference",
@@ -42,6 +50,14 @@
         {
           "first_conductor_id": "A",
           "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
         }
       ],
       "reference_collection_id": "reference",
@@ -78,6 +94,14 @@
         {
           "first_conductor_id": "A",
           "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
         }
       ],
       "reference_collection_id": "reference",
@@ -114,6 +138,14 @@
         {
           "first_conductor_id": "A",
           "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
         }
       ],
       "reference_collection_id": "reference",
@@ -150,6 +182,14 @@
         {
           "first_conductor_id": "A",
           "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
         }
       ],
       "reference_collection_id": "reference",
@@ -186,6 +226,14 @@
         {
           "first_conductor_id": "A",
           "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
         }
       ],
       "reference_collection_id": "reference",
@@ -222,6 +270,14 @@
         {
           "first_conductor_id": "A",
           "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
         }
       ],
       "reference_collection_id": "reference",
@@ -258,6 +314,14 @@
         {
           "first_conductor_id": "A",
           "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
         }
       ],
       "reference_collection_id": "reference",
@@ -294,6 +358,14 @@
         {
           "first_conductor_id": "A",
           "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
         }
       ],
       "reference_collection_id": "reference",
@@ -330,6 +402,14 @@
         {
           "first_conductor_id": "A",
           "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
         }
       ],
       "reference_collection_id": "reference",
@@ -366,6 +446,14 @@
         {
           "first_conductor_id": "A",
           "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
         }
       ],
       "reference_collection_id": "reference",
@@ -402,6 +490,14 @@
         {
           "first_conductor_id": "A",
           "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
         }
       ],
       "reference_collection_id": "reference",
@@ -438,6 +534,14 @@
         {
           "first_conductor_id": "A",
           "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
         }
       ],
       "reference_collection_id": "reference",
@@ -474,6 +578,14 @@
         {
           "first_conductor_id": "A",
           "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
         }
       ],
       "reference_collection_id": "reference",
@@ -510,6 +622,14 @@
         {
           "first_conductor_id": "A",
           "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
         }
       ],
       "reference_collection_id": "reference",
@@ -546,6 +666,14 @@
         {
           "first_conductor_id": "A",
           "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
         }
       ],
       "reference_collection_id": "reference",
@@ -587,7 +715,7 @@
   },
   "memory_limit_bytes": "5368709120",
   "patterns": {
-    "domain_margin_um": "16",
+    "domain_margin_um": "32",
     "fixed_inputs": [],
     "fringe_scale_mode": "HALO_NORMALIZED",
     "grid_um": "0.0001",
@@ -837,7 +965,7 @@
   "pdk": "sky130A",
   "runs": [
     {
-      "domain_margin_um": "16",
+      "domain_margin_um": "32",
       "id": "mesh-coarse",
       "options": {
         "jobs": 1,
@@ -854,7 +982,7 @@
       }
     },
     {
-      "domain_margin_um": "16",
+      "domain_margin_um": "32",
       "id": "mesh-medium",
       "options": {
         "jobs": 1,
@@ -871,7 +999,7 @@
       }
     },
     {
-      "domain_margin_um": "16",
+      "domain_margin_um": "32",
       "id": "reference",
       "options": {
         "jobs": 1,
@@ -888,7 +1016,7 @@
       }
     },
     {
-      "domain_margin_um": "16",
+      "domain_margin_um": "32",
       "id": "solver-coarse",
       "options": {
         "jobs": 1,
@@ -905,7 +1033,7 @@
       }
     },
     {
-      "domain_margin_um": "16",
+      "domain_margin_um": "32",
       "id": "solver-medium",
       "options": {
         "jobs": 1,
@@ -922,7 +1050,7 @@
       }
     },
     {
-      "domain_margin_um": "8",
+      "domain_margin_um": "24",
       "id": "domain-small",
       "options": {
         "jobs": 1,
@@ -939,7 +1067,7 @@
       }
     },
     {
-      "domain_margin_um": "12",
+      "domain_margin_um": "28",
       "id": "domain-medium",
       "options": {
         "jobs": 1,

@@ -28,11 +28,13 @@ from itertools import takewhile
 from pathlib import Path
 import shutil
 import tarfile
+from typing import Dict, Set, Tuple
 
 import pytest
 
 from kpex.calibration.makefile import generate_makefile
 from kpex.calibration.qualification import evaluate_qualification
+from kpex.fastercap.calibration_backend import controls_message
 from kpex.common.artifacts import read_message
 from kpex_protobuf.kpex.calibration.coefficients_pb2 import SidewallTarget
 from kpex_protobuf.kpex.calibration.patterns_pb2 import PatternSetSpecification, TRAINING, VALIDATION
@@ -81,14 +83,40 @@ def test_sidewall_example_separates_length_and_gap_holdouts(tmp_path: Path):
     assert pilot.targets == specification.patterns.targets
     assert pilot.grid_um == specification.patterns.grid_um
     assert pilot.fringe_scale_mode == specification.patterns.fringe_scale_mode
-    coarse, = (run for run in specification.runs if run.id == 'mesh-coarse')
-    assert pilot.domain_margin_um == coarse.domain_margin_um
+    assert pilot.domain_margin_um == specification.patterns.domain_margin_um == '32'
+    historical = read_message(SPECIFICATION.with_name('pilot-patterns-16um.pb.json'), PatternSetSpecification())
+    assert historical.domain_margin_um == '16'
+    historical.domain_margin_um = pilot.domain_margin_um
+    assert historical == pilot
 
     assert {case.case_id for case in specification.cases} == {pattern.id for pattern in patterns}
     for case in specification.cases:
-        pair, = case.coupling_pairs
-        assert (pair.first_conductor_id, pair.second_conductor_id) == ('A', 'B')
-    assert len(specification.runs) == 7
+        assert [(pair.first_conductor_id, pair.second_conductor_id) for pair in case.coupling_pairs] == [
+            ('A', 'B'), ('A', 'subs'), ('B', 'subs'),
+        ]
+        assert case.reference_collection_id == 'reference'
+        assert {refinement.axis: list(refinement.collection_ids) for refinement in case.refinements} == {
+            MESH: ['mesh-coarse', 'mesh-medium', 'reference'],
+            GMRES: ['solver-coarse', 'solver-medium', 'reference'],
+            DOMAIN: ['domain-small', 'domain-medium', 'reference'],
+        }
+    expected_variants = {
+        'mesh-coarse': ('32', 16.0, 1e-8), 'mesh-medium': ('32', 8.0, 1e-8),
+        'solver-coarse': ('32', 4.0, 1e-4), 'solver-medium': ('32', 4.0, 1e-6),
+        'domain-small': ('24', 4.0, 1e-8), 'domain-medium': ('28', 4.0, 1e-8),
+        'reference': ('32', 4.0, 1e-8),
+    }
+    assert len(specification.runs) == len(expected_variants)
+    assert {run.id for run in specification.runs} == expected_variants.keys()
+    for run in specification.runs:
+        controls = controls_message(run.options.solver_controls)
+        assert (run.domain_margin_um, controls.mesh_max_area_um2, controls.gmres_tolerance) == expected_variants[run.id]
+        assert controls.mesh_min_angle_deg == 30
+        assert controls.mesh_refinement == 0.0001953125
+        assert controls.interaction_ratio == 0.5
+        assert not controls.HasField('automatic_tolerance')
+    assert specification.tolerance.absolute_floor_f == 2e-18
+    assert specification.tolerance.relative_tolerance == 0.02
     assert specification.memory_limit_bytes == 5 * 1024 ** 3
     assert all(run.options.jobs == run.options.threads_per_job == 1 for run in specification.runs)
     assert all(run.options.solver_timeout_seconds == 900 for run in specification.runs)
@@ -99,43 +127,57 @@ def test_sidewall_example_separates_length_and_gap_holdouts(tmp_path: Path):
     assert list(takewhile(lambda token: not token.startswith('--'), fit[gap_option + 1:])) == ['0.56']
 
 
-@pytest.mark.parametrize('variant', ['mesh-only', 'all-three-axes', 'enlarged-margin'])
-def test_sidewall_pilot_evidence_replays_offline(tmp_path: Path, variant: str):
+MESH = CalibrationRefinementAxis.INITIAL_MESH_MAX_AREA
+GMRES = CalibrationRefinementAxis.LINEAR_SOLVER_TOLERANCE
+DOMAIN = CalibrationRefinementAxis.DOMAIN_MARGIN
+MESH_AT_16 = (('mesh-16', 16.0), ('mesh-8', 8.0), ('mesh-4', 4.0))
+MESH_ARCHIVE = ('fastercap-initial-mesh', 'collections.tar.gz')
+PRIOR_DOMAIN_ARCHIVE = ('fastercap-enlarged-margin', 'additional-collections.tar.gz')
+MUTUAL = {('A', 'B'), ('B', 'A')}
+WIRE_SUBSTRATE = {('A', 'subs'), ('subs', 'A'), ('B', 'subs'), ('subs', 'B')}
+GROUNDED_DIAGONALS = {('A', 'A'), ('B', 'B')}
+
+
+@pytest.mark.parametrize('archives, expected_status, levels_by_axis, over_budget_by_step', [
+    pytest.param(
+        (MESH_ARCHIVE,), CalibrationQualificationStatus.INCOMPLETE, {MESH: MESH_AT_16}, {},
+        id='mesh-only',
+    ),
+    pytest.param(
+        (MESH_ARCHIVE, ('fastercap-pilot-qualification', 'additional-collections.tar.gz')),
+        CalibrationQualificationStatus.INCOMPLETE,
+        {
+            MESH: MESH_AT_16,
+            GMRES: (('solver-coarse', 1e-4), ('solver-medium', 1e-6), ('mesh-4', 1e-8)),
+            DOMAIN: (('domain-small', 80000), ('domain-medium', 120000), ('mesh-4', 160000)),
+        },
+        {(DOMAIN, 0): MUTUAL | WIRE_SUBSTRATE, (DOMAIN, 1): MUTUAL | GROUNDED_DIAGONALS},
+        id='all-three-axes-at-16um',
+    ),
+    pytest.param(
+        (MESH_ARCHIVE, PRIOR_DOMAIN_ARCHIVE), CalibrationQualificationStatus.INCOMPLETE,
+        {DOMAIN: (('mesh-4', 160000), ('domain-20', 200000), ('domain-24', 240000))},
+        {(DOMAIN, 1): MUTUAL}, id='enlarged-margin',
+    ),
+    pytest.param(
+        (PRIOR_DOMAIN_ARCHIVE, ('fastercap-reference-32um', 'additional-collections.tar.gz')),
+        CalibrationQualificationStatus.STABILIZED,
+        {
+            DOMAIN: (('domain-24', 240000), ('domain-28', 280000), ('domain-32', 320000)),
+            MESH: (('mesh-coarse', 16.0), ('mesh-medium', 8.0), ('domain-32', 4.0)),
+            GMRES: (('solver-coarse', 1e-4), ('solver-medium', 1e-6), ('domain-32', 1e-8)),
+        },
+        {}, id='all-three-axes-at-32um',
+    ),
+])
+def test_sidewall_pilot_evidence_replays_offline(
+        tmp_path: Path, archives: Tuple[Tuple[str, str], ...], expected_status: int,
+        levels_by_axis: Dict[int, Tuple[Tuple[str, float], ...]],
+        over_budget_by_step: Dict[Tuple[int, int], Set[Tuple[str, str]]]):
     evidence = SPECIFICATION.parent / 'evidence'
-    mesh = evidence / 'fastercap-initial-mesh'
-    root = mesh
-    archives = [mesh / 'collections.tar.gz']
-    stabilized = CalibrationQualificationStatus.STABILIZED
-    incomplete = CalibrationQualificationStatus.INCOMPLETE
-    expected_statuses = {CalibrationRefinementAxis.INITIAL_MESH_MAX_AREA: stabilized}
-    expected_levels = {CalibrationRefinementAxis.INITIAL_MESH_MAX_AREA: [16.0, 8.0, 4.0]}
-    mutual = {('A', 'B'), ('B', 'A')}
-    expected_over_budget = {}
-    if variant == 'all-three-axes':
-        root = evidence / 'fastercap-pilot-qualification'
-        archives.append(root / 'additional-collections.tar.gz')
-        expected_statuses.update({
-            CalibrationRefinementAxis.LINEAR_SOLVER_TOLERANCE: stabilized,
-            CalibrationRefinementAxis.DOMAIN_MARGIN: incomplete,
-        })
-        expected_levels.update({
-            CalibrationRefinementAxis.LINEAR_SOLVER_TOLERANCE: [1e-4, 1e-6, 1e-8],
-            CalibrationRefinementAxis.DOMAIN_MARGIN: [80000, 120000, 160000],
-        })
-        expected_over_budget = {
-            (CalibrationRefinementAxis.DOMAIN_MARGIN, 0): mutual | {
-                ('A', 'subs'), ('subs', 'A'), ('B', 'subs'), ('subs', 'B'),
-            },
-            (CalibrationRefinementAxis.DOMAIN_MARGIN, 1): mutual | {('A', 'A'), ('B', 'B')},
-        }
-    elif variant == 'enlarged-margin':
-        root = evidence / 'fastercap-enlarged-margin'
-        archives.append(root / 'additional-collections.tar.gz')
-        expected_statuses = {CalibrationRefinementAxis.DOMAIN_MARGIN: incomplete}
-        expected_levels = {CalibrationRefinementAxis.DOMAIN_MARGIN: [160000, 200000, 240000]}
-        expected_over_budget = {(CalibrationRefinementAxis.DOMAIN_MARGIN, 1): mutual}
-    for path in archives:
-        with tarfile.open(path, 'r:gz') as archive:
+    root = evidence / archives[-1][0]
+    for folder, filename in archives:
+        with tarfile.open(evidence / folder / filename, 'r:gz') as archive:
             archive.extractall(tmp_path, filter='data')
     study = tmp_path / 'study.pb.json'
     shutil.copyfile(root / study.name, study)
@@ -147,18 +189,19 @@ def test_sidewall_pilot_evidence_replays_offline(tmp_path: Path, variant: str):
     saved, = archived.cases
     assert current.case_id == saved.case_id == 'met1_g280nm_l4um'
     assert current.reference_native_matrix == saved.reference_native_matrix
-    # Missing axes and a comparable but unstable axis both give an incomplete case.
-    assert current.status == saved.status == incomplete
+    assert current.status == saved.status == expected_status
     assert current.diagnostics == saved.diagnostics
-    assert {axis.axis for axis in current.refinements} == expected_levels.keys()
-    assert len(current.refinements) == len(saved.refinements)
-    if variant == 'enlarged-margin':
-        assert list(replayed.study.cases[0].refinements[0].collection_ids) == ['mesh-4', 'domain-20', 'domain-24']
-        assert replayed.study.cases[0].reference_collection_id == 'domain-24'
+    assert {axis.axis for axis in current.refinements} == levels_by_axis.keys()
+    reference = replayed.study.cases[0].reference_collection_id
+    assert all(levels[-1][0] == reference for levels in levels_by_axis.values())
     for refinement, saved_refinement in zip(current.refinements, saved.refinements, strict=True):
         assert refinement.axis == saved_refinement.axis
-        assert refinement.status == saved_refinement.status == expected_statuses[refinement.axis]
-        assert [level.parameter_value for level in refinement.levels] == expected_levels[refinement.axis]
+        expected_levels = levels_by_axis[refinement.axis]
+        assert [(level.collection_id, level.parameter_value) for level in refinement.levels] == list(expected_levels)
+        expected_axis_status = (CalibrationQualificationStatus.INCOMPLETE
+                                if any(axis == refinement.axis for axis, _ in over_budget_by_step)
+                                else CalibrationQualificationStatus.STABILIZED)
+        assert refinement.status == saved_refinement.status == expected_axis_status
         assert len(refinement.changes) == len(saved_refinement.changes) == 2
         assert all(not diagnostic.violations for level in refinement.levels
                    for diagnostic in level.matrix_diagnostics)
@@ -169,12 +212,9 @@ def test_sidewall_pilot_evidence_replays_offline(tmp_path: Path, variant: str):
                 (item.entry.charge_conductor_id, item.entry.excitation_conductor_id)
                 for item in change.entries if abs(item.signed_delta_f) > item.allowed_change_f
             }
-            expected = expected_over_budget.get((refinement.axis, step), set())
+            expected = over_budget_by_step.get((refinement.axis, step), set())
             assert over_budget == expected
             assert change.within_budget == (not expected)
             # The grounded two-wire block alone would discard both wire–substrate couplings.
             assert {(item.entry.charge_conductor_id, item.entry.excitation_conductor_id)
-                    for item in change.entries} == {
-                ('A', 'A'), ('A', 'B'), ('B', 'A'), ('B', 'B'),
-                ('A', 'subs'), ('subs', 'A'), ('B', 'subs'), ('subs', 'B'),
-            }
+                    for item in change.entries} == MUTUAL | WIRE_SUBSTRATE | GROUNDED_DIAGONALS

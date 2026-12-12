@@ -61,7 +61,7 @@ electrostatic exterior with zero potential at infinity. The
 [SKY130 overlap workflow](../sky130-overlap/workflow-fastercap.pb.json) provides
 the starting controls. The [retained overlap comparison](../sky130-overlap/pilot-report.md#retained-fastercap-comparison)
 records an open-exterior solve on the same technology. The physical stack margin
-varies over `8`, `12` and `16 µm`. The initial surface mesh maximum triangle
+varies over `24`, `28` and `32 µm`. The initial surface mesh maximum triangle
 area varies over `16`, `8` and `4 µm²`, and the GMRES tolerance over `1e-4`,
 `1e-6` and `1e-8`. Each series changes only its own control. The manual
 FasterCap refinement parameter `-m` stays fixed at `0.0001953125`. The seven
@@ -72,7 +72,9 @@ one geometry. The [initial mesh comparison](mesh-comparison.md) reports all
 three mesh levels, the directed coupling changes and an offline qualification
 replay. The [combined pilot report](pilot-qualification.md) adds the GMRES
 and domain comparisons. The [enlarged-margin check](enlarged-margin.md)
-also exceeds the entry-wise allowance on its final transition.
+exceeded the allowance from `20→24 µm`. The [32 µm reference report](reference-32um.md)
+tests the same pilot geometry with the controls used by the proposed full
+workflow.
 The numerical allowance is the greater of `2 aF` and `2%` of the reference
 entry magnitude. The inherited `10 aF` fit budget limits the per-length
 training and holdout residuals and the distributed-coupling slope error multiplied
@@ -90,15 +92,34 @@ process. For the direct pilot command,
 verify the same limits with `make -C met1-sidewall limits` in the same cgroup
 before starting the guard and running the commands below.
 
-The [pilot specification](pilot-patterns.pb.json) selects the shortest wires
-(`4 µm`) at the narrowest gap (`0.28 µm`) from the full study. This keeps the
-first run small while sampling the closest facing sidewalls. To reproduce the
-saved initial-mesh series from the repository root, prepare the pilot and run
+The current [pilot specification](pilot-patterns.pb.json) selects the shortest
+wires (`4 µm`) at the narrowest gap (`0.28 µm`) and uses the `32 µm` reference
+margin. This keeps the first run small while sampling the closest facing
+sidewalls. Use the [32 µm offline replay](reference-32um.md#offline-replay) to
+review the seven saved runs before starting the wider study.
+
+### Reproduce the 32 µm qualification
+
+Under the resource guard above, prepare the current `pilot-patterns.pb.json`
+using the command below with a fresh output directory, then run the same
+solve command against its manifest. The coarse mesh uses `16 µm²` at
+`1e-8`. Repeat it at `8` and `4 µm²` with that same manifest, changing
+only `--mesh-max-area-um2` and the output path. At `4 µm²`, repeat with
+`--fastercap-gmres-tolerance` set to `1e-4` and `1e-6` in separate directories.
+For the margin series, prepare separate copies of the specification with
+only `domain_margin_um` changed to `"24"` or `"28"`, then run each using
+`4 µm²` and `1e-8`. All three series share the `32 µm` solve with those
+same fine controls. Preserve each collection and resource receipt.
+
+### Reproduce the earlier 16 µm pilot
+
+To reproduce the earlier saved initial-mesh series from the repository root,
+prepare the [original 16 µm specification](pilot-patterns-16um.pb.json) and run
 the coarse solve below. Preserve the logs and any stopped checkpoint.
 
 ```sh
 kpex calibrate prepare --pdk sky130A \
-  --patterns examples/calibration/sky130-sidewall/pilot-patterns.pb.json \
+  --patterns examples/calibration/sky130-sidewall/pilot-patterns-16um.pb.json \
   --out-dir met1-sidewall-pilot
 kpex calibrate solve --manifest met1-sidewall-pilot/manifest.json \
   --solver fastercap --jobs 1 --threads-per-job 1 --solver-timeout-seconds 900 \
@@ -123,14 +144,14 @@ tolerance. Change one control per series and retain the resource limits above.
 The [combined offline replay](pilot-qualification.md#offline-replay) uses the
 saved outputs of all seven runs.
 
-The [enlarged-margin check](enlarged-margin.md) extends the series to
-`20` and `24 µm`. Hold the 16-geometry sweep while the domain axis remains
-incomplete. Repeat the initial-mesh and GMRES-tolerance series at any new
-shared reference before starting the length-and-gap study.
+### Start the proposed length-and-gap study
 
-If these checks support proceeding, run `make -C met1-sidewall solve-mesh-coarse`
-to apply the coarse controls to all 16 study geometries in serial, including a
-fresh solve of the pilot geometry.
+The pilot qualification covers one geometry. The proposed full workflow
+uses `32 µm` as its shared reference and now tracks both directions of all
+three native coupling pairs for every geometry. The first stage is
+`make -C met1-sidewall solve-mesh-coarse` under the limits above. It applies the
+coarse controls to all 16 geometries in serial, including a fresh solve of
+the pilot geometry.
 `make -C met1-sidewall all` completes the study and reuses successful stamped
 stages. Qualification checks the collected native matrices before fitting.
 The workflow writes evidence and fit reports without editing technology data.

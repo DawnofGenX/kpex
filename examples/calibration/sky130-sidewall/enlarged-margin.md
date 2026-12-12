@@ -59,10 +59,9 @@ runs retained the same two
 equal-permittivity dummy-interface warnings as the
 [coarse run](pilot-report.md).
 
-The next check is a guarded domain series on this same geometry seeking
-two successive transitions within budget. A new shared reference needs its
-own initial-mesh and GMRES-tolerance series before launching the full
-length-and-gap study.
+The [subsequent 32 µm reference study](reference-32um.md) tested `24`, `28`, and
+`32 µm` on this same geometry and assessed the initial mesh and GMRES tolerance
+again at the new shared reference.
 
 ## Offline replay
 
