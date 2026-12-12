@@ -1,0 +1,180 @@
+#
+# --------------------------------------------------------------------------------
+# SPDX-FileCopyrightText: 2024-2026 Martin Jan Köhler and Harald Pretl
+# Johannes Kepler University, Institute for Integrated Circuits.
+#
+# This file is part of KPEX
+# (see https://github.com/iic-jku/kpex).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <http://www.gnu.org/licenses/>.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# --------------------------------------------------------------------------------
+#
+
+"""The nominal met1-to-met2 fringe workflow separates both directions and full offsets."""
+
+from decimal import Decimal
+from pathlib import Path
+import numpy as np
+import pytest
+
+from kpex.calibration.fringe_fit import FringeGeometry, FringeModel
+from kpex.common.artifacts import read_message
+from kpex.kpex_cli import KpexCLI
+from kpex_protobuf.kpex.calibration.coefficients_pb2 import HALO_NORMALIZED
+from kpex_protobuf.kpex.calibration.patterns_pb2 import TRAINING, VALIDATION
+from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationRefinementAxis as Axis
+from kpex_protobuf.kpex.calibration.preparation_pb2 import CalibrationManifest
+from kpex_protobuf.kpex.calibration.workflow_pb2 import CalibrationWorkflowFit, CalibrationWorkflowSpecification
+from kpex_protobuf.kpex.fastercap.calibration_pb2 import CalibrationControls
+from kpex_protobuf.kpex.tech.tech_pb2 import Technology
+from tests.common.cli_runner import run_cli
+
+ROOT = Path(__file__).resolve().parents[2] / 'examples/calibration/sky130-fringe'
+SPECIFICATION = ROOT / 'workflow-fastercap.pb.json'
+PILOT = ROOT / 'pilot-patterns.pb.json'
+
+
+def test_nominal_fringe_workflow_generates_and_prepares_an_identifiable_plan(tmp_path: Path):
+    specification = read_message(SPECIFICATION, CalibrationWorkflowSpecification())
+    output = tmp_path / 'workflow'
+    code, message = run_cli(KpexCLI().main, [
+        'kpex', 'calibrate', 'makefile', '--specification', str(SPECIFICATION), '--out-dir', str(output),
+    ])
+    assert code == 0, message
+    assert 'No preparation or solves have run' in message
+    makefile = (output / 'Makefile').read_text(encoding='utf-8')
+    assert 'calibrate fit-fringe' in makefile
+    assert '--validation-offsets-um -0.92' in makefile
+    assert len(specification.patterns.patterns) == 16
+    assert len(specification.runs) == 7
+    assert len(specification.runs) * len(specification.patterns.patterns) == 112
+    assert {case.case_id for case in specification.cases} == {
+        pattern.id for pattern in specification.patterns.patterns
+    }
+
+    patterns = specification.patterns.patterns
+    sections = {}
+    for pattern in patterns:
+        geometry = pattern.directional_fringe
+        key = (float(pattern.width_um), float(geometry.receiver_width_um),
+               float(geometry.lateral_offset_um))
+        sections.setdefault(key, []).append(pattern)
+        assert geometry.edge_layer == 'met1'
+        assert geometry.receiver_layer == 'met2'
+        assert key[0] != key[1]
+        assert set(pattern.target_ids) == {'met1_to_met2', 'met2_to_met1'}
+        assert list(pattern.fixed_input_ids) == ['met2_met1_overlap']
+    assert len(sections) == 4
+    assert {key[2] for key in sections} == {-0.92, -0.46, -0.23, 1.15}
+    overlaps, gaps = [], []
+    for key, members in sections.items():
+        assert {pattern.length_um for pattern in members if pattern.role == TRAINING} == {'4', '8', '16'}
+        assert {pattern.length_um for pattern in members if pattern.role == VALIDATION} == {'12'}
+        width = Decimal(members[0].width_um)
+        receiver_width = Decimal(members[0].directional_fringe.receiver_width_um)
+        offset = Decimal(members[0].directional_fringe.lateral_offset_um)
+        a_edges = (Decimal(0), width)
+        b_edges = (width + offset, width + offset + receiver_width)
+        assert set(a_edges).isdisjoint(b_edges)
+        max_separation = max(abs(a - b) for a in a_edges for b in b_edges)
+        assert max_separation < Decimal('8')
+        intersection = max(Decimal(0), min(a_edges[1], b_edges[1]) - max(a_edges[0], b_edges[0]))
+        if intersection > 0:
+            overlaps.append(intersection)
+            assert intersection < min(width, receiver_width)
+        else:
+            gap = max(b_edges[0] - a_edges[1], a_edges[0] - b_edges[1])
+            assert gap > 0
+            gaps.append(gap)
+    assert len(overlaps) == 3
+    assert len(gaps) == 1
+    held_out = [pattern for pattern in patterns
+                if float(pattern.directional_fringe.lateral_offset_um) == -0.92]
+    assert len(held_out) == 4
+    assert {pattern.role for pattern in held_out} == {TRAINING, VALIDATION}
+    assert list(specification.fit.validation_offsets_um) == ['-0.92']
+    assert specification.fit.method == CalibrationWorkflowFit.FRINGE
+    assert specification.fit.residual_budget_f == 1e-17
+
+    # The actual production integral supplies both directional columns. Normalize
+    # each column as the fitter does; a low condition number makes their joint
+    # coefficients distinguishable after independent finite-length fits.
+    pilot_manifest_dir = tmp_path / 'prepared-pilot'
+    code, message = run_cli(KpexCLI().main, [
+        'kpex', 'calibrate', 'prepare', '--pdk', 'sky130A', '--patterns', str(PILOT),
+        '--out-dir', str(pilot_manifest_dir),
+    ])
+    assert code == 0, message
+    manifest = read_message(pilot_manifest_dir / 'manifest.json', CalibrationManifest())
+    technology = read_message(pilot_manifest_dir / 'technology.pb.json', Technology())
+    assert manifest.technology.name == 'sky130A'
+    assert manifest.technology_side_halo_um == 8
+    layers = {layer.name: layer for layer in technology.process_stack.layers}
+    assert layers['met1'].metal_layer.z + layers['met1'].metal_layer.thickness < layers['met2'].metal_layer.z
+    assert manifest.fringe_scale_mode == HALO_NORMALIZED
+    overlap, = [row for row in technology.process_parasitics.capacitance.overlaps
+                if (row.top_layer_name, row.bottom_layer_name) == ('met2', 'met1')]
+    assert overlap.capacitance == pytest.approx(147.570)
+    model = FringeModel(overlap.capacitance * 1e-18, manifest.technology_side_halo_um, True)
+    held_out_offsets = {float(value) for value in specification.fit.validation_offsets_um}
+    training_sections = [key for key in sections if key[2] not in held_out_offsets]
+    design = np.array([model.basis(FringeGeometry(*key))[:2] for key in training_sections])
+    normalized = design / np.linalg.norm(design, axis=0)
+    assert np.linalg.matrix_rank(normalized) == 2
+    assert np.linalg.cond(normalized) < 5
+    assert np.all(np.linalg.norm(design, axis=0) > 0)
+
+    # The nominal fixed overlap row and both sideoverlap directions survive the
+    # real preparation path as typed table bindings; this plan still has no solve.
+    assert manifest.fixed_inputs[0].id == 'met2_met1_overlap'
+    assert manifest.fixed_inputs[0].overlap.top.canonical_layer == 'met2'
+    assert manifest.fixed_inputs[0].overlap.bottom.canonical_layer == 'met1'
+    targets = {target.id: target for target in manifest.targets}
+    assert (targets['met1_to_met2'].sideoverlap.edge.process_profile,
+            targets['met1_to_met2'].sideoverlap.receiver.process_profile) == ('met1', 'met2')
+    assert (targets['met2_to_met1'].sideoverlap.edge.process_profile,
+            targets['met2_to_met1'].sideoverlap.receiver.process_profile) == ('met2', 'met1')
+
+    expected_pairs = {('A', 'B'), ('A', 'subs'), ('B', 'subs')}
+    for case in specification.cases:
+        assert {(pair.first_conductor_id, pair.second_conductor_id) for pair in case.coupling_pairs} == expected_pairs
+        assert case.reference_collection_id == 'reference'
+        assert {refinement.axis for refinement in case.refinements} == {
+            Axis.LINEAR_SOLVER_TOLERANCE, Axis.INITIAL_MESH_MAX_AREA, Axis.DOMAIN_MARGIN,
+        }
+    assert specification.memory_limit_bytes == 5 * 1024**3
+    assert specification.solver == 'fastercap'
+    assert all(run.options.jobs == run.options.threads_per_job == 1 for run in specification.runs)
+    assert all(run.options.solver_timeout_seconds == 900 for run in specification.runs)
+    runs = {run.id: run for run in specification.runs}
+    expected_controls = {
+        'mesh-coarse': ('16', 1e-8, 16.0),
+        'mesh-medium': ('16', 1e-8, 8.0),
+        'reference': ('16', 1e-8, 4.0),
+        'solver-coarse': ('16', 1e-4, 4.0),
+        'solver-medium': ('16', 1e-6, 4.0),
+        'domain-small': ('8', 1e-8, 4.0),
+        'domain-medium': ('12', 1e-8, 4.0),
+    }
+    for run_id, (margin, tolerance, area) in expected_controls.items():
+        run = runs[run_id]
+        assert run.domain_margin_um == margin
+        controls = CalibrationControls()
+        assert run.options.solver_controls.Unpack(controls)
+        assert controls.gmres_tolerance == tolerance
+        assert controls.mesh_max_area_um2 == area
+        assert controls.interaction_ratio == 0.5
+        assert controls.mesh_min_angle_deg == 30
+        assert controls.mesh_refinement == 0.0001953125
