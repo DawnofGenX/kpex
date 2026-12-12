@@ -41,6 +41,60 @@ The formal workflow requires **88 solves** across eight rectangles and eleven se
 per rectangle. The refinement axes share one reference setting. The two
 surface-placement probes per rectangle are additional diagnostics.
 
+## Wide-plate study
+
+The [wide-plate workflow](workflow-wide-palace.pb.json) repeats the same
+eleven settings on eight larger rectangles. Keep its fit separate from the
+narrow rectangles. The [earlier study](study-report.md#model-and-applicability)
+found an area coefficient above the physical upper bound for the nominal stack.
+Here both dimensions are at least `16 µm`, or `10.84` times the
+`1.4761 µm` separation between `met1` and the substrate.
+
+| Role | Width × length (µm) |
+| --- | --- |
+| Training | 16 × 16, 16 × 32, 16 × 36, 24 × 24, 16 × 48, 36 × 36 |
+| Validation | 20 × 28, 28 × 32 |
+
+The `16 × 32` and `24 × 24 µm` plates both have a `96 µm` perimeter.
+Their area difference of `64 µm²` isolates the area term in the fitted
+model. The `16 × 36` and `24 × 24 µm` plates both have area `576 µm²`.
+Their perimeter difference of `8 µm` isolates the perimeter term.
+The full training design has rank three and a column-normalized condition
+number of `26.23`. With each training coupling perturbed independently by
+up to `10 aF`, the maximum changes in the least-squares coefficients are
+`0.0778 aF/µm²` for area and `0.9811 aF/µm` for perimeter. These are
+design sensitivities calculated before solving.
+
+Generate the workflow and prepare only the smallest wide plate first.
+
+```sh
+kpex calibrate makefile \
+  --specification examples/calibration/sky130-substrate/workflow-wide-palace.pb.json \
+  --out-dir met1-substrate-wide
+kpex calibrate prepare --pdk sky130A \
+  --patterns examples/calibration/sky130-substrate/wide-pilot-patterns.pb.json \
+  --out-dir wide-pilot
+```
+
+With the same process-tree guard, memory and swap limits as above, check
+`make -C met1-substrate-wide limits` and run the coarse pilot.
+
+```sh
+kpex calibrate solve --manifest wide-pilot/manifest.json \
+  --solver palace --solver-options met1-substrate-wide/options/mesh-coarse.pb.json \
+  --jobs 1 --threads-per-job 1 --solver-timeout-seconds 900 \
+  --out-dir wide-pilot-coarse
+```
+
+Review memory, time and matrix diagnostics before refining this geometry.
+Qualify all four axes on the pilot before expanding to the 88 formal solves
+with `make -C met1-substrate-wide all`. The two independent surface placements
+add 16 diagnostic solves. Compare the fitted area term and its refinement
+sensitivity with the nominal series-layer estimate of `25.385140 aF/µm²`
+and upper bound of `28.310146 aF/µm²` in the [physical check](study-report.md).
+Report the held-out residuals at the same `10 aF` budget. The narrow range
+requires its own qualification and fit decision.
+
 ## What is fitted
 
 The six training rectangles are `2 × 4`, `2 × 10`, `4 × 4`, `4 × 10`, `6 × 8` and
