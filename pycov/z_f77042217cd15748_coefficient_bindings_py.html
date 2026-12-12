@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-    <title>Coverage for kpex/calibration/coefficient_bindings.py: 98%</title>
+    <title>Coverage for kpex/calibration/coefficient_bindings.py: 99%</title>
     <link rel="icon" sizes="32x32" href="favicon_32_cb_c827f16f.png">
     <link rel="stylesheet" href="style_cb_4667309f.css" type="text/css">
     <script src="coverage_html_cb_54cfdca1.js" defer></script>
@@ -12,7 +12,7 @@
     <div class="content">
         <h1>
             <span class="text">Coverage for </span><b>kpex<span class="sep">/</span>calibration<span class="sep">/</span>coefficient_bindings.py</b>:
-            <span class="pc_cov">98%</span>
+            <span class="pc_cov">99%</span>
         </h1>
         <aside id="help_panel_wrapper">
             <input id="help_panel_state" type="checkbox">
@@ -55,8 +55,8 @@
         </aside>
         <h2>
             <span class="text">173 statements &nbsp;</span>
-            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">170<span class="text"> run</span></button>
-            <button type="button" class="mis show_mis button_toggle_mis" value="mis" data-shortcut="m" title="Toggle lines missing">3<span class="text"> missing</span></button>
+            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">171<span class="text"> run</span></button>
+            <button type="button" class="mis show_mis button_toggle_mis" value="mis" data-shortcut="m" title="Toggle lines missing">2<span class="text"> missing</span></button>
             <button type="button" class="exc show_exc button_toggle_exc" value="exc" data-shortcut="x" title="Toggle lines excluded">14<span class="text"> excluded</span></button>
         </h2>
         <p class="text">
@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_f77042217cd15748_collect_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-12 19:49 +0000
+            created at 2026-12-12 19:53 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -331,7 +331,7 @@
     <p class="run"><span class="n"><a id="t249" href="#t249">249</a></span><span class="t">                <span class="nam">values</span> <span class="op">=</span> <span class="op">[</span><span class="nam">row</span><span class="op">.</span><span class="nam">capacitance</span> <span class="key">for</span> <span class="nam">row</span> <span class="key">in</span> <span class="nam">rows</span><span class="op">]</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t250" href="#t250">250</a></span><span class="t">                <span class="nam">top</span><span class="op">,</span> <span class="nam">bottom</span> <span class="op">=</span> <span class="op">(</span><span class="nam">profiles</span><span class="op">[</span><span class="nam">binding</span><span class="op">.</span><span class="nam">process_profile</span><span class="op">]</span><span class="op">.</span><span class="nam">metal_layer</span> <span class="key">for</span> <span class="nam">binding</span> <span class="key">in</span> <span class="nam">target</span><span class="op">.</span><span class="nam">bindings</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t251" href="#t251">251</a></span><span class="t">                <span class="key">if</span> <span class="nam">top</span><span class="op">.</span><span class="nam">z</span> <span class="op">&lt;=</span> <span class="nam">bottom</span><span class="op">.</span><span class="nam">z</span> <span class="op">+</span> <span class="nam">bottom</span><span class="op">.</span><span class="nam">thickness</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="mis show_mis"><span class="n"><a id="t252" href="#t252">252</a></span><span class="t">                    <span class="key">raise</span> <span class="nam">CalibrationError</span><span class="op">(</span><span class="fst">f&quot;</span><span class="op">{</span><span class="nam">target</span><span class="op">.</span><span class="nam">label</span><span class="op">}</span><span class="fst"> &#x27;</span><span class="op">{</span><span class="nam">target</span><span class="op">.</span><span class="nam">binding_id</span><span class="op">}</span><span class="fst">&#x27; needs top strictly above bottom with a nonzero dielectric gap</span><span class="fst">&quot;</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t252" href="#t252">252</a></span><span class="t">                    <span class="key">raise</span> <span class="nam">CalibrationError</span><span class="op">(</span><span class="fst">f&quot;</span><span class="op">{</span><span class="nam">target</span><span class="op">.</span><span class="nam">label</span><span class="op">}</span><span class="fst"> &#x27;</span><span class="op">{</span><span class="nam">target</span><span class="op">.</span><span class="nam">binding_id</span><span class="op">}</span><span class="fst">&#x27; needs top strictly above bottom with a nonzero dielectric gap</span><span class="fst">&quot;</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t253" href="#t253">253</a></span><span class="t">            <span class="key">case</span> <span class="nam">CalibrationCoefficientKind</span><span class="op">.</span><span class="nam">SIDEWALL</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t254" href="#t254">254</a></span><span class="t">                <span class="nam">rows</span> <span class="op">=</span> <span class="op">[</span><span class="nam">row</span> <span class="key">for</span> <span class="nam">row</span> <span class="key">in</span> <span class="nam">tables</span><span class="op">.</span><span class="nam">sidewalls</span> <span class="key">if</span> <span class="nam">row</span><span class="op">.</span><span class="nam">layer_name</span> <span class="op">==</span> <span class="nam">names</span><span class="op">[</span><span class="num">0</span><span class="op">]</span><span class="op">]</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t255" href="#t255">255</a></span><span class="t">                <span class="nam">values</span> <span class="op">=</span> <span class="op">[</span><span class="nam">row</span><span class="op">.</span><span class="nam">capacitance</span> <span class="key">for</span> <span class="nam">row</span> <span class="key">in</span> <span class="nam">rows</span><span class="op">]</span>&nbsp;</span><span class="r"></span></p>
@@ -357,7 +357,7 @@
             <a class="nav" href="z_f77042217cd15748_collect_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-12 19:49 +0000
+            created at 2026-12-12 19:53 +0000
         </p>
     </div>
 </footer>
