@@ -27,17 +27,20 @@
 from dataclasses import dataclass
 from math import isclose, isfinite
 from pathlib import Path
-from typing import Tuple, Union
+from typing import Mapping, Optional, Sequence, Set, Tuple, Union
 
 from google.protobuf.message import Message
 
-from ..common.artifacts import read_message, sha256_file
+from ..common.artifacts import artifact_path, read_message, sha256_file, verify_artifacts
 from .fit_evidence import read_verified_qualification, validation_coordinates
 from .fringe_report import build_fringe_fit
 from .sidewall_report import build_sidewall_fit, validation_gaps
+from .overlap_dependency import checked_overlap_input
 from .qualification import QualificationEvaluation
 from .rectangle_report import RectangleFitFamily, RectangleReport, build_rectangle_fit
 from .validation import CalibrationError, validate_number
+from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationCollection
+from kpex_protobuf.kpex.calibration.fit_pb2 import CalibrationFitInput
 from kpex_protobuf.kpex.calibration.fringe_fit_pb2 import CalibrationFringeFitReport
 from kpex_protobuf.kpex.calibration.sidewall_fit_pb2 import CalibrationSidewallFitReport
 from kpex_protobuf.kpex.calibration.overlap_fit_pb2 import CalibrationOverlapFitReport
@@ -55,6 +58,7 @@ class VerifiedFit:
     report: FitReport
     qualification: QualificationEvaluation
     fit_sha256: str
+    study_path: Path
     artifact_digests: Tuple[Tuple[Path, str], ...]
 
     def verify_unchanged(self):
@@ -63,7 +67,61 @@ class VerifiedFit:
                 raise CalibrationError(f"Evidence '{path}' changed during fit replay")
 
 
-def replay_fit(fit_path: Path, study_path: Path, qualification_path: Path, prototype: FitReport) -> VerifiedFit:
+def verify_fit_sources(fits: Sequence[VerifiedFit]):
+    # Recheck the transitive artifacts as well as the three root digests
+    # before publication. Shared collections only need their bytes read once.
+    checked: Set[Tuple[Path, str]] = set()
+    for fit in fits:
+        study = fit.qualification.report.study
+        for item in study.collections:
+            collection = item.collection
+            path = artifact_path(fit.study_path.parent, collection.path)
+            key = path, collection.sha256
+            if key in checked:
+                continue
+            if sha256_file(path) != collection.sha256:
+                raise CalibrationError(f"Collection '{path}' changed during fit replay")
+            saved = read_message(path, CalibrationCollection())
+            verify_artifacts(path.parent, saved.artifacts)
+            if sha256_file(path) != collection.sha256:
+                raise CalibrationError(f"Collection '{path}' changed during fit replay")
+            checked.add(key)
+    for fit in fits:
+        fit.verify_unchanged()
+
+
+def fit_input_paths(directory: Path, entry: CalibrationFitInput
+                    ) -> Tuple[FitReport, Path, Path, Path]:
+    # The arm selects the report type. External paths are resolved relative
+    # to the specification, which may sit outside a solver study directory.
+    match entry.WhichOneof('fit'):
+        case 'overlap_fit_path':
+            prototype, fit = CalibrationOverlapFitReport(), entry.overlap_fit_path
+        case 'substrate_fit_path':
+            prototype, fit = CalibrationSubstrateFitReport(), entry.substrate_fit_path
+        case 'sidewall_fit_path':
+            prototype, fit = CalibrationSidewallFitReport(), entry.sidewall_fit_path
+        case 'fringe_fit_path':
+            prototype, fit = CalibrationFringeFitReport(), entry.fringe_fit_path
+        case _:
+            raise CalibrationError('Each fit input requires one overlap, substrate, sidewall or fringe report')
+    paths = (fit, entry.study_path, entry.qualification_path)
+    if any(not value.strip() or '\x00' in value for value in paths):
+        raise CalibrationError('Each fit input requires fit, study and qualification paths without NULs')
+    return prototype, directory / fit, directory / entry.study_path, directory / entry.qualification_path
+
+
+def replay_overlap_input(path: Path) -> VerifiedFit:
+    """Check all three artifacts of an explicit overlap input before fitting fringe."""
+    specification = read_message(path, CalibrationFitInput())
+    prototype, fit, study, qualification = fit_input_paths(path.absolute().parent, specification)
+    if not isinstance(prototype, CalibrationOverlapFitReport):
+        raise CalibrationError('Fringe fitting requires an overlap fit input')
+    return replay_fit(fit, study, qualification, prototype)
+
+
+def replay_fit(fit_path: Path, study_path: Path, qualification_path: Path, prototype: FitReport, *,
+               overlaps: Optional[Mapping[str, VerifiedFit]] = None) -> VerifiedFit:
     """Return a completed, accepted or rejected fit recomputed from qualified evidence."""
     fit_digest = sha256_file(fit_path)
     saved = read_message(fit_path, prototype)
@@ -90,7 +148,17 @@ def replay_fit(fit_path: Path, study_path: Path, qualification_path: Path, proto
         label = f"Sidewall fit report for target '{replayed.target.id}'"
     elif isinstance(saved, CalibrationFringeFitReport):
         offsets = validation_coordinates(saved.validation_offsets_um, 'Validation offsets')
-        replayed = build_fringe_fit(evidence, qualification_digest, budget, offsets)
+        overlap_input = None
+        if saved.HasField('overlap_dependency'):
+            dependency = saved.overlap_dependency
+            if not overlaps or dependency.fit_sha256 not in overlaps:
+                raise CalibrationError(f"Fringe targets '{saved.edge_to_receiver_target.id}' and "
+                                       f"'{saved.receiver_to_edge_target.id}' require the exact overlap fit "
+                                       f"'{dependency.fit_sha256}' in the candidate specification")
+            overlap_input = checked_overlap_input(overlaps[dependency.fit_sha256])
+            if overlap_input.to_proto() != dependency:
+                raise CalibrationError(f"Fringe input '{saved.fixed_overlap_input.id}' has inconsistent evidence digests")
+        replayed = build_fringe_fit(evidence, qualification_digest, budget, offsets, overlap_input=overlap_input)
         label = (f"Fringe fit report for targets '{replayed.edge_to_receiver_target.id}' "
                  f"and '{replayed.receiver_to_edge_target.id}'")
     else:
@@ -98,7 +166,7 @@ def replay_fit(fit_path: Path, study_path: Path, qualification_path: Path, proto
     _require_completed_fit(replayed)
     if not _matches_replayed_fit(saved, replayed):
         raise CalibrationError(f'{label} differs from the replayed fit')
-    verified = VerifiedFit(replayed, evidence, fit_digest,
+    verified = VerifiedFit(replayed, evidence, fit_digest, study_path,
                            ((fit_path, fit_digest), (study_path, replayed.study_sha256),
                             (qualification_path, qualification_digest)))
     verified.verify_unchanged()
@@ -163,6 +231,10 @@ def _align_length_parameters(saved: Union[CalibrationSidewallFitReport, Calibrat
     elif isinstance(fit, CalibrationFringeFitReport):
         parameters = ('edge_to_receiver_coefficient_f_per_um', 'receiver_to_edge_coefficient_f_per_um')
         sections, saved_sections = fit.fit.cross_sections, saved.fit.cross_sections
+        if fit.HasField('overlap_dependency'):
+            # Replaying the same accepted upstream fit on another platform
+            # can round its arithmetic outputs differently. Its digests must match.
+            _accept_roundoff(fit, saved, ('overlap_coefficient_f_per_um2',))
     else:
         raise NotImplementedError(f'Length fit replay comparison for {type(fit).__name__}')
     _accept_roundoff(fit.fit, saved.fit, (*parameters, 'condition_number'))

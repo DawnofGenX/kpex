@@ -24,24 +24,14 @@ syntax = "proto3";
 package kpex.calibration;
 
 import "kpex/calibration/coefficients.proto";
+import "kpex/calibration/fit.proto";
+import "kpex/calibration/fringe_fit.proto";
 import "kpex/calibration/production_comparison.proto";
 import "kpex/tech/tech_selection.proto";
 
-// Author-supplied paths. Relative paths are resolved beside the specification.
-message CalibrationCandidateFitInput {
-    string study_path = 1;
-    string qualification_path = 2;
-    oneof fit {
-        string overlap_fit_path = 10;
-        string substrate_fit_path = 11;
-        string sidewall_fit_path = 12;
-        string fringe_fit_path = 13;
-    }
-}
-
 message CalibrationCandidateSpecification {
     uint32 schema_version = 1;
-    repeated CalibrationCandidateFitInput fits = 10;
+    repeated CalibrationFitInput fits = 10;
 }
 
 // The review kit preserves the original catalog default and adds an opt-in
@@ -57,7 +47,7 @@ message CalibrationCandidateReport {
 }
 
 message CalibrationCandidateFit {
-    CalibrationCandidateFitInput input = 1;
+    CalibrationFitInput input = 1;
     string fit_sha256 = 10;
     string study_sha256 = 20;
     string qualification_sha256 = 30;
@@ -84,6 +74,7 @@ message CalibrationCandidateFit {
         CalibrationFixedInput fixed_overlap_input = 1;
         optional double overlap_coefficient_f_per_um2 = 10;
         repeated string validation_offsets_um = 20;
+        CalibrationFringeOverlapDependency overlap_dependency = 30; // Absent for the nominal input.
     }
     oneof length_study {
         SidewallStudy sidewall = 110;

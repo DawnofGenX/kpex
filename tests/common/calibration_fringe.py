@@ -122,11 +122,13 @@ def fringe_study(root: Path, tech: TechInfo, monkeypatch: pytest.MonkeyPatch, *,
                       fake=True, case_count=len(specification.patterns))
 
 
-def nominal_fringe_evidence(root: Path, *, held_out_length_error_f: float = 0.0) -> Tuple[Path, Path]:
+
+def nominal_fringe_evidence(root: Path, *, held_out_length_error_f: float = 0.0,
+                           overlap_af: float = 147.57) -> Tuple[Path, Path]:
     """Prepare and qualify both ordered nominal met1/met2 terms with synthetic matrices."""
     tech = TechInfo.from_catalog(PDK.SKY130A.config.tech_catalog_path, None, scenario_id='nominal')
     with pytest.MonkeyPatch.context() as monkeypatch:
         study, path = fringe_study(root, tech, monkeypatch, lower=('met1', 'met1'), upper=('met2', 'met2'),
-                                   grid_um='0.0001', substrate='subs', overlap_af=147.57,
+                                   grid_um='0.0001', substrate='subs', overlap_af=overlap_af,
                                    held_out_length_error_f=held_out_length_error_f)
     return qualify_two_wire_study(root, study, path, 'subs')

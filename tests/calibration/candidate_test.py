@@ -23,15 +23,12 @@
 #
 
 from copy import deepcopy
-from dataclasses import dataclass
 import math
-from os.path import relpath
 from pathlib import Path
 from shutil import copytree
-from typing import List, Optional, Set, Tuple
+from typing import List, Set, Tuple
 from unittest.mock import patch
 
-from google.protobuf.json_format import MessageToDict
 import pytest
 
 from kpex.calibration.fit_evidence import micrometers
@@ -46,10 +43,9 @@ from kpex.netlist.spice_rc_netlist import SpiceRCNetlist
 from kpex.pdk_config import PDK
 from kpex.tech_catalog import load_technology_catalog
 from kpex.tech_info import TechInfo
-from kpex_protobuf.kpex.calibration.candidate_pb2 import (
-    CalibrationCandidateFitInput, CalibrationCandidateReport, CalibrationCandidateSpecification,
-)
+from kpex_protobuf.kpex.calibration.candidate_pb2 import CalibrationCandidateReport
 from kpex_protobuf.kpex.calibration.coefficients_pb2 import HALO_NORMALIZED, UNSCALED, LayerProfileBinding
+from kpex_protobuf.kpex.calibration.fit_pb2 import CalibrationFitInput
 from kpex_protobuf.kpex.calibration.fringe_fit_pb2 import CalibrationFringeFitReport
 from kpex_protobuf.kpex.calibration.sidewall_fit_pb2 import CalibrationSidewallFitReport
 from kpex_protobuf.kpex.calibration.overlap_fit_pb2 import CalibrationOverlapFitReport
@@ -60,9 +56,10 @@ from kpex_protobuf.kpex.calibration.production_comparison_pb2 import (
 from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationCollection
 from kpex_protobuf.kpex.calibration.substrate_fit_pb2 import CalibrationSubstrateFitReport
 from tests.common.calibration_fringe import nominal_fringe_evidence, reference_weights
-from tests.common.calibration_study import (
-    make_study, mock_solver, nominal_sidewall_evidence, overlap_patterns_and_coupling, substrate_patterns_and_coupling,
+from tests.common.calibration_candidate import (
+    RectangleEvidence, export_candidate, make_rectangle_evidence, write_candidate_specification,
 )
+from tests.common.calibration_study import nominal_sidewall_evidence
 from tests.common.cli_runner import run_cli
 from tests.common.lvsdb_fixtures import lvsdb_fixture_path
 from tests.common.numeric_assertions import approx
@@ -71,91 +68,21 @@ from tests.common.tech_catalog import write_test_catalog
 from tests.rcx25.plate_displacement_review import displacement_review
 
 
-@dataclass(frozen=True)
-class RectangleEvidence:
-    source: Path
-    fit: Path
-    study: Path
-    qualification: Path
-    family: RectangleFitFamily
-
-    def entry(self, directory: Path, fit: Optional[Path] = None) -> CalibrationCandidateFitInput:
-        entry = CalibrationCandidateFitInput(study_path=relpath(self.study, directory),
-                                             qualification_path=relpath(self.qualification, directory))
-        setattr(entry, f'{self.family.name.lower()}_fit_path', relpath(fit or self.fit, directory))
-        return entry
-
-    def export(self, output: Path, fit: Optional[Path] = None, base: Optional[Path] = None) -> Tuple[int, str]:
-        specification = _write_specification(output, self.entry(output.parent, fit))
-        return _export(specification, base or self.source, output)
-
-
-def _write_specification(output: Path, *entries: CalibrationCandidateFitInput) -> Path:
-    return write_message(output.with_suffix('.pb.json'),
-                         CalibrationCandidateSpecification(schema_version=1, fits=entries), replace=True)
-
-
-def _export(specification: Path, base: Path, output: Path) -> Tuple[int, str]:
-    return run_cli(KpexCLI().main, [
-        'kpex', 'calibrate', 'export-candidate', '--base-catalog', str(base),
-        '--specification', str(specification), '--out-dir', str(output),
-    ])
-
-
-def _make_rectangle_evidence(root: Path, family: RectangleFitFamily, catalog_path: Path, *,
-                             holdout_offset_f: float = 0, track_substrate: bool = True) -> RectangleEvidence:
-    nominal = TechInfo.from_catalog(str(catalog_path), None)
-    if family == RectangleFitFamily.OVERLAP:
-        specification, matrices = overlap_patterns_and_coupling(holdout_offset_f)
-        target = specification.targets[0].overlap
-        target.top.canonical_layer = target.top.process_profile = 'met2'
-        target.bottom.canonical_layer = target.bottom.process_profile = 'met1'
-        for pattern in specification.patterns:
-            pattern.parallel_plates.lower_layer = 'met1'
-            pattern.parallel_plates.upper_layer = 'met2'
-        conductor_labels = ('g1_B', 'g2_subs', 'g3_A')
-        pairs = (('A', 'B'), ('A', 'subs'), ('B', 'subs')) if track_substrate else (('A', 'B'),)
-    else:
-        specification, matrices = substrate_patterns_and_coupling(holdout_offset_f)
-        target = specification.targets[0].substrate
-        target.layer.canonical_layer = target.layer.process_profile = 'met1'
-        for pattern in specification.patterns:
-            pattern.substrate.layer = 'met1'
-        conductor_labels = ('g1_subs', 'g2_A')
-        pairs = (('A', 'subs'),)
-    if holdout_offset_f:
-        specification.fringe_scale_mode = UNSCALED
-    specification.grid_um = '0.0001'
-    with pytest.MonkeyPatch.context() as monkeypatch:
-        mock_solver(monkeypatch, matrices, conductor_labels=conductor_labels)
-        study, study_path = make_study(root, nominal, MessageToDict(specification, preserving_proto_field_name=True),
-                                      fake=True, case_count=len(specification.patterns))
-    for case in study.cases:
-        for first, second in pairs:
-            case.coupling_pairs.add(first_conductor_id=first, second_conductor_id=second)
-    write_message(study_path, study, replace=True)
-    qualification = qualify_study(study_path, root / 'qualified').report_path
-    fit_path, fit = fit_qualified_rectangles(study_path, qualification, root / 'fit', 1e-17, family)
-    expected = fit.fit.REJECTED if holdout_offset_f else fit.fit.ACCEPTED
-    assert fit.fit.status == expected, list(fit.fit.diagnostics)
-    return RectangleEvidence(catalog_path, fit_path, study_path, qualification, family)
-
-
 @pytest.fixture(scope='module')
 def overlap_evidence(tmp_path_factory: pytest.TempPathFactory) -> RectangleEvidence:
-    return _make_rectangle_evidence(tmp_path_factory.mktemp('overlap_evidence'), RectangleFitFamily.OVERLAP,
+    return make_rectangle_evidence(tmp_path_factory.mktemp('overlap_evidence'), RectangleFitFamily.OVERLAP,
                                     Path(PDK.SKY130A.config.tech_catalog_path))
 
 
 @pytest.fixture(scope='module')
 def substrate_evidence(tmp_path_factory: pytest.TempPathFactory) -> RectangleEvidence:
-    return _make_rectangle_evidence(tmp_path_factory.mktemp('substrate_evidence'), RectangleFitFamily.SUBSTRATE,
+    return make_rectangle_evidence(tmp_path_factory.mktemp('substrate_evidence'), RectangleFitFamily.SUBSTRATE,
                                     Path(PDK.SKY130A.config.tech_catalog_path))
 
 
 @pytest.fixture(scope='module')
 def rejected_substrate_evidence(tmp_path_factory: pytest.TempPathFactory) -> RectangleEvidence:
-    return _make_rectangle_evidence(tmp_path_factory.mktemp('rejected_substrate_evidence'), RectangleFitFamily.SUBSTRATE,
+    return make_rectangle_evidence(tmp_path_factory.mktemp('rejected_substrate_evidence'), RectangleFitFamily.SUBSTRATE,
                                     Path(PDK.SKY130A.config.tech_catalog_path), holdout_offset_f=2e-17)
 
 
@@ -173,7 +100,7 @@ def area_only_overlap_evidence(tmp_path_factory: pytest.TempPathFactory) -> Rect
             row.capacitance = 0
     catalog_path = root / 'technology/catalog.pb.json'
     write_test_catalog(baseline.tech, catalog_path)
-    return _make_rectangle_evidence(root, RectangleFitFamily.OVERLAP, catalog_path, track_substrate=False)
+    return make_rectangle_evidence(root, RectangleFitFamily.OVERLAP, catalog_path, track_substrate=False)
 
 
 @pytest.fixture
@@ -578,16 +505,16 @@ def test_export_cannot_publish_a_fit_without_stabilized_cases(
 
 @pytest.mark.parametrize('fits, message', [
     ((), 'at least one fit input'),
-    ((CalibrationCandidateFitInput(),), 'requires one overlap, substrate, sidewall or fringe'),
-    ((CalibrationCandidateFitInput(overlap_fit_path='fit.pb.json'),), 'requires fit, study and qualification paths'),
-    ((CalibrationCandidateFitInput(overlap_fit_path='fit.pb.json', study_path='study.pb.json',
+    ((CalibrationFitInput(),), 'requires one overlap, substrate, sidewall or fringe'),
+    ((CalibrationFitInput(overlap_fit_path='fit.pb.json'),), 'requires fit, study and qualification paths'),
+    ((CalibrationFitInput(overlap_fit_path='fit.pb.json', study_path='study.pb.json',
                                    qualification_path='invalid\x00name'),), 'without NULs'),
 ])
-def test_export_requires_complete_specification(tmp_path: Path, fits: Tuple[CalibrationCandidateFitInput, ...],
+def test_export_requires_complete_specification(tmp_path: Path, fits: Tuple[CalibrationFitInput, ...],
                                                 message: str):
     output_dir = tmp_path / 'export'
-    specification = _write_specification(output_dir, *fits)
-    code, output = _export(specification, tmp_path / 'unused-catalog.pb.json', output_dir)
+    specification = write_candidate_specification(output_dir, *fits)
+    code, output = export_candidate(specification, tmp_path / 'unused-catalog.pb.json', output_dir)
     assert code != 0 and message in output
     assert not output_dir.exists()
 
@@ -600,8 +527,8 @@ def test_combined_export_compares_holdouts_against_the_assembled_catalog(
     # The overlap holdout contains both kinds of coupling. Its plate-to-
     # substrate prediction must see a substrate decision listed after it.
     entries = [evidence.entry(tmp_path) for evidence in (overlap_evidence, substrate)]
-    specification = _write_specification(destination, *entries)
-    code, output = _export(specification, overlap_evidence.source, destination)
+    specification = write_candidate_specification(destination, *entries)
+    code, output = export_candidate(specification, overlap_evidence.source, destination)
     assert code == 0, output
     bundle = destination / 'review'
     report = read_message(bundle / 'candidate.pb.json', CalibrationCandidateReport())
@@ -651,9 +578,9 @@ def test_retention_and_assignment_cannot_claim_the_same_canonical_row(
                                              tmp_path / 'rejected-fit', 5e-19, RectangleFitFamily.OVERLAP)
     assert fit.fit.status == fit.fit.REJECTED
     destination = tmp_path / 'export'
-    specification = _write_specification(destination, overlap_evidence.entry(tmp_path),
+    specification = write_candidate_specification(destination, overlap_evidence.entry(tmp_path),
                                          overlap_evidence.entry(tmp_path, retained))
-    code, output = _export(specification, overlap_evidence.source, destination)
+    code, output = export_candidate(specification, overlap_evidence.source, destination)
     assert code != 0 and 'assign the same canonical capacitance row' in output
     assert not destination.exists()
 
@@ -661,9 +588,9 @@ def test_retention_and_assignment_cannot_claim_the_same_canonical_row(
 def test_a_mismatched_second_fit_aborts_the_whole_export(
         overlap_evidence: RectangleEvidence, area_only_overlap_evidence: RectangleEvidence, tmp_path: Path):
     destination = tmp_path / 'export'
-    specification = _write_specification(destination, overlap_evidence.entry(tmp_path),
+    specification = write_candidate_specification(destination, overlap_evidence.entry(tmp_path),
                                          area_only_overlap_evidence.entry(tmp_path))
-    code, output = _export(specification, overlap_evidence.source, destination)
+    code, output = export_candidate(specification, overlap_evidence.source, destination)
     assert code != 0 and 'does not match the base nominal' in output
     assert not destination.exists()
 
@@ -679,7 +606,7 @@ def test_export_rechecks_specification_and_evidence_after_extraction(
                                      copied / evidence.study.relative_to(source),
                                      copied / evidence.qualification.relative_to(source), evidence.family)
     destination = tmp_path / 'export'
-    specification = _write_specification(destination, evidence.entry(tmp_path))
+    specification = write_candidate_specification(destination, evidence.entry(tmp_path))
     changed = specification
     if edited == 'collection artifact':
         study = read_message(evidence.study, CalibrationQualificationStudy())
@@ -696,14 +623,14 @@ def test_export_rechecks_specification_and_evidence_after_extraction(
         return comparisons
 
     with patch('kpex.calibration.candidate.compare_production', side_effect=change_after_extraction):
-        code, output = _export(specification, evidence.source, destination)
+        code, output = export_candidate(specification, evidence.source, destination)
     assert code != 0 and 'changed' in output
     assert str(changed.name) in output or edited == 'specification'
     assert not destination.exists()
 
 
 LengthStudies = Tuple[Tuple[Path, Path], Tuple[Path, Path]]
-LengthEntries = Tuple[CalibrationCandidateFitInput, CalibrationCandidateFitInput]
+LengthEntries = Tuple[CalibrationFitInput, CalibrationFitInput]
 
 
 @pytest.fixture(scope='module')
@@ -720,9 +647,9 @@ def _length_entries(studies: LengthStudies, root: Path,
     sidewall, fringe = studies
     wire_path, _ = fit_qualified_sidewall(*sidewall, root / 'wires', budget_f, ('1.2',))
     fringe_path, _ = fit_qualified_fringe(*fringe, root / 'fringe', budget_f, ('0.8',))
-    return (CalibrationCandidateFitInput(study_path=str(sidewall[0]), qualification_path=str(sidewall[1]),
+    return (CalibrationFitInput(study_path=str(sidewall[0]), qualification_path=str(sidewall[1]),
                                          sidewall_fit_path=str(wire_path)),
-            CalibrationCandidateFitInput(study_path=str(fringe[0]), qualification_path=str(fringe[1]),
+            CalibrationFitInput(study_path=str(fringe[0]), qualification_path=str(fringe[1]),
                                          fringe_fit_path=str(fringe_path)))
 
 
@@ -737,7 +664,7 @@ def test_export_preserves_signed_sidewall_and_both_ordered_fringe_rows(
     output = tmp_path / 'export'
     entries = accepted_length_entries if applying else _length_entries(length_studies, tmp_path, 1e-18)
     source = Path(PDK.SKY130A.config.tech_catalog_path)
-    code, message = _export(_write_specification(output, *entries), source, output)
+    code, message = export_candidate(write_candidate_specification(output, *entries), source, output)
     assert code == 0, message
     report = read_message(output / 'review/candidate.pb.json', CalibrationCandidateReport())
     wire, fringe = report.fits
@@ -814,8 +741,8 @@ def test_candidate_rejects_fringe_fitted_with_a_different_overlap(
     # The conflicting overlap occurs later in the specification.
     _, fringe = accepted_length_entries
     output = tmp_path / 'export'
-    specification = _write_specification(output, fringe, overlap_evidence.entry(tmp_path))
-    code, message = _export(specification, overlap_evidence.source, output)
+    specification = write_candidate_specification(output, fringe, overlap_evidence.entry(tmp_path))
+    code, message = export_candidate(specification, overlap_evidence.source, output)
     assert code != 0 and 'Repeat the fringe fit' in message and 'up' in message and 'down' in message
     assert not output.exists()
 
@@ -848,6 +775,6 @@ def test_length_candidate_rejects_modified_fit_evidence(
                 fit.receiver_to_edge_coefficient_f_per_um, fit.edge_to_receiver_coefficient_f_per_um)
     write_message(path, report, replace=True)
     output = tmp_path / 'export'
-    code, message = _export(_write_specification(output, entry), Path(PDK.SKY130A.config.tech_catalog_path), output)
+    code, message = export_candidate(write_candidate_specification(output, entry), Path(PDK.SKY130A.config.tech_catalog_path), output)
     assert code != 0 and 'differs from the replayed fit' in message
     assert not output.exists()

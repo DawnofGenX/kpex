@@ -284,6 +284,49 @@ committed [eight-rectangle evidence](eight-rectangle-study.md) supports
 historical fit replay from native CSVs. Export requires the complete study
 archive referenced in those records.
 
+## Refitting fringe with a proposed overlap
+
+With no `--overlap-input`, `fit-fringe` reads the fixed overlap row from
+the prepared technology. A changed overlap coefficient also changes the
+fringe integral. To refit against an accepted overlap from the same
+nominal technology and stack, reuse the qualified fringe fields.
+No geometry or dielectric parameter has changed.
+
+Save the overlap entry from the candidate specification as a standalone
+`CalibrationFitInput`, here called `overlap-input.pb.json`. Its three paths
+are relative to this file.
+
+```json
+{
+  "overlap_fit_path": "overlap/fit/fit-overlap.pb.json",
+  "study_path": "overlap/study.pb.json",
+  "qualification_path": "overlap/qualified/qualification.pb.json"
+}
+```
+
+Use the original fringe holdouts and budget. This example assumes a
+held-out offset of −0.92 µm and a 10 aF residual budget.
+
+```sh
+kpex calibrate fit-fringe \
+  --study fringe/study.pb.json \
+  --qualification fringe/qualified/qualification.pb.json \
+  --overlap-input overlap-input.pb.json \
+  --validation-offsets-um -0.92 --residual-budget-f 1e-17 \
+  --out-dir fringe/refit
+```
+
+Include the overlap entry and a `fringe_fit_path` entry for
+`fringe/refit/fit-fringe.pb.json` in the candidate specification.
+The order is immaterial. The refit records the exact overlap fit,
+qualification and study digests. The exporter requires all three to match
+and checks the ordered layer and process-profile bindings. A numerically
+equal value from different evidence cannot replace that dependency.
+
+Fringe acceptance is conditional on the fixed overlap. The fringe
+residuals and refinement comparisons do not quantify uncertainty in
+the upstream overlap coefficient.
+
 ## Comparing held-out layouts
 
 For each holdout, `export-candidate` builds the drawn conductors on the
