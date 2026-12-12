@@ -77,8 +77,11 @@ def add_calibration_subparser(subparsers: argparse._SubParsersAction):
         formatter_class=RichHelpFormatter, allow_abbrev=False)
     candidate.add_argument('--base-catalog', type=Path, required=True, metavar='PATH',
                            help='Technology catalog used to prepare the nominal cases')
-    candidate.add_argument('--overlap-fit', type=Path, required=True, metavar='PATH',
-                           help='Accepted overlap fit report in protobuf JSON')
+    rectangle_fit = candidate.add_mutually_exclusive_group(required=True)
+    rectangle_fit.add_argument('--overlap-fit', type=Path, metavar='PATH',
+                               help='Completed overlap fit report in protobuf JSON')
+    rectangle_fit.add_argument('--substrate-fit', type=Path, metavar='PATH',
+                               help='Completed substrate fit report in protobuf JSON')
     candidate.add_argument('--study', type=Path, required=True, metavar='PATH',
                            help='Original study with its referenced collection artifacts')
     candidate.add_argument('--qualification', type=Path, required=True, metavar='PATH',
@@ -122,10 +125,13 @@ def run_calibration_command(args: argparse.Namespace):
         from .fit_cli import run_fit_substrate_command
         return run_fit_substrate_command(args)
     if args.calibration_command == 'export-candidate':
-        from .candidate import export_overlap_candidate
+        from .candidate import export_rectangle_candidate
+        from .rectangle_report import RectangleFitFamily
+        fit_path, family = ((args.overlap_fit, RectangleFitFamily.OVERLAP) if args.overlap_fit is not None
+                            else (args.substrate_fit, RectangleFitFamily.SUBSTRATE))
         try:
-            catalog, report = export_overlap_candidate(args.base_catalog, args.overlap_fit, args.study,
-                                                       args.qualification, args.out_dir)
+            catalog, report = export_rectangle_candidate(args.base_catalog, fit_path, args.study,
+                                                         args.qualification, args.out_dir, family)
         except (CalibrationError, ArtifactError, OSError, TechDefError) as exc:
             error(str(exc))
             sys.exit(ExitCode.USAGE)

@@ -113,3 +113,32 @@ done
 The `24 µm` preparation is shared by the reference and the first named mesh run;
 the probe options select the reference mesh size. Diagnostic fits are reported
 separately from formal refinement acceptance.
+
+
+## Export a substrate decision for review
+
+Use the complete saved artifacts from a qualified study and a completed
+`fit-substrate` report. The compact archive in this example supports numerical
+fit replay from the native CSVs. Export requires its complete study archive.
+
+```sh
+kpex calibrate export-candidate \
+  --base-catalog /path/to/nominal/catalog.pb.json \
+  --substrate-fit fit/fit-substrate.pb.json \
+  --study study.pb.json \
+  --qualification qualified/qualification.pb.json \
+  --out-dir substrate-review
+```
+
+The exporter replays qualification and fitting without launching a solver.
+An accepted fit supplies the area and perimeter coefficients for the bound
+substrate row. A completed fit that is rejected on replay retains both
+nominal values and records the reasons. The finite-pattern offset stays in
+the fit report.
+
+The standalone `substrate-review/review/catalog.pb.json` keeps the original
+default and adds an opt-in `calibration-rectangle-candidate` scenario. The
+`rectangle-candidate.pb.json` report records the decision, base and candidate
+values in aF/µm² and aF/µm, and the evidence digests. Both decisions write a
+review bundle. Use the report's decision before extracting with the review
+scenario.

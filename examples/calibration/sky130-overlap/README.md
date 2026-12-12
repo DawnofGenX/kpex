@@ -205,8 +205,8 @@ terms, with no upper shielding plate.
 
 ## Export a candidate for review
 
-Use the accepted overlap fit from a study whose complete solver artifacts you
-retain. Supply the catalog used to prepare the nominal cases and the exact
+Use a completed overlap fit from a qualified study whose complete solver
+artifacts you retain. Supply the catalog used to prepare the nominal cases and the exact
 study and qualification files recorded in the fit.
 
 ```sh
@@ -230,7 +230,7 @@ authenticate the source of the solver files or establish agreement with
 silicon measurements.
 
 The export writes a standalone `overlap-review/review/catalog.pb.json`
-and a protobuf JSON change report `overlap-review/review/overlap-change.pb.json`.
+and a protobuf JSON change report `overlap-review/review/rectangle-candidate.pb.json`.
 The original default remains selected unless you explicitly request the
 review scenario. Select it with `--corner` when running 2.5D extraction.
 
@@ -238,12 +238,13 @@ review scenario. Select it with `--corner` when running 2.5D extraction.
 kpex extract --pdk sky130A --2.5D --mode CC \
   --lvsdb /path/to/layout.lvsdb \
   --tech-catalog overlap-review/review/catalog.pb.json \
-  --corner calibration-overlap-candidate
+  --corner calibration-rectangle-candidate
 ```
 
-Only the directed overlap area coefficient in a new capacitance dataset
-comes from the fit. The report ties that proposal to its base and candidate
-technology selections and the fit, study and qualification digests. The
+An accepted fit applies only the directed overlap area coefficient in the
+review scenario. A replayed rejection retains the nominal row and records the
+fit diagnostics. The report includes both coefficient values, the decision,
+the technology selections and the fit, study and qualification digests. The
 committed [eight-rectangle evidence](eight-rectangle-study.md) supports
 historical fit replay from native CSVs. Export requires the complete study
 archive referenced in those records.
