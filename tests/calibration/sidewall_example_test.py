@@ -28,20 +28,23 @@ from itertools import takewhile
 from pathlib import Path
 import shutil
 import tarfile
-from typing import Dict, Set, Tuple
+from typing import Dict, Iterable, Set, Tuple
 
 import pytest
 
 from kpex.calibration.makefile import generate_makefile
 from kpex.calibration.qualification import evaluate_qualification
-from kpex.fastercap.calibration_backend import controls_message
+from kpex.calibration.sidewall_report import fit_qualified_sidewall
 from kpex.common.artifacts import read_message
+from kpex.fastercap.calibration_backend import controls_message
 from kpex_protobuf.kpex.calibration.coefficients_pb2 import SidewallTarget
 from kpex_protobuf.kpex.calibration.patterns_pb2 import PatternSetSpecification, TRAINING, VALIDATION
 from kpex_protobuf.kpex.calibration.qualification_pb2 import (
     CalibrationQualificationReport, CalibrationQualificationStatus, CalibrationRefinementAxis,
 )
+from kpex_protobuf.kpex.calibration.sidewall_fit_pb2 import CalibrationSidewallFitReport, CalibrationSidewallFitResult
 from kpex_protobuf.kpex.calibration.workflow_pb2 import CalibrationWorkflowFit, CalibrationWorkflowSpecification
+from tests.common.numeric_assertions import approx
 
 SPECIFICATION = (Path(__file__).resolve().parents[2]
                  / 'examples/calibration/sky130-sidewall/workflow-fastercap.pb.json')
@@ -138,6 +141,13 @@ WIRE_SUBSTRATE = {('A', 'subs'), ('subs', 'A'), ('B', 'subs'), ('subs', 'B')}
 GROUNDED_DIAGONALS = {('A', 'A'), ('B', 'B')}
 
 
+def _restore_study(root: Path, bundles: Iterable[Path], tmp_path: Path) -> Path:
+    for bundle in bundles:
+        with tarfile.open(bundle, 'r:*') as archive:
+            archive.extractall(tmp_path, filter='data')
+    return Path(shutil.copyfile(root / 'study.pb.json', tmp_path / 'study.pb.json'))
+
+
 @pytest.mark.parametrize('archives, expected_status, levels_by_axis, over_budget_by_step', [
     pytest.param(
         (MESH_ARCHIVE,), CalibrationQualificationStatus.INCOMPLETE, {MESH: MESH_AT_16}, {},
@@ -176,11 +186,7 @@ def test_sidewall_pilot_evidence_replays_offline(
         over_budget_by_step: Dict[Tuple[int, int], Set[Tuple[str, str]]]):
     evidence = SPECIFICATION.parent / 'evidence'
     root = evidence / archives[-1][0]
-    for folder, filename in archives:
-        with tarfile.open(evidence / folder / filename, 'r:gz') as archive:
-            archive.extractall(tmp_path, filter='data')
-    study = tmp_path / 'study.pb.json'
-    shutil.copyfile(root / study.name, study)
+    study = _restore_study(root, (evidence / folder / filename for folder, filename in archives), tmp_path)
     replayed = evaluate_qualification(study).report
     archived = read_message(root / 'qualification.pb.json', CalibrationQualificationReport())
 
@@ -218,3 +224,52 @@ def test_sidewall_pilot_evidence_replays_offline(
             # The grounded two-wire block alone would discard both wire–substrate couplings.
             assert {(item.entry.charge_conductor_id, item.entry.excitation_conductor_id)
                     for item in change.entries} == MUTUAL | WIRE_SUBSTRATE | GROUNDED_DIAGONALS
+
+
+@pytest.mark.slow
+def test_full_sidewall_study_qualifies_but_rejects_gap_prediction(tmp_path: Path):
+    # Replaying all 112 native results distinguishes failure of the model fit
+    # from a missing solve or an unresolved wire–substrate coupling.
+    root = SPECIFICATION.parent / 'evidence' / 'fastercap-full-study'
+    study = _restore_study(root, (root / f'{name}.tar.xz' for name in ('mesh', 'solver', 'domain')), tmp_path)
+    qualification = root / 'qualification/qualification.pb.json'
+    workflow = read_message(SPECIFICATION, CalibrationWorkflowSpecification())
+    budget = workflow.fit.residual_budget_f
+    assert budget == 1e-17
+    _, replay = fit_qualified_sidewall(study, qualification, tmp_path / 'fit', budget,
+                                      tuple(workflow.fit.validation_gaps_um))
+    verified = read_message(qualification, CalibrationQualificationReport())
+    assert verified.study.cases == workflow.cases
+    assert verified.study.tolerance == workflow.tolerance
+    assert len(verified.cases) == 16
+    for case in verified.cases:
+        assert case.status == CalibrationQualificationStatus.STABILIZED
+        assert not case.unresolved_entries and not case.diagnostics
+        assert {refinement.axis for refinement in case.refinements} == {MESH, GMRES, DOMAIN}
+        for refinement in case.refinements:
+            assert len(refinement.changes) == 2
+            for change in refinement.changes:
+                assert change.within_budget
+                assert len(change.entries) == 8
+                assert {(item.entry.charge_conductor_id, item.entry.excitation_conductor_id)
+                        for item in change.entries} == MUTUAL | WIRE_SUBSTRATE | GROUNDED_DIAGONALS
+
+    saved = read_message(root / 'fit/fit-sidewall.pb.json', CalibrationSidewallFitReport())
+    assert replay.study_sha256 == saved.study_sha256 == verified.study_sha256
+    assert replay.qualification_sha256 == saved.qualification_sha256
+    assert replay.fit.status == saved.fit.status == CalibrationSidewallFitResult.REJECTED
+    assert replay.fit.coefficient_f == approx(saved.fit.coefficient_f, rel=1e-12)
+    assert replay.fit.separation_offset_um == approx(saved.fit.separation_offset_um, rel=1e-12)
+    # The 12 µm length crosses the withheld gap. Count that case once.
+    holdouts = {p.id for p in workflow.patterns.patterns if p.role == VALIDATION or p.parallel_wires.gap_um == '0.56'}
+    for fit in (replay.fit, saved.fit):
+        assert len(fit.training_samples) == 9
+        assert max(abs(item.residual_f) for item in fit.training_samples) < budget
+        assert len(fit.validation_samples) == len(holdouts) == 7
+        assert {item.case_id for item in fit.validation_samples} == holdouts
+        failed, = (item for item in fit.validation_samples if abs(item.residual_f) > budget)
+        assert failed.case_id == 'met1_g560nm_l16um'
+        assert failed.residual_f == approx(12.34082e-18, rel=1e-6)
+        gap, = (item for item in fit.gaps if abs(item.distributed_coupling_error_f) > budget)
+        assert gap.gap_um == '0.56'
+        assert gap.distributed_coupling_error_f == approx(12.32158e-18, rel=1e-6)

@@ -6,6 +6,10 @@ on the nominal `sky130A` stack. The conductors share a longitudinal interval and
 have separate terminals `A` and `B`. The scene includes the grounded substrate
 `subs` and no other signal conductors.
 
+The [full study](full-study.md) recorded 112 solves. All 16 geometries
+stabilized, but the held-out gap exceeded the fit budget. The production
+comparison retained the shipped row.
+
 ## Geometry and fit
 
 The width is `1 µm` for both wires. The drawn gap is the transverse edge-to-edge
@@ -73,7 +77,7 @@ three mesh levels, the directed coupling changes and an offline qualification
 replay. The [combined pilot report](pilot-qualification.md) adds the GMRES
 and domain comparisons. The [enlarged-margin check](enlarged-margin.md)
 exceeded the allowance from `20→24 µm`. The [32 µm reference report](reference-32um.md)
-tests the same pilot geometry with the controls used by the proposed full
+tests the same pilot geometry with the controls used by the full
 workflow.
 The numerical allowance is the greater of `2 aF` and `2%` of the reference
 entry magnitude. The inherited `10 aF` fit budget limits the per-length
@@ -96,7 +100,7 @@ The current [pilot specification](pilot-patterns.pb.json) selects the shortest
 wires (`4 µm`) at the narrowest gap (`0.28 µm`) and uses the `32 µm` reference
 margin. This keeps the first run small while sampling the closest facing
 sidewalls. Use the [32 µm offline replay](reference-32um.md#offline-replay) to
-review the seven saved runs before starting the wider study.
+review the seven saved pilot runs.
 
 ### Reproduce the 32 µm qualification
 
@@ -144,10 +148,10 @@ tolerance. Change one control per series and retain the resource limits above.
 The [combined offline replay](pilot-qualification.md#offline-replay) uses the
 saved outputs of all seven runs.
 
-### Start the proposed length-and-gap study
+### Run the length-and-gap study
 
-The pilot qualification covers one geometry. The proposed full workflow
-uses `32 µm` as its shared reference and now tracks both directions of all
+The pilot qualification covers one geometry. The full workflow
+uses `32 µm` as its shared reference and tracks both directions of all
 three native coupling pairs for every geometry. The first stage is
 `make -C met1-sidewall solve-mesh-coarse` under the limits above. It applies the
 coarse controls to all 16 geometries in serial, including a fresh solve of

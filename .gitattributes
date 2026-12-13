@@ -20,3 +20,4 @@ examples/calibration/sky130-sidewall/evidence/fastercap-initial-mesh/** -text
 examples/calibration/sky130-sidewall/evidence/fastercap-pilot-qualification/** -text
 examples/calibration/sky130-sidewall/evidence/fastercap-enlarged-margin/** -text
 examples/calibration/sky130-sidewall/evidence/fastercap-reference-32um/** -text
+examples/calibration/sky130-sidewall/evidence/fastercap-full-study/** -text

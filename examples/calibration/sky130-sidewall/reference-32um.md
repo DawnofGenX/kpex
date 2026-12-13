@@ -2,10 +2,10 @@
 
 KPEX recorded **`STABILIZED`** for the `met1` pilot geometry. All eight
 tracked entries met their allowances on both transitions of each required
-axis. The proposed full workflow uses the same controls. The qualification
+axis. The full workflow uses the same controls. The qualification
 covers two `1 µm × 4 µm` nominal `sky130A` wires at a `0.28 µm` drawn gap.
-The other geometries in the length-and-gap study still need their own
-qualification and the coefficient fit needs that wider evidence.
+The [full study](full-study.md) qualifies each geometry separately and
+records the resulting coefficient fit.
 [Study](evidence/fastercap-reference-32um/study.pb.json) ·
 [Qualification report](evidence/fastercap-reference-32um/qualification.pb.json)
 
