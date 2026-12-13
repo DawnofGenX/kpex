@@ -26,15 +26,23 @@
 
 from decimal import Decimal
 from pathlib import Path
+import shutil
+import tarfile
+from typing import Set, Tuple
+
 import numpy as np
 import pytest
 
+from kpex.calibration.fit_evidence import read_verified_qualification
 from kpex.calibration.fringe_fit import FringeGeometry, FringeModel
 from kpex.common.artifacts import read_message
 from kpex.kpex_cli import KpexCLI
 from kpex_protobuf.kpex.calibration.coefficients_pb2 import HALO_NORMALIZED
-from kpex_protobuf.kpex.calibration.patterns_pb2 import TRAINING, VALIDATION
-from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationRefinementAxis as Axis
+from kpex_protobuf.kpex.calibration.patterns_pb2 import PatternSetSpecification, TRAINING, VALIDATION
+from kpex_protobuf.kpex.calibration.qualification_pb2 import (
+    CalibrationQualificationReport, CalibrationQualificationStatus as Status, CalibrationRefinementAxis as Axis,
+    CalibrationRefinementChange,
+)
 from kpex_protobuf.kpex.calibration.preparation_pb2 import CalibrationManifest
 from kpex_protobuf.kpex.calibration.workflow_pb2 import CalibrationWorkflowFit, CalibrationWorkflowSpecification
 from kpex_protobuf.kpex.fastercap.calibration_pb2 import CalibrationControls
@@ -137,7 +145,7 @@ def test_nominal_fringe_workflow_generates_and_prepares_an_identifiable_plan(tmp
     assert np.all(np.linalg.norm(design, axis=0) > 0)
 
     # The nominal fixed overlap row and both sideoverlap directions survive the
-    # real preparation path as typed table bindings; this plan still has no solve.
+    # real preparation path as typed table bindings without running a solver.
     assert manifest.fixed_inputs[0].id == 'met2_met1_overlap'
     assert manifest.fixed_inputs[0].overlap.top.canonical_layer == 'met2'
     assert manifest.fixed_inputs[0].overlap.bottom.canonical_layer == 'met1'
@@ -178,3 +186,84 @@ def test_nominal_fringe_workflow_generates_and_prepares_an_identifiable_plan(tmp
         assert controls.interaction_ratio == 0.5
         assert controls.mesh_min_angle_deg == 30
         assert controls.mesh_refinement == 0.0001953125
+
+
+def _replay_pilot(tmp_path: Path, name: str) -> CalibrationQualificationReport:
+    root = ROOT / 'evidence/fastercap-pilot'
+    bundles = ['collections.tar.xz']
+    if name != 'initial':
+        bundles.append('additional-collections.tar.xz')
+        study_root = root / name
+    else:
+        study_root = root
+    for bundle in bundles:
+        with tarfile.open(root / bundle, 'r:xz') as archive:
+            archive.extractall(tmp_path, filter='data')
+    study = tmp_path / 'study.pb.json'
+    shutil.copyfile(study_root / study.name, study)
+    _, verified = read_verified_qualification(study, study_root / 'qualification/qualification.pb.json')
+    return verified.report
+
+
+def _over_budget(change: CalibrationRefinementChange) -> Set[Tuple[str, str]]:
+    observed = {(item.entry.charge_conductor_id, item.entry.excitation_conductor_id)
+                for item in change.entries if abs(item.signed_delta_f) > item.allowed_change_f}
+    assert change.within_budget == (not observed)
+    return observed
+
+
+def test_fringe_pilot_replays_all_directed_couplings(tmp_path: Path):
+    report = _replay_pilot(tmp_path, 'initial')
+    workflow = read_message(SPECIFICATION, CalibrationWorkflowSpecification())
+    pilot, = read_message(PILOT, PatternSetSpecification()).patterns
+    plan, = report.study.cases
+    assert plan == next(case for case in workflow.cases if case.case_id == pilot.id)
+    assert report.study.tolerance == workflow.tolerance
+    case, = report.cases
+    assert case.status == Status.INCOMPLETE
+    assert not case.unresolved_entries
+    assert {axis.axis for axis in case.refinements} == {
+        Axis.INITIAL_MESH_MAX_AREA, Axis.LINEAR_SOLVER_TOLERANCE, Axis.DOMAIN_MARGIN,
+    }
+    # The two native directions can cross a threshold separately. Check the
+    # actual offending entries on each step, including both substrate pairs.
+    both_steps = {('A', 'B'), ('B', 'A'), ('B', 'B')}
+    expected = {
+        (Axis.DOMAIN_MARGIN, 0): both_steps | {('B', 'subs'), ('subs', 'B')},
+        (Axis.DOMAIN_MARGIN, 1): both_steps,
+    }
+    pairs = {(pair.first_conductor_id, pair.second_conductor_id) for pair in plan.coupling_pairs}
+    entries = pairs | {(b, a) for a, b in pairs} | {('A', 'A'), ('B', 'B')}
+    for axis in case.refinements:
+        assert len(axis.changes) == 2
+        assert all(not diagnostic.violations for level in axis.levels for diagnostic in level.matrix_diagnostics)
+        for step, change in enumerate(axis.changes):
+            assert _over_budget(change) == expected.get((axis.axis, step), set())
+            assert {(item.entry.charge_conductor_id, item.entry.excitation_conductor_id)
+                    for item in change.entries} == entries
+
+
+@pytest.mark.parametrize('study, control, expected_levels, first_bad_level', [
+    ('margin-24um', Axis.DOMAIN_MARGIN, (160000, 200000, 240000), 2),
+    ('mesh-24um', Axis.INITIAL_MESH_MAX_AREA, (8, 4, 2), 1),
+])
+def test_enlarged_fringe_pilot_rejects_nonreciprocal_substrate_coupling(
+        tmp_path: Path, study: str, control: int, expected_levels: Tuple[float, ...], first_bad_level: int):
+    report = _replay_pilot(tmp_path, study)
+    case, = report.cases
+    axis, = case.refinements
+    assert axis.axis == control
+    assert tuple(level.parameter_value for level in axis.levels) == expected_levels
+    assert case.status == axis.status == Status.REJECTED
+    for index, level in enumerate(axis.levels):
+        violations = [error for diagnostic in level.matrix_diagnostics for error in diagnostic.violations]
+        assert violations == (['Reciprocity defect for subs / B'] if index >= first_bad_level else [])
+
+    first, second = axis.changes
+    if control == Axis.DOMAIN_MARGIN:
+        # Averaging the two native mutual entries would erase the second-step failure.
+        assert not _over_budget(first)
+        assert _over_budget(second) == {('A', 'B')}
+    else:
+        # A check of the grounded block alone would pass both mesh changes.
+        assert _over_budget(first) == _over_budget(second) == {('subs', 'B')}

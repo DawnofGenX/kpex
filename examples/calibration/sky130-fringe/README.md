@@ -1,10 +1,10 @@
 # SKY130 `met1`–`met2` directional fringe study
 
-This requested study for [#684](https://github.com/iic-jku/kpex/issues/684) separates the
+This study for [#684](https://github.com/iic-jku/kpex/issues/684) separates the
 `met1`→`met2` and `met2`→`met1` sideoverlap rows using finite, asymmetric rectangles on the nominal
-`sky130A` stack. This directory contains a requested experiment, not solver results or an accepted
-coefficient fit. The selected `FasterCap` controls are starting points that still need numerical
-qualification.
+`sky130A` stack. The [pilot report](pilot-report.md) records the qualification of one geometry.
+Both margin changes at the initial `16 µm` reference exceeded budget. At `24 µm` the
+`met2`–substrate pair failed reciprocity on two meshes. Keep the full study on hold.
 
 ## Geometry and fit
 
@@ -96,11 +96,9 @@ full generated run varies one declared control at a time:
 - Physical stack margin: `8`, `12`, and `16 µm`
 - Manual mesh refinement stays fixed at `0.0001953125`
 
-The same-stack `met1` sidewall study did not stabilize numerically at margins `8`, `12`, and `16
-µm`. Its later `24`, `28`, and `32 µm` sequence is specific to that different geometry. It does not
-establish a sufficient fringe margin. If the fringe margin series is unstable, select a larger
-margin and requalify the mesh and solver tolerance against the new reference. Larger margins also
-increase resource use.
+The [offline replay](pilot-report.md#offline-replay) checks all three series on the
+pilot geometry, including the two substrate couplings in both directions. A new
+reference margin requires a fresh mesh and GMRES study at that margin.
 
 Run the full matrix only after the pilot supports proceeding and while the same guard remains active:
 
@@ -120,8 +118,9 @@ stack and electrostatic problem. This specification binds the currently shipped 
 value as its fixed input. Do not treat fringe coefficients as candidates for use until the overlap
 term has been qualified for the corresponding boundary conditions. An overlap result from a
 different finite-domain boundary condition does not transfer automatically. If the accepted overlap
-value changes, update the nominal technology input, regenerate preparations, and repeat the fringe
-study so the fixed term and its provenance are captured in the evidence.
+value changes, refit both fringe directions with that value and retain the evidence
+for the exact overlap input. The [dependent fit](https://github.com/iic-jku/kpex/pull/772)
+can reuse the field solutions when the physical problem is unchanged.
 
 Successful plan generation or preparation does not prove that `FasterCap` is installed, that any
 native solve ran, that the matrix converged, or that the fit is acceptable. Numerical agreement with
