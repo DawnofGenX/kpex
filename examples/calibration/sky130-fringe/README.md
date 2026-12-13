@@ -4,7 +4,9 @@ This study for [#684](https://github.com/iic-jku/kpex/issues/684) separates the
 `met1`→`met2` and `met2`→`met1` sideoverlap rows using finite, asymmetric rectangles on the nominal
 `sky130A` stack. The [pilot report](pilot-report.md) records the qualification of one geometry.
 Both margin changes at the initial `16 µm` reference exceeded budget. At `24 µm` the
-`met2`–substrate pair failed reciprocity on two meshes. Keep the full study on hold.
+`met2`–substrate pair failed reciprocity on two meshes. The [panel refinement study](panel-refinement.md)
+found three finer settings that passed reciprocity. Recheck all three required axes at
+`-m 0.0001171875` before starting the full study. The workflow retains its original controls.
 
 ## Geometry and fit
 

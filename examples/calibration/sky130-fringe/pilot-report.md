@@ -88,9 +88,9 @@ Both additional studies are single-axis diagnostics. Both returned
 `REJECTED` because of the reciprocity defect. Neither supplies the
 other two required axes at its new reference. The evidence rules out
 using these controls to start the full sweep. It does not establish
-why the defect increases. The next check should vary the solver's
-panel refinement independently of initial area at fixed geometry and
-margin, then requalify all three axes if a viable reference emerges.
+why the defect increases. The [panel refinement study](panel-refinement.md)
+varies the solver's refinement independently at the same margin and
+identifies a new setting for qualification.
 
 ## Offline replay
 

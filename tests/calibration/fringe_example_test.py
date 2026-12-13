@@ -35,12 +35,14 @@ import pytest
 
 from kpex.calibration.fit_evidence import read_verified_qualification
 from kpex.calibration.fringe_fit import FringeGeometry, FringeModel
+from kpex.calibration.qualification import QualificationEvaluation, charge_rows
 from kpex.common.artifacts import read_message
+from kpex.fastercap.calibration_backend import controls_message, statistics_message
 from kpex.kpex_cli import KpexCLI
 from kpex_protobuf.kpex.calibration.coefficients_pb2 import HALO_NORMALIZED
 from kpex_protobuf.kpex.calibration.patterns_pb2 import PatternSetSpecification, TRAINING, VALIDATION
 from kpex_protobuf.kpex.calibration.qualification_pb2 import (
-    CalibrationQualificationReport, CalibrationQualificationStatus as Status, CalibrationRefinementAxis as Axis,
+    CalibrationQualificationStatus as Status, CalibrationRefinementAxis as Axis,
     CalibrationRefinementChange,
 )
 from kpex_protobuf.kpex.calibration.preparation_pb2 import CalibrationManifest
@@ -48,6 +50,7 @@ from kpex_protobuf.kpex.calibration.workflow_pb2 import CalibrationWorkflowFit, 
 from kpex_protobuf.kpex.fastercap.calibration_pb2 import CalibrationControls
 from kpex_protobuf.kpex.tech.tech_pb2 import Technology
 from tests.common.cli_runner import run_cli
+from tests.common.numeric_assertions import approx
 
 ROOT = Path(__file__).resolve().parents[2] / 'examples/calibration/sky130-fringe'
 SPECIFICATION = ROOT / 'workflow-fastercap.pb.json'
@@ -188,21 +191,23 @@ def test_nominal_fringe_workflow_generates_and_prepares_an_identifiable_plan(tmp
         assert controls.mesh_refinement == 0.0001953125
 
 
-def _replay_pilot(tmp_path: Path, name: str) -> CalibrationQualificationReport:
+def _replay_pilot(tmp_path: Path, name: str) -> QualificationEvaluation:
     root = ROOT / 'evidence/fastercap-pilot'
-    bundles = ['collections.tar.xz']
-    if name != 'initial':
-        bundles.append('additional-collections.tar.xz')
-        study_root = root / name
-    else:
-        study_root = root
+    study_root = root if name == 'initial' else root / name
+    # The panel sweep reuses the 24 µm result from the margin comparison.
+    bundles = {
+        'initial': ('collections.tar.xz',),
+        'margin-24um': ('collections.tar.xz', 'additional-collections.tar.xz'),
+        'mesh-24um': ('additional-collections.tar.xz',),
+        'panels-24um': ('additional-collections.tar.xz', 'panels-24um/collections.tar.xz'),
+    }[name]
     for bundle in bundles:
         with tarfile.open(root / bundle, 'r:xz') as archive:
             archive.extractall(tmp_path, filter='data')
     study = tmp_path / 'study.pb.json'
     shutil.copyfile(study_root / study.name, study)
     _, verified = read_verified_qualification(study, study_root / 'qualification/qualification.pb.json')
-    return verified.report
+    return verified
 
 
 def _over_budget(change: CalibrationRefinementChange) -> Set[Tuple[str, str]]:
@@ -213,7 +218,7 @@ def _over_budget(change: CalibrationRefinementChange) -> Set[Tuple[str, str]]:
 
 
 def test_fringe_pilot_replays_all_directed_couplings(tmp_path: Path):
-    report = _replay_pilot(tmp_path, 'initial')
+    report = _replay_pilot(tmp_path, 'initial').report
     workflow = read_message(SPECIFICATION, CalibrationWorkflowSpecification())
     pilot, = read_message(PILOT, PatternSetSpecification()).patterns
     plan, = report.study.cases
@@ -249,7 +254,7 @@ def test_fringe_pilot_replays_all_directed_couplings(tmp_path: Path):
 ])
 def test_enlarged_fringe_pilot_rejects_nonreciprocal_substrate_coupling(
         tmp_path: Path, study: str, control: int, expected_levels: Tuple[float, ...], first_bad_level: int):
-    report = _replay_pilot(tmp_path, study)
+    report = _replay_pilot(tmp_path, study).report
     case, = report.cases
     axis, = case.refinements
     assert axis.axis == control
@@ -267,3 +272,63 @@ def test_enlarged_fringe_pilot_rejects_nonreciprocal_substrate_coupling(
     else:
         # A check of the grounded block alone would pass both mesh changes.
         assert _over_budget(first) == _over_budget(second) == {('subs', 'B')}
+
+
+def test_fringe_panel_refinement_at_fixed_initial_mesh(tmp_path: Path):
+    replay = _replay_pilot(tmp_path, 'panels-24um')
+    case, = replay.report.cases
+    axis, = case.refinements
+    assert axis.axis == Axis.ADAPTIVE_MESH_REFINEMENT
+    assert replay.report.study.tolerance == read_message(SPECIFICATION, CalibrationWorkflowSpecification()).tolerance
+    reference = replay.references[case.case_id].run
+    assert reference.preparation.domain_margin_grid == 240000
+    controls = controls_message(reference.manifest.options.solver_controls)
+    assert controls.mesh_max_area_um2 == 4
+    assert controls.gmres_tolerance == 1e-8
+    assert controls.interaction_ratio == 0.5
+    assert not controls.HasField('automatic_tolerance')
+    assert [level.parameter_value for level in axis.levels] == [
+        0.000390625, 0.00029296875, 0.000244140625, 0.0001953125, 0.00017578125, 0.00015625,
+        0.00013671875, 0.000126953125, 0.0001171875,
+    ]
+    stats = [statistics_message(level.solver_statistics) for level in axis.levels]
+    assert {item.input_panels for item in stats} == {21917}
+    assert [item.refined_panels for item in stats] == [
+        28257, 33524, 38876, 46893, 51022, 56500, 65065, 69976, 75152,
+    ]
+
+    # Small changes between adjacent meshes can coexist with a nonreciprocal
+    # native pair. Keep the four failed levels, including the original reference.
+    assert case.status == axis.status == Status.REJECTED
+    failed = []
+    for level in axis.levels:
+        errors = [error for diagnostic in level.matrix_diagnostics for error in diagnostic.violations]
+        if errors:
+            assert errors == ['Reciprocity defect for subs / B']
+            failed.append(level.collection_id)
+    assert failed == ['panel-125', 'domain-24', 'panel-90', 'panel-80']
+    assert len(axis.changes) == len(stats) - 1
+    for change in axis.changes:
+        assert len(change.entries) == 8
+        assert not _over_budget(change)
+
+    # Reuse the same three finest collections to check both successive
+    # changes independently of the failures at coarser settings.
+    root = ROOT / 'evidence/fastercap-pilot/panels-24um'
+    study = tmp_path / 'fine-study.pb.json'
+    shutil.copyfile(root / study.name, study)
+    _, fine = read_verified_qualification(study, root / 'fine-qualification/qualification.pb.json')
+    assert list(fine.report.study.collections) == replay.report.study.collections[-3:]
+    assert fine.report.study.tolerance == replay.report.study.tolerance
+    fine_case, = fine.report.cases
+    fine_axis, = fine_case.refinements
+    assert fine_axis.axis == Axis.ADAPTIVE_MESH_REFINEMENT
+    assert fine_axis.status == Status.STABILIZED
+    assert list(fine_axis.changes) == axis.changes[-2:]
+    assert fine_case.status == Status.INCOMPLETE
+    assert fine_case.reference_native_matrix == case.reference_native_matrix
+    native = fine_case.reference_native_matrix
+    rows = charge_rows(native)
+    b, subs = (list(native.conductor_ids).index(name) for name in ('B', 'subs'))
+    assert -rows[b, subs] == approx(229.77148e-18, rel=1e-7)
+    assert -rows[subs, b] == approx(227.55826e-18, rel=1e-7)
