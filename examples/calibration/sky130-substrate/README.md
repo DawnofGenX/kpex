@@ -151,5 +151,5 @@ nominal and final assembled `KPEX/2.5D` predictions. The extractor uses the draw
 rectangle, study grid, fringe scale mode and technology side halo. It omits
 the finite-pattern offset. Check the extraction residuals independently of
 the fit decision, including for a retained row. See the [comparison
-conventions](../sky130-overlap/README.md#comparing-held-out-rectangles) for
+conventions](../sky130-overlap/README.md#comparing-held-out-layouts) for
 signs, resolution and numerical sensitivity.

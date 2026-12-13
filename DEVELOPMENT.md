@@ -256,6 +256,10 @@ To quickly run a PEX example with the KPEX/2.5D and KPEX/FasterCap engines:
 
 ### Preparing calibration patterns
 
+Follow the [nominal calibration walkthrough](examples/calibration/README.md)
+to generate a workflow, replay saved solver runs and review the resulting
+catalog in production extraction.
+
 `kpex calibrate prepare` creates finite 3D test patterns from the same physical stack
 used by layout extraction. It needs explicit dimensions, not a layout or an LVS run.
 It prepares cases for inspection and reference-solver export. It does not run a solver,
@@ -505,8 +509,8 @@ explicitly unspecified until a reference solver is configured. The manifest's `s
 
 Solver runs, collected matrices, qualification evidence and fit reports have separate
 protobuf contracts. The fit commands write reports with candidate coefficients and their
-validation results. They leave technology tables unchanged. Reviewing and exporting updated
-technology coefficients remains a later stage of the calibration flow.
+validation results. They leave technology tables unchanged. `kpex calibrate export-candidate`
+replays each fit and compares the shipped and candidate catalogs on the held-out layouts.
 
 A later fit must separate numerical error from model error. In particular, dividing one
 finite wire's capacitance by its length mixes distributed capacitance with end effects.
@@ -516,8 +520,10 @@ reference accuracy before those measurements are used to update coefficients.
 
 ### Running calibration and collecting numerical reports
 
-`kpex calibrate solve` requires `FasterCap >= 6.4.0` and collects its full-precision
-numerical report. For a preparation in `calibration-cases-sky130A`:
+`kpex calibrate solve` runs the selected backend and collects its results.
+The following example uses `FasterCap >= 6.4.0` and its full-precision
+numerical report. Run the solve under the [resource guard](examples/calibration/README.md#starting-new-measurements)
+after preparing `calibration-cases-sky130A`.
 
 ```bash
 kpex calibrate solve \
@@ -602,16 +608,19 @@ The result's directory can be moved or copied as a whole.
 `kpex calibrate qualify --study study.pb.json --out-dir qualification` consumes a
 `CalibrationQualificationStudy` from `protos/kpex/calibration/qualification.proto`.
 Use named `CalibrationCollection` paths relative to the study and their exact SHA-256
-hashes. Each case names a common reference and three required refinement series for manual
-GMRES tolerance, initial maximum triangle area and preparation domain margin. Include
-`FASTERCAP_MESH_REFINEMENT` to check FasterCap's adaptive mesh control (`-m`) separately.
+hashes. Each case names a common reference and the refinement series required
+by the backend. For `FasterCap`, vary GMRES tolerance, initial maximum triangle
+area and physical stack margin independently. Include `ADAPTIVE_MESH_REFINEMENT`
+to check the solver's panel refinement parameter (`-m`) separately. The
+[`Palace` workflows](examples/calibration/sky130-overlap/README.md#experiment)
+also vary exterior padding independently of physical stack margin.
 
 An initial triangle area sweep needs increasing **input** panel counts. An adaptive
 mesh sweep holds the solver input files fixed and needs increasing **final** panel
 counts. The report records both counts. A study without an adaptive mesh sweep
 provides no direct evidence of stabilization with respect to `-m`.
 
-Each series needs three distinct levels ending at the reference. The two final entry-wise
+Each series needs at least three distinct levels ending at the reference. The two final entry-wise
 changes must meet the declared absolute and relative budget. Physical matrix diagnostics and
 signed refinement changes are recorded separately in `qualification/qualification.pb.json`.
 The command returns a diagnostic error for incomplete or rejected cases after writing the report.
