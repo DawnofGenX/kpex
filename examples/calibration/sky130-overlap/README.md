@@ -236,6 +236,11 @@ kpex calibrate export-candidate \
 ```
 
 The exporter replays qualification and each fit without launching a solver.
+If replay fails, the diagnostic identifies the input by its position in
+`fits` (starting at 1), the supplied report path and any available target IDs.
+The positions follow the specification even when the exporter checks a
+later overlap entry before a dependent fringe fit.
+
 Each fit's case membership, roles, numerical eligibility decisions and results
 must agree with replay. The comparison allows floating-point roundoff on
 computed results. Keep the study's referenced collections, the preparations and scenes,

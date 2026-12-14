@@ -24,10 +24,11 @@
 
 """Verify a saved, completed fit by replaying its qualification and fit."""
 
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from math import isclose, isfinite
 from pathlib import Path
-from typing import Mapping, Optional, Sequence, Set, Tuple, Union
+from typing import Callable, Mapping, Optional, Sequence, Set, Tuple, Union
 
 from google.protobuf.message import Message
 
@@ -67,27 +68,33 @@ class VerifiedFit:
                 raise CalibrationError(f"Evidence '{path}' changed during fit replay")
 
 
-def verify_fit_sources(fits: Sequence[VerifiedFit]):
+def verify_fit_sources(fits: Sequence[VerifiedFit], *,
+                       input_context: Optional[Callable[[int], AbstractContextManager[None]]] = None):
+    def context(index: int) -> AbstractContextManager[None]:
+        return input_context(index) if input_context is not None else nullcontext()
+
     # Recheck the transitive artifacts as well as the three root digests
     # before publication. Shared collections only need their bytes read once.
     checked: Set[Tuple[Path, str]] = set()
-    for fit in fits:
-        study = fit.qualification.report.study
-        for item in study.collections:
-            collection = item.collection
-            path = artifact_path(fit.study_path.parent, collection.path)
-            key = path, collection.sha256
-            if key in checked:
-                continue
-            if sha256_file(path) != collection.sha256:
-                raise CalibrationError(f"Collection '{path}' changed during fit replay")
-            saved = read_message(path, CalibrationCollection())
-            verify_artifacts(path.parent, saved.artifacts)
-            if sha256_file(path) != collection.sha256:
-                raise CalibrationError(f"Collection '{path}' changed during fit replay")
-            checked.add(key)
-    for fit in fits:
-        fit.verify_unchanged()
+    for index, fit in enumerate(fits):
+        with context(index):
+            study = fit.qualification.report.study
+            for item in study.collections:
+                collection = item.collection
+                path = artifact_path(fit.study_path.parent, collection.path)
+                key = path, collection.sha256
+                if key in checked:
+                    continue
+                if sha256_file(path) != collection.sha256:
+                    raise CalibrationError(f"Collection '{path}' changed during fit replay")
+                saved = read_message(path, CalibrationCollection())
+                verify_artifacts(path.parent, saved.artifacts)
+                if sha256_file(path) != collection.sha256:
+                    raise CalibrationError(f"Collection '{path}' changed during fit replay")
+                checked.add(key)
+    for index, fit in enumerate(fits):
+        with context(index):
+            fit.verify_unchanged()
 
 
 def fit_input_paths(directory: Path, entry: CalibrationFitInput

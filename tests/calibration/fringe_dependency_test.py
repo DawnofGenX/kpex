@@ -208,6 +208,32 @@ def test_export_replays_fringe_against_proposed_overlap(
     assert ab.candidate_coupling_f == approx(6e-18 * (40 * forward + 70 * reverse + 100 * width), rel=1e-12)
 
 
+@pytest.mark.parametrize('upstream', [True, False])
+def test_stale_evidence_identifies_the_declared_input_and_its_targets(
+        dependent_fit: Path, proposed_fringe: Tuple[Path, Path], overlap_prior: RectangleEvidence,
+        tmp_path: Path, upstream: bool):
+    # The overlap is replayed first even though it is listed second. Pair
+    # one fit with the other study to fail before the fit is recomputed.
+    output = tmp_path / 'export'
+    fringe = CalibrationFitInput(fringe_fit_path=str(dependent_fit), study_path=str(proposed_fringe[0]),
+                                 qualification_path=str(proposed_fringe[1]))
+    overlap = overlap_prior.entry(tmp_path)
+    if upstream:
+        overlap.study_path = fringe.study_path
+    else:
+        fringe.study_path = overlap.study_path
+    specification = write_candidate_specification(output, fringe, overlap)
+    code, message = export_candidate(specification, overlap_prior.source, output)
+    assert code != 0 and 'does not reference the supplied qualification and study digests' in message
+    if upstream:
+        assert f"Candidate fit input 2 ('{overlap.overlap_fit_path}')" in message
+        assert "target 'overlap'" in message
+    else:
+        assert f"Candidate fit input 1 ('{fringe.fringe_fit_path}')" in message
+        assert "targets 'up' and 'down'" in message
+    assert not output.exists()
+
+
 def test_verified_overlap_roundoff_preserves_the_exact_fixed_input(
         overlap_prior: RectangleEvidence, proposed_fringe: Tuple[Path, Path], tmp_path: Path):
     # Simulate another platform's last bits. Four ULPs keep the difference

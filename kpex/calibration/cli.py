@@ -123,6 +123,8 @@ def run_calibration_command(args: argparse.Namespace):
             catalog, report = export_candidate(args.specification, args.base_catalog, args.out_dir)
         except (CalibrationError, ArtifactError, OSError, TechDefError) as exc:
             error(str(exc))
+            for note in getattr(exc, '__notes__', ()):
+                error(note)
             sys.exit(ExitCode.USAGE)
         info(f'Wrote review catalog {catalog} and change report {report}')
         return

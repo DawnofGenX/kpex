@@ -516,7 +516,20 @@ def test_export_requires_complete_specification(tmp_path: Path, fits: Tuple[Cali
     specification = write_candidate_specification(output_dir, *fits)
     code, output = export_candidate(specification, tmp_path / 'unused-catalog.pb.json', output_dir)
     assert code != 0 and message in output
+    if fits:
+        assert 'Candidate fit input 1' in output
     assert not output_dir.exists()
+
+
+def test_missing_report_identifies_the_input_before_targets_are_known(
+        overlap_evidence: RectangleEvidence, tmp_path: Path):
+    destination = tmp_path / 'export'
+    missing = overlap_evidence.entry(tmp_path, tmp_path / 'missing.pb.json')
+    specification = write_candidate_specification(destination, overlap_evidence.entry(tmp_path), missing)
+    code, output = export_candidate(specification, overlap_evidence.source, destination)
+    assert code != 0 and 'Cannot hash artifact' in output
+    assert "Candidate fit input 2 ('missing.pb.json')" in output
+    assert not destination.exists()
 
 
 @pytest.mark.parametrize('fixture', ['substrate_evidence', 'rejected_substrate_evidence'])
@@ -592,14 +605,15 @@ def test_a_mismatched_second_fit_aborts_the_whole_export(
                                          area_only_overlap_evidence.entry(tmp_path))
     code, output = export_candidate(specification, overlap_evidence.source, destination)
     assert code != 0 and 'does not match the base nominal' in output
+    assert 'Candidate fit input 2' in output
     assert not destination.exists()
 
 
-@pytest.mark.parametrize('edited', ['specification', 'collection artifact'])
+@pytest.mark.parametrize('edited', ['specification', 'collection artifact', 'fit report'])
 def test_export_rechecks_specification_and_evidence_after_extraction(
         overlap_evidence: RectangleEvidence, tmp_path: Path, edited: str):
     evidence = overlap_evidence
-    if edited == 'collection artifact':
+    if edited != 'specification':
         source = evidence.study.parent
         copied = copytree(source, tmp_path / 'evidence')
         evidence = RectangleEvidence(evidence.source, copied / evidence.fit.relative_to(source),
@@ -607,7 +621,9 @@ def test_export_rechecks_specification_and_evidence_after_extraction(
                                      copied / evidence.qualification.relative_to(source), evidence.family)
     destination = tmp_path / 'export'
     specification = write_candidate_specification(destination, evidence.entry(tmp_path))
-    changed = specification
+    # The candidate rechecks transitive artifacts before the final pass
+    # over each fit's own digests. Both failures should name the input.
+    changed = evidence.fit if edited == 'fit report' else specification
     if edited == 'collection artifact':
         study = read_message(evidence.study, CalibrationQualificationStudy())
         collection = evidence.study.parent / study.collections[0].collection.path
@@ -626,6 +642,10 @@ def test_export_rechecks_specification_and_evidence_after_extraction(
         code, output = export_candidate(specification, evidence.source, destination)
     assert code != 0 and 'changed' in output
     assert str(changed.name) in output or edited == 'specification'
+    if edited != 'specification':
+        assert 'Candidate fit input 1' in output and "target 'overlap'" in output
+    else:
+        assert 'Candidate fit input' not in output
     assert not destination.exists()
 
 
@@ -744,6 +764,7 @@ def test_candidate_rejects_fringe_fitted_with_a_different_overlap(
     specification = write_candidate_specification(output, fringe, overlap_evidence.entry(tmp_path))
     code, message = export_candidate(specification, overlap_evidence.source, output)
     assert code != 0 and 'Repeat the fringe fit' in message and 'up' in message and 'down' in message
+    assert 'Candidate fit input 1' in message
     assert not output.exists()
 
 

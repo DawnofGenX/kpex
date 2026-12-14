@@ -24,17 +24,18 @@
 
 """Assemble replayed fit decisions in a standalone review catalog."""
 
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
-from typing import Dict, List, Set, Tuple
+from typing import Dict, Iterator, List, Optional, Set, Tuple
 
 from ..common.artifacts import (
-    artifact_path, read_message, sha256_file, validate_output_directory, write_message,
+    ArtifactError, artifact_path, read_message, sha256_file, validate_output_directory, write_message,
 )
 from ..tech_catalog import ResolvedTechnology, load_technology_catalog, read_catalog_component
-from ..tech_info import TechInfo
+from ..tech_info import TechDefError, TechInfo
 from ..version import __version__
 from .coefficient_bindings import (
     ATTOFARAD_IN_FARADS, CalibrationCoefficientKind, CoefficientRow, read_fixed_inputs, read_targets,
@@ -48,6 +49,7 @@ from kpex_protobuf.kpex.calibration.candidate_pb2 import (
     CalibrationCandidateSpecification, CandidateCapacitanceCoefficients,
 )
 from kpex_protobuf.kpex.calibration.coefficients_pb2 import CalibrationTarget
+from kpex_protobuf.kpex.calibration.fit_pb2 import CalibrationFitInput
 from kpex_protobuf.kpex.calibration.fringe_fit_pb2 import CalibrationFringeFitReport
 from kpex_protobuf.kpex.calibration.patterns_pb2 import VALIDATION
 from kpex_protobuf.kpex.calibration.sidewall_fit_pb2 import CalibrationSidewallFitReport
@@ -67,6 +69,35 @@ class _FitDecision:
     verified: VerifiedFit
 
 
+def _fit_targets(fit: FitReport) -> Tuple[CalibrationTarget, ...]:
+    if isinstance(fit, CalibrationFringeFitReport):
+        return fit.edge_to_receiver_target, fit.receiver_to_edge_target
+    if isinstance(fit, (CalibrationOverlapFitReport, CalibrationSubstrateFitReport, CalibrationSidewallFitReport)):
+        return (fit.target,)
+    raise NotImplementedError(f'Candidate target selection for {type(fit).__name__}')
+
+
+@contextmanager
+def _candidate_input(index: int, entry: CalibrationFitInput, report: Optional[FitReport] = None) -> Iterator[None]:
+    """Keep the original input position even when dependencies are replayed first."""
+    try:
+        yield
+    except (CalibrationError, ArtifactError, OSError, TechDefError) as exc:
+        note = f'Candidate fit input {index + 1}'
+        field = entry.WhichOneof('fit')
+        if field and (path := getattr(entry, field)):
+            note += f" ('{path}')"
+        # Replay reads the saved report into the supplied message. A missing
+        # file can fail before any target identifiers are available.
+        if report is not None:
+            ids = [target.id for target in _fit_targets(report) if target.id]
+            if ids:
+                note += ' for target ' if len(ids) == 1 else ' for targets '
+                note += ' and '.join(repr(name) for name in ids)
+        exc.add_note(note)
+        raise
+
+
 def export_candidate(specification_path: Path, base_catalog_path: Path, output_dir: Path) -> Tuple[Path, Path]:
     """Publish an opt-in review scenario assembled from verified fit decisions."""
     validate_output_directory(output_dir)
@@ -76,7 +107,10 @@ def export_candidate(specification_path: Path, base_catalog_path: Path, output_d
     specification = read_message(specification_path, CalibrationCandidateSpecification())
     if specification.schema_version != 1 or not specification.fits:
         raise CalibrationError('Expected a schema version 1 candidate specification with at least one fit input')
-    inputs = [fit_input_paths(specification_path.parent, entry) for entry in specification.fits]
+    inputs = []
+    for index, entry in enumerate(specification.fits):
+        with _candidate_input(index, entry):
+            inputs.append(fit_input_paths(specification_path.parent, entry))
 
     base_catalog_path = base_catalog_path.resolve()
     base = load_technology_catalog(base_catalog_path, scenario_id='nominal')
@@ -93,28 +127,29 @@ def export_candidate(specification_path: Path, base_catalog_path: Path, output_d
     verified_inputs: Dict[int, VerifiedFit] = {}
     for index, (prototype, fit_path, study_path, qualification_path) in enumerate(inputs):
         if isinstance(prototype, CalibrationOverlapFitReport):
-            verified = replay_fit(fit_path, study_path, qualification_path, prototype)
+            with _candidate_input(index, specification.fits[index], prototype):
+                verified = replay_fit(fit_path, study_path, qualification_path, prototype)
             overlaps[verified.fit_sha256] = verified
             verified_inputs[index] = verified
 
     for index, entry in enumerate(specification.fits):
         prototype, fit_path, study_path, qualification_path = inputs[index]
-        verified = verified_inputs.get(index)
-        if verified is None:
-            verified = replay_fit(fit_path, study_path, qualification_path, prototype, overlaps=overlaps)
-        fit = verified.report
-        targets = ((fit.edge_to_receiver_target, fit.receiver_to_edge_target)
-                   if isinstance(fit, CalibrationFringeFitReport) else (fit.target,))
-        _verify_nominal_selection(base, fit, targets)
-        bindings = read_targets(targets)
-        rows = validate_coefficient_rows(base_technology, bindings)
-        for binding in bindings:
-            if binding.row_key in assigned:
-                raise CalibrationError(f"Candidate targets '{assigned[binding.row_key]}' and '{binding.binding_id}' "
-                                       'assign the same canonical capacitance row')
-            assigned[binding.row_key] = binding.binding_id
-        resolved = [_resolve_values(base_technology, fit, target, row)
-                    for target, row in zip(targets, rows, strict=True)]
+        with _candidate_input(index, entry, prototype):
+            verified = verified_inputs.get(index)
+            if verified is None:
+                verified = replay_fit(fit_path, study_path, qualification_path, prototype, overlaps=overlaps)
+            fit = verified.report
+            targets = _fit_targets(fit)
+            _verify_nominal_selection(base, fit, targets)
+            bindings = read_targets(targets)
+            rows = validate_coefficient_rows(base_technology, bindings)
+            for binding in bindings:
+                if binding.row_key in assigned:
+                    raise CalibrationError(f"Candidate targets '{assigned[binding.row_key]}' and '{binding.binding_id}' "
+                                           'assign the same canonical capacitance row')
+                assigned[binding.row_key] = binding.binding_id
+            resolved = [_resolve_values(base_technology, fit, target, row)
+                        for target, row in zip(targets, rows, strict=True)]
         applying = fit.fit.status == fit.fit.ACCEPTED
         result = report.fits.add(
             input=entry, rows=[row for row, _ in resolved],
@@ -138,6 +173,10 @@ def export_candidate(specification_path: Path, base_catalog_path: Path, output_d
                 result.fringe.overlap_dependency.CopyFrom(fit.overlap_dependency)
         decisions.append(_FitDecision(result, tuple(index for _, index in resolved), verified))
 
+    def decision_context(index: int) -> AbstractContextManager[None]:
+        decision = decisions[index]
+        return _candidate_input(index, decision.fit.input, decision.verified.report)
+
     bundle = output_dir / 'review'
     catalog_name = 'catalog.pb.json'
     report_name = 'candidate.pb.json'
@@ -150,16 +189,17 @@ def export_candidate(specification_path: Path, base_catalog_path: Path, output_d
         candidate_technology = TechInfo(candidate.tech, None, candidate.selection)
         report.candidate.CopyFrom(candidate.selection.to_proto())
         report.candidate.catalog_path = str(bundle / catalog_name)
-        for decision in decisions:
+        for index, decision in enumerate(decisions):
             fit = decision.verified.report
-            if isinstance(fit, CalibrationFringeFitReport) and fit.fit.status == fit.fit.ACCEPTED:
-                _verify_fixed_overlap(candidate_technology, fit)
-            decision.fit.holdout_comparisons.extend(compare_production(
-                decision.verified.qualification, base_technology, candidate_technology, Path(temp),
-                _held_out_sections(fit),
-            ))
+            with decision_context(index):
+                if isinstance(fit, CalibrationFringeFitReport) and fit.fit.status == fit.fit.ACCEPTED:
+                    _verify_fixed_overlap(candidate_technology, fit)
+                decision.fit.holdout_comparisons.extend(compare_production(
+                    decision.verified.qualification, base_technology, candidate_technology, Path(temp),
+                    _held_out_sections(fit),
+                ))
         write_message(staging / report_name, report)
-        verify_fit_sources([decision.verified for decision in decisions])
+        verify_fit_sources([decision.verified for decision in decisions], input_context=decision_context)
         if sha256_file(specification_path) != specification_digest:
             raise CalibrationError('Candidate specification changed during export')
         if sha256_file(base_catalog_path) != report.base.catalog_sha256:
