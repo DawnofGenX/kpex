@@ -323,6 +323,11 @@ qualification and study digests. The exporter requires all three to match
 and checks the ordered layer and process-profile bindings. A numerically
 equal value from different evidence cannot replace that dependency.
 
+Replay allows numerical roundoff in recomputing the accepted overlap area
+coefficient. The dependent fit and the candidate table both use the verified
+value recorded in the overlap report, converted to aF/µm². The fixed area
+term and both directional weights must match exactly during fringe replay.
+
 Fringe acceptance is conditional on the fixed overlap. The fringe
 residuals and refinement comparisons do not quantify uncertainty in
 the upstream overlap coefficient.
