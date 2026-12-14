@@ -1562,14 +1562,18 @@ class RExtractor:
     def point_contact_layer_ids(pieces: List[List[klp.RNode]], regions: Dict[int, kdb.Region],
                                 conductor_layers: Set[int], dbu: float) -> Set[int]:
         """
-        :return: the conductor layers on which sheets of different pieces of the network meet at a single point
+        :return: the conductor layers on which sheets of different pieces of the network meet at a single point,
+                 also through a chain of such contacts, of sheets without nodes in between
         """
         index = RegionIndex()
         layer_ids: Set[int] = set()
         for layer in conductor_layers.intersection(regions):
             metal = regions[layer]
             sheets = metal.merged(True, 0)
-            if sheets.count() == metal.merged(False, 0).count():
+            # NOTE: of maximum coherence, so the sheets that touch at a point are one polygon,
+            #       which LVS joins to one net
+            joined_sheets = metal.merged(False, 0)
+            if sheets.count() == joined_sheets.count():
                 continue
 
             # Use nodes on the actual network: another layer can connect two
@@ -1584,16 +1588,16 @@ class RExtractor:
                         if len(candidates) == 1:
                             owners[candidates[0]].add(component)
 
-            by_component: Dict[int, kdb.Region] = defaultdict(kdb.Region)
+            # NOTE: per joined sheet, as a sheet without nodes is of no piece, but LVS still joins
+            #       the sheets it touches at a point, e.g. in the middle of a chain of them
+            components_by_joined_sheet: Dict[kdb.Polygon, Set[int]] = defaultdict(set)
             for sheet, components in owners.items():
                 if len(components) == 1:
-                    by_component[next(iter(components))].insert(sheet)
-            previous = kdb.Region()
-            for group in by_component.values():
-                if not group.interacting(previous).is_empty():
-                    layer_ids.add(layer)
-                    break
-                previous.insert(group)
+                    for joined_sheet in index.near(joined_sheets, sheet.bbox()).each():
+                        if joined_sheet.touches(sheet):
+                            components_by_joined_sheet[joined_sheet].update(components)
+            if any(len(components) > 1 for components in components_by_joined_sheet.values()):
+                layer_ids.add(layer)
         return layer_ids
 
     @staticmethod
