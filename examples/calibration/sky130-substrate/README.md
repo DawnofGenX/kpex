@@ -24,6 +24,9 @@ The workflow explicitly selects the tested fixed-mesh error-estimator tolerance 
 reached the process-tree memory stop at the requested `0.3 µm` edge size.
 The pilot passes at `0.45 µm`, but the largest training plate reaches
 the same memory limit at that setting.
+The [paired study](mesh-endpoints.md) uses a common `0.525 µm` reference
+for those two plates. The other six rectangles still need qualification.
+
 Generate the requested workflow and check the resource limits first.
 
 ```sh
@@ -54,7 +57,9 @@ surface-placement probes per rectangle are additional diagnostics.
 [order-two pilot](wide-pilot.md#numerical-qualification) passed all four
 numerical checks at a target edge size of `0.375 µm`. The largest
 square [hit the memory guard](wide-pilot.md#largest-training-plate) at
-that setting. The formal workflow still specifies order three.
+that setting. The [paired study](mesh-endpoints.md) uses a common
+`0.45 µm` reference at order two. The other six wide rectangles still
+need qualification. The formal workflow still specifies order three.
 
 The [wide-plate workflow](workflow-wide-palace.pb.json) repeats the same
 eleven settings on eight larger rectangles. Keep its fit separate from the

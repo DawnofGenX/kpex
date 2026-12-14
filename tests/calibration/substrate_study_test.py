@@ -25,9 +25,10 @@
 """Recompute published substrate fits from native evidence without solver execution."""
 
 import tarfile
+from functools import cache
 from pathlib import Path
 from shutil import copyfile
-from typing import TYPE_CHECKING, Sequence, Tuple
+from typing import TYPE_CHECKING, Callable, Dict, Sequence, Tuple
 
 import pytest
 
@@ -52,6 +53,25 @@ if TYPE_CHECKING:
 
 
 ROOT = Path(__file__).resolve().parents[2] / 'examples/calibration/sky130-substrate'
+
+# Saved mesh scale, energy coupling, then subs <- A and A <- subs charge couplings in aF.
+# The follow-up studies reuse solver runs from both original pilots.
+MESH_LEVELS: Dict[str, Tuple[float, float, float, float]] = {
+    'plate_6x8--edge-750': (2.5, 2665.183363658, 2665.1396015581035, 2676.1576695771387),
+    'plate_6x8--mesh-coarse': (2, 2662.617959946, 2662.5985356074607, 2668.2804709235743),
+    'plate_6x8--midstep': (1.75, 2661.047280724, 2661.107268658552, 2667.5595749923664),
+    'plate_6x8--mesh-medium': (1.5, 2660.60430427, 2660.738914378545, 2665.892006374265),
+    'plate_6x12--edge-750': (2.5, 3671.164384416, 3671.2151957098254, 3681.1639837572166),
+    'plate_6x12--mesh-coarse': (2, 3667.64209927, 3667.65002548506, 3670.4353599231076),
+    'plate_6x12--midstep': (1.75, 3665.908129942, 3665.87382183836, 3675.54280541318),
+    'plate_16x16--edge-750': (2.5, 9886.902359324, 9879.121283988161, 9826.931712068807),
+    'p2-mesh-coarse': (2, 9867.702054998, 9864.936370024465, 9790.684846792017),
+    'p2-mesh-medium': (1.5, 9858.765537374, 9854.969132968672, 9803.448265768091),
+    'p2-size-1p25': (1.25, 9854.358980255, 9849.829545550365, 9800.414141739522),
+    'plate_36x36--edge-750': (2.5, 40626.28924074, 40618.630969104976, 40492.40751479398),
+    'plate_36x36--mesh-coarse': (2, 40594.09819456, 40582.56503001045, 40441.31395506308),
+    'plate_36x36--mesh-medium': (1.5, 40571.44640153, 40560.74006676973, 40431.92120952837),
+}
 
 
 def _check_evidence_digests(root: Path):
@@ -86,39 +106,68 @@ def test_wide_pilot_replays_both_directions_at_order_two():
         assert -charge_rows(charge)[i, j] == approx(expected_af * 1e-18)
 
 
-def _replay_pilot(refinement: Path, tmp_path: Path) -> CalibrationQualificationReport:
-    with tarfile.open(refinement / 'collections.tar.xz', 'r:xz') as archive:
-        archive.extractall(tmp_path, filter='data')
-    study = copyfile(refinement / 'study.pb.json', tmp_path / 'study.pb.json')
-    _, verified = read_verified_qualification(study, refinement / 'qualification.pb.json')
-    assert verified.report.study.tolerance.absolute_floor_f == approx(2e-18)
-    assert verified.report.study.tolerance.relative_tolerance == approx(0.02)
-    return verified.report
+@pytest.fixture(scope='module')
+def unpack_pilot(tmp_path_factory: pytest.TempPathFactory) -> Callable[[Path], Path]:
+    # Study paths share the collected/ tree. Unpack each archive once, on demand.
+    directory = tmp_path_factory.mktemp('substrate-pilots')
+
+    @cache
+    def unpack(root: Path) -> Path:
+        with tarfile.open(root / 'collections.tar.xz', 'r:xz') as archive:
+            archive.extractall(directory, filter='data')
+        return directory
+
+    return unpack
 
 
-def _check_refinements(report: CalibrationQualificationReport, case: CalibrationQualificationCaseResult,
-                       reference: str, *, first_margin_passes: bool) -> CalibrationRefinementResult:
+def _replay_pilot(refinement: Path, directory: Path, prefix: str = '') -> CalibrationQualificationReport:
+    name = f'{prefix}study.pb.json'
+    study = copyfile(refinement / name, directory / f'{refinement.name}-{name}')
+    _, verified = read_verified_qualification(study, refinement / f'{prefix}qualification.pb.json')
+    report = verified.report
+    assert report.study.tolerance.absolute_floor_f == approx(2e-18)
+    assert report.study.tolerance.relative_tolerance == approx(0.02)
+    # Each plate has its own eleven runs. Placement probes stay outside the study.
+    assert len(report.study.collections) == 11 * len(report.cases)
+    assert {item.id for item in report.study.collections} == {
+        level.collection_id for case in report.cases for axis in case.refinements for level in axis.levels}
+    return report
+
+
+def _check_refinements(case: CalibrationQualificationCaseResult, reference: str, *,
+                       first_margin_passes: bool) -> CalibrationRefinementResult:
     assert case.status == CalibrationQualificationStatus.STABILIZED
     series = {axis.axis: axis for axis in case.refinements}
-    assert set(series) == {CalibrationRefinementAxis.INITIAL_MESH_SIZE, CalibrationRefinementAxis.DOMAIN_MARGIN,
-                           CalibrationRefinementAxis.EXTERIOR_PADDING, CalibrationRefinementAxis.LINEAR_SOLVER_TOLERANCE}
+    assert set(series) == {
+        CalibrationRefinementAxis.INITIAL_MESH_SIZE, CalibrationRefinementAxis.DOMAIN_MARGIN,
+        CalibrationRefinementAxis.EXTERIOR_PADDING, CalibrationRefinementAxis.LINEAR_SOLVER_TOLERANCE,
+    }
     # Each step checks the plate diagonal and both substrate directions for both derivations.
+    tracked = {(method, charge, excitation)
+               for method in (CapacitanceDerivation.FIELD_ENERGY, CapacitanceDerivation.SURFACE_CHARGE)
+               for charge, excitation in (('A', 'A'), ('subs', 'A'), ('A', 'subs'))}
     for axis in series.values():
         assert axis.status == CalibrationQualificationStatus.STABILIZED
-        assert all(len(step.entries) == 6 for step in axis.changes)
+        assert axis.levels[-1].collection_id == reference
+        assert len(axis.changes) == len(axis.levels) - 1
+        for step in axis.changes:
+            assert len(step.entries) == len(tracked)
+            assert {(item.entry.derivation, item.entry.charge_conductor_id, item.entry.excitation_conductor_id)
+                    for item in step.entries} == tracked
         if axis.axis != CalibrationRefinementAxis.DOMAIN_MARGIN:
             assert all(step.within_budget for step in axis.changes)
+    linear = series[CalibrationRefinementAxis.LINEAR_SOLVER_TOLERANCE]
     padding = series[CalibrationRefinementAxis.EXTERIOR_PADDING]
     margin = series[CalibrationRefinementAxis.DOMAIN_MARGIN]
+    assert [level.parameter_value for level in linear.levels] == [1e-6, 1e-8, 1e-10]
     assert [level.parameter_value for level in padding.levels] == [4, 8, 12, 16]
     assert [level.parameter_value for level in margin.levels] == [80000, 120000, 160000, 240000]
     assert [step.within_budget for step in margin.changes] == [first_margin_passes, True, True]
-
-    # Keep placement probes and checks of other rectangles out of the study.
-    assert len(report.study.collections) == 11
-    assert {item.id for item in report.study.collections} == {
-        level.collection_id for axis in series.values() for level in axis.levels}
-    assert {axis.levels[-1].collection_id for axis in series.values()} == {reference}
+    if not first_margin_passes:
+        # Both directed couplings fail in both derivations. The plate diagonal passes.
+        for item in margin.changes[0].entries:
+            coupling = item.entry.charge_conductor_id != item.entry.excitation_conductor_id
+            assert (abs(item.signed_delta_f) > item.allowed_change_f) == coupling
     return margin
 
 
@@ -132,13 +181,11 @@ def _substrate_couplings(directory: Path) -> Tuple[float, float, float]:
 
 
 def _check_mesh_series(tmp_path: Path, case: CalibrationQualificationCaseResult, original: 'CalibrationInput',
-                       expected: Sequence[Tuple[float, float, float, float]]):
-    # Mesh scale, energy coupling, then subs <- A and A <- subs charge couplings in aF.
+                       stages: Sequence[str]):
     mesh, = (r for r in case.refinements if r.axis == CalibrationRefinementAxis.INITIAL_MESH_SIZE)
-    assert mesh.status == CalibrationQualificationStatus.STABILIZED
-    assert len(mesh.changes) == 2
-    assert all(step.within_budget and len(step.entries) == 6 for step in mesh.changes)
-    for level, (scale, energy_af, subs_af, plate_af) in zip(mesh.levels, expected, strict=True):
+    for level, stage in zip(mesh.levels, stages, strict=True):
+        assert level.collection_id == stage
+        scale, energy_af, subs_af, plate_af = MESH_LEVELS[stage]
         directory = tmp_path / 'collected' / level.collection_id
         inputs = directory / 'runs/cases' / case.case_id / 'inputs'
         receipt = read_message(inputs / 'calibration-input.pb.json', type(original)())
@@ -150,19 +197,15 @@ def _check_mesh_series(tmp_path: Path, case: CalibrationQualificationCaseResult,
             (energy_af * 1e-18, subs_af * 1e-18, plate_af * 1e-18))
 
 
-def test_grounded_pilot_order_three_qualification(tmp_path: Path):
+def test_grounded_pilot_order_three_qualification(unpack_pilot: Callable[[Path], Path]):
     root = ROOT / 'evidence/palace-grounded-pilot'
     _check_evidence_digests(root)
     metadata = pytest.importorskip('klayout_pex_plugins.palace.protobuf.calibration_pb2')
+    tmp_path = unpack_pilot(root)
     report = _replay_pilot(root, tmp_path)
     case, = report.cases
     assert case.case_id == 'plate_6x8'
-    margin = _check_refinements(report, case, 'plate_6x8--mesh-medium', first_margin_passes=False)
-    # The first change fails on both directed couplings in both derivations.
-    first = margin.changes[0]
-    for entry in first.entries:
-        coupling = entry.entry.charge_conductor_id != entry.entry.excitation_conductor_id
-        assert (abs(entry.signed_delta_f) > entry.allowed_change_f) == coupling
+    margin = _check_refinements(case, 'plate_6x8--mesh-medium', first_margin_passes=False)
     largest = max(abs(item.signed_delta_f) for item in margin.changes[-1].entries)
     assert largest == approx(39.50834e-18, rel=2e-7)
 
@@ -180,13 +223,10 @@ def test_grounded_pilot_order_three_qualification(tmp_path: Path):
     assert coarse.options.solver_controls.Unpack(controls)
     assert original.controls == controls
     assert controls.polynomial_order == 3
-    _check_mesh_series(tmp_path, case, original, [
-        (2, 2662.617959946, 2662.5985356074607, 2668.2804709235743),
-        (1.75, 2661.047280724, 2661.107268658552, 2667.5595749923664),
-        (1.5, 2660.60430427, 2660.738914378545, 2665.892006374265),
-    ])
+    _check_mesh_series(tmp_path, case, original,
+                       ('plate_6x8--mesh-coarse', 'plate_6x8--midstep', 'plate_6x8--mesh-medium'))
 
-    # Only the endpoints were attempted for the other rectangles.
+    # The original pilot attempted only the endpoints for the other rectangles.
     # The larger plate reached the RSS guard on its second mesh.
     diagnostics = {
         'plate_6x8--med-surface-nearer': ('2661.160', '2661.259', '2666.792'),
@@ -201,23 +241,21 @@ def test_grounded_pilot_order_three_qualification(tmp_path: Path):
     assert not (tmp_path / 'collected/plate_6x12--mesh-medium').exists()
 
 
-def test_wide_pilot_order_two_qualification(tmp_path: Path):
+def test_wide_pilot_order_two_qualification(unpack_pilot: Callable[[Path], Path]):
     metadata = pytest.importorskip('klayout_pex_plugins.palace.protobuf.calibration_pb2')
     root = ROOT / 'evidence/palace-wide-pilot'
     refinement = root / 'refinement'
+    tmp_path = unpack_pilot(refinement)
     report = _replay_pilot(refinement, tmp_path)
     case, = report.cases
     assert case.case_id == 'plate_16x16'
-    margin = _check_refinements(report, case, 'p2-size-1p25', first_margin_passes=True)
+    margin = _check_refinements(case, 'p2-size-1p25', first_margin_passes=True)
     # Even a passing numerical step can exceed the separate 10 aF residual budget.
     largest = max(abs(item.signed_delta_f) for item in margin.changes[-1].entries)
     assert largest == approx(111.59105e-18, rel=1e-7)
 
     original = read_message(root / 'order-2/calibration-input.pb.json', metadata.CalibrationInput())
-    expected = [(2, 9867.702054998, 9864.936370024465, 9790.684846792017),
-                (1.5, 9858.765537374, 9854.969132968672, 9803.448265768091),
-                (1.25, 9854.358980255, 9849.829545550365, 9800.414141739522)]
-    _check_mesh_series(tmp_path, case, original, expected)
+    _check_mesh_series(tmp_path, case, original, ('p2-mesh-coarse', 'p2-mesh-medium', 'p2-size-1p25'))
 
     for stage, expected_af in [('plate_36x36--mesh-coarse', 40594.09819),
                                ('plate_36x36--mesh-medium', 40571.44640),
@@ -225,6 +263,34 @@ def test_wide_pilot_order_two_qualification(tmp_path: Path):
                                ('p2-125-surface-farther', 9854.60684)]:
         energy, _, _ = _substrate_couplings(tmp_path / 'collected' / stage)
         assert energy == approx(expected_af * 1e-18, rel=1e-9)
+
+
+def test_substrate_mesh_endpoints(unpack_pilot: Callable[[Path], Path]):
+    root = ROOT / 'evidence/palace-mesh-endpoints'
+    _check_evidence_digests(root)
+    metadata = pytest.importorskip('klayout_pex_plugins.palace.protobuf.calibration_pb2')
+    unpack_pilot(ROOT / 'evidence/palace-grounded-pilot')
+    unpack_pilot(ROOT / 'evidence/palace-wide-pilot/refinement')
+    directory = unpack_pilot(root)
+    for name, order, stages in [
+        ('narrow', 3, {'plate_6x8': ('plate_6x8--mesh-coarse', 'plate_6x8--midstep'),
+                       'plate_6x12': ('plate_6x12--mesh-coarse', 'plate_6x12--midstep')}),
+        ('wide', 2, {'plate_16x16': ('p2-mesh-coarse', 'p2-mesh-medium'),
+                     'plate_36x36': ('plate_36x36--mesh-coarse', 'plate_36x36--mesh-medium')}),
+    ]:
+        report = _replay_pilot(root, directory, f'{name}-')
+        assert {case.case_id for case in report.cases} == set(stages)
+        assert {c.case_id: c.reference_collection_id for c in report.study.cases} == {
+            plate: reference for plate, (_, reference) in stages.items()}
+        for case in report.cases:
+            coarse, reference = stages[case.case_id]
+            _check_refinements(case, reference, first_margin_passes=(name == 'wide'))
+            inputs = directory / 'collected' / coarse / 'runs/cases' / case.case_id / 'inputs'
+            original = read_message(inputs / 'calibration-input.pb.json', metadata.CalibrationInput())
+            assert original.controls.polynomial_order == order
+            assert original.controls.mesh_size_edge_um == 0.3
+            assert original.controls.mesh_size_max_um == 3
+            _check_mesh_series(directory, case, original, (f'{case.case_id}--edge-750', coarse, reference))
 
 
 def test_eight_rectangle_substrate_evidence_matches_published_fit():

@@ -169,8 +169,8 @@ qualified measurement.
 
 Even the middle mesh leaves less than `126 MiB` of RSS headroom.
 No out-of-memory counter increased. The smaller plate's qualification
-cannot be transferred to this geometry, and the two completed levels
-supply only one mesh change.
+cannot be transferred to this geometry. The [follow-up](mesh-endpoints.md)
+reuses the two completed levels and adds a coarser mesh.
 
 ## Boundary warning and mesh counts
 

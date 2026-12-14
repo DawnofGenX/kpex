@@ -118,9 +118,9 @@ The three completed matrices pass the reciprocity and energy checks.
 The [fourth run](evidence/palace-grounded-pilot/resources/solve-plate_6x12--mesh-medium.resources.txt)
 stopped at the RSS limit with a `4418.0 MiB` working set. Its checkpoint
 and 144,667-tetrahedron mesh are in the [same archive](evidence/palace-grounded-pilot/stopped.tar.xz)
-as the finer pilot attempt. Neither rectangle has two completed mesh
-changes. Keep the eight-rectangle run on hold until an affordable
-reference can be qualified on the largest plate as well.
+as the finer pilot attempt. Neither rectangle completed two mesh changes
+in this pilot. The [follow-up](mesh-endpoints.md) checks the largest
+plate with a coarser reference.
 
 ## Offline replay
 
