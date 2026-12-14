@@ -25,10 +25,11 @@
 """Fit edge-to-receiver and receiver-to-edge table rows from qualified evidence."""
 
 from dataclasses import replace
+from fractions import Fraction
 from pathlib import Path
-from typing import Dict, List, Sequence, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
-from ..common.artifacts import artifact_path, read_message, validate_output_directory
+from ..common.artifacts import artifact_path, read_message, sha256_file, validate_output_directory
 from .fit_report import sensitivity_sample, write_fit_report
 from .fit_evidence import (add_refinement_sensitivity, micrometers, qualified_couplings,
                            read_verified_qualification, validation_coordinates)
@@ -36,7 +37,10 @@ from .fringe_fit import (FringeFit, FringeGeometry, FringeModel, FringeObservati
                          fit_fringe_series, predicted_slope)
 from .fit_settings import FitSettingsComparison, require_available_coordinates
 from .qualification import QualificationEvaluation
-from .coefficient_bindings import read_targets, read_fixed_inputs, validate_coefficient_rows
+from .coefficient_bindings import (
+    ATTOFARAD_IN_FARADS, read_targets, read_fixed_inputs, validate_coefficient_rows,
+)
+from .overlap_dependency import OverlapDependencyError, VerifiedOverlapInput, checked_overlap_input
 from .validation import CalibrationError, validate_number
 from ..pex25d.writer import format_exact
 from ..tech_info import TechInfo
@@ -50,7 +54,8 @@ from kpex_protobuf.kpex.calibration.fringe_fit_pb2 import (
 from kpex_protobuf.kpex.tech.tech_pb2 import Technology
 
 
-def _observations(report: CalibrationFringeFitReport, evaluation: QualificationEvaluation
+def _observations(report: CalibrationFringeFitReport, evaluation: QualificationEvaluation,
+                  overlap_input: Optional[VerifiedOverlapInput] = None
                   ) -> Tuple[List[FringeObservation], Dict[str, float], Dict[FringeGeometry, CalibrationFringeCrossSection], FringeModel]:
     observations, couplings_ba, exact_geometries = [], {}, {}
     settings = FitSettingsComparison()
@@ -87,12 +92,13 @@ def _observations(report: CalibrationFringeFitReport, evaluation: QualificationE
         if technology_path not in technologies:
             technologies[technology_path] = read_message(technology_path, Technology())
         technology = technologies[technology_path]
-        validate_coefficient_rows(TechInfo(technology, dielectric_filter=None),
-                                  (*read_targets(targets), *read_fixed_inputs(overlaps)))
-        row = next(row for row in technology.process_parasitics.capacitance.overlaps
-                   if (row.top_layer_name, row.bottom_layer_name) ==
-                      (overlap.overlap.top.canonical_layer, overlap.overlap.bottom.canonical_layer))
-        overlap_f = row.capacitance * 1e-18
+        *_, row = validate_coefficient_rows(TechInfo(technology, dielectric_filter=None),
+                                            (*read_targets(targets), *read_fixed_inputs(overlaps)))
+        area_af = row.capacitance
+        if overlap_input is not None:
+            overlap_input.require_compatible(overlap, case.technology)
+            area_af = overlap_input.area_capacitance_af_per_um2
+        overlap_f = area_af * ATTOFARAD_IN_FARADS
         mode = run.preparation.fringe_scale_mode
         if mode not in (HALO_NORMALIZED, UNSCALED):
             raise CalibrationError('Fringe fitting needs an explicit supported fringe scale mode')
@@ -163,23 +169,45 @@ def _record(result: CalibrationFringeFitResult, fit: FringeFit, observations: Se
 
 
 def fit_qualified_fringe(study_path: Path, qualification_path: Path, output_dir: Path, budget_f: float,
-                         validation_offsets_um: Sequence[str]) -> Tuple[Path, CalibrationFringeFitReport]:
+                         validation_offsets_um: Sequence[str], *, overlap_input_path: Optional[Path] = None
+                         ) -> Tuple[Path, CalibrationFringeFitReport]:
     validate_number(budget_f, 'residual_budget_f', 0)
     offsets = validation_coordinates(validation_offsets_um, 'Validation offsets')
     validate_output_directory(output_dir)
+    overlap_input = None
+    if overlap_input_path is not None:
+        from .fit_replay import replay_overlap_input, verify_fit_sources
+        input_digest = sha256_file(overlap_input_path)
+        overlap_input = checked_overlap_input(replay_overlap_input(overlap_input_path))
     digest, evaluation = read_verified_qualification(study_path, qualification_path)
+    report = build_fringe_fit(evaluation, digest, budget_f, offsets, overlap_input=overlap_input)
+    if overlap_input is not None:
+        verify_fit_sources([overlap_input.verified])
+        if sha256_file(overlap_input_path) != input_digest:
+            raise OverlapDependencyError('Overlap input specification changed during fringe fitting')
+    return write_fit_report(output_dir / 'fit-fringe.pb.json', report, qualification_path, digest)
+
+
+def build_fringe_fit(evaluation: QualificationEvaluation, digest: str, budget_f: float,
+                     offsets: Sequence[Fraction], *, overlap_input: Optional[VerifiedOverlapInput] = None
+                     ) -> CalibrationFringeFitReport:
+    """Compute a report from verified evidence without writing any files."""
     require_available_coordinates(offsets,
         (micrometers(case.pattern.dimensions_grid.lateral_offset, case.units)
          for case in evaluation.report.cases), 'offsets')
     report = CalibrationFringeFitReport(schema_version=1, kpex_version=__version__,
         study_sha256=evaluation.report.study_sha256, qualification_sha256=digest, residual_budget_f=budget_f,
         validation_offsets_um=[format_exact(offset) for offset in offsets])
+    if overlap_input is not None:
+        report.overlap_dependency.CopyFrom(overlap_input.to_proto())
     for case in evaluation.report.cases:
         report.case_technologies[case.case_id].CopyFrom(case.technology)
     try:
-        observations, couplings_ba, geometries, model = _observations(report, evaluation)
+        observations, couplings_ba, geometries, model = _observations(report, evaluation, overlap_input)
         float_offsets = [float(value) for value in offsets]
         fit = fit_fringe_series(observations, float_offsets, model, budget_f)
+    except OverlapDependencyError:
+        raise
     except CalibrationError as exc:
         report.fit.diagnostics.append(str(exc))
     else:
@@ -205,4 +233,4 @@ def fit_qualified_fringe(study_path: Path, qualification_path: Path, output_dir:
         add_refinement_sensitivity(report.refinement_sensitivity, report.fit.diagnostics, evaluation.report.cases,
                                    {item.case_id: item.coupling_f for item in observations}, report.solver.name, budget_f, refit)
     report.fit.status = CalibrationFringeFitResult.REJECTED if report.fit.diagnostics else CalibrationFringeFitResult.ACCEPTED
-    return write_fit_report(output_dir / 'fit-fringe.pb.json', report, qualification_path, digest)
+    return report

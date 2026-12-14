@@ -41,3 +41,15 @@ message CalibrationFitSensitivitySample {
     double residual_f = 30;
     double residual_change_f = 40; // This residual minus the reference-setting residual.
 }
+
+// Author-supplied paths. Relative paths are resolved beside the specification.
+message CalibrationFitInput {
+    string study_path = 1;
+    string qualification_path = 2;
+    oneof fit {
+        string overlap_fit_path = 10;
+        string substrate_fit_path = 11;
+        string sidewall_fit_path = 12;
+        string fringe_fit_path = 13;
+    }
+}

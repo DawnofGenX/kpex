@@ -89,6 +89,8 @@ def add_fit_fringe_subparser(commands: argparse._SubParsersAction):
     _add_fit_arguments(parser)
     parser.add_argument('--validation-offsets-um', nargs='+', required=True, metavar='UM',
                         help='Exact lateral offsets held out at all widths; negative offsets allow partial overlap')
+    parser.add_argument('--overlap-input', type=Path, metavar='FIT_INPUT.pb.json',
+                        help='Optional CalibrationFitInput for a replayable accepted overlap fit on the same row')
 
 
 def _add_fit_arguments(parser: argparse.ArgumentParser):
@@ -206,7 +208,8 @@ def run_fit_fringe_command(args: argparse.Namespace):
 
     try:
         path, report = fit_qualified_fringe(args.study, args.qualification, args.out_dir,
-                                           args.residual_budget_f, args.validation_offsets_um)
+                                           args.residual_budget_f, args.validation_offsets_um,
+                                           overlap_input_path=args.overlap_input)
     except (OSError, CalibrationError, ArtifactError) as exc:
         error(str(exc))
         for note in getattr(exc, '__notes__', ()):

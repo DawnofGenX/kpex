@@ -52,6 +52,15 @@ message CalibrationFringeFitReport {
     map<string, CalibratedTechnology> case_technologies = 140; // Also retained for rejected fits.
     double technology_side_halo_um = 150;
     FringeScaleMode fringe_scale_mode = 160;
+    // Absent when the fixed input is read from the prepared nominal technology.
+    CalibrationFringeOverlapDependency overlap_dependency = 170;
+}
+
+// Exact upstream evidence for the accepted area term used by the fringe fit.
+message CalibrationFringeOverlapDependency {
+    string fit_sha256 = 1;
+    string study_sha256 = 10;
+    string qualification_sha256 = 20;
 }
 
 message CalibrationFringeFitResult {

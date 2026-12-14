@@ -163,6 +163,13 @@ def fit_qualified_sidewall(
     gaps = validation_gaps(validation_gaps_um)
     validate_output_directory(output_dir)
     qualification_sha256, evaluation = read_verified_qualification(study_path, qualification_path)
+    report = build_sidewall_fit(evaluation, qualification_sha256, budget_f, gaps)
+    return write_fit_report(output_dir / 'fit-sidewall.pb.json', report, qualification_path, qualification_sha256)
+
+
+def build_sidewall_fit(evaluation: QualificationEvaluation, qualification_sha256: str, budget_f: float,
+                       gaps: Sequence[Fraction]) -> CalibrationSidewallFitReport:
+    """Compute a report from verified evidence without writing any files."""
     require_available_coordinates(gaps,
         (micrometers(case.pattern.dimensions_grid.gap, case.units) for case in evaluation.report.cases), 'gaps')
     report = CalibrationSidewallFitReport(
@@ -214,4 +221,4 @@ def fit_qualified_sidewall(
     report.fit.status = (
         CalibrationSidewallFitResult.REJECTED if report.fit.diagnostics else CalibrationSidewallFitResult.ACCEPTED
     )
-    return write_fit_report(output_dir / 'fit-sidewall.pb.json', report, qualification_path, qualification_sha256)
+    return report

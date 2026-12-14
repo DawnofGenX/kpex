@@ -27,112 +27,24 @@ import math
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict, Tuple
 
 import klayout.db as kdb
 import numpy as np
 import pytest
 
-from kpex.klayout.lvsdb_extractor import KLayoutExtractionContext
 from kpex.pdk_config import PDK
-from kpex.rcx25.exclusion import Exclusions
 from kpex.rcx25.extraction_results import NetCoupleKey
-from kpex.rcx25.extractor import RCX25Extractor, prepare_exclusions
-from kpex.rcx25.pex_mode import PEXMode
 from kpex.tech_info import TechInfo
 from tests.common.numeric_assertions import approx
+from tests.common.plate_displacement import (
+    BUDGET_AF, EDGE_MOTION, NOMINAL_HALO_UM, PAIRS, WIDTH_SHIFT_NM,
+    extract_pairs_af, extract_two_plates, observable_af, plate_references_af, plate_totals_af, within_plate_budget,
+)
 
 
-ROOT = Path(__file__).resolve().parents[2]
-EVIDENCE = ROOT / 'testdata/rcx25/sky130A/plate_displacement'
-ALIGNED_3X9 = (ROOT / 'examples/calibration/sky130-overlap/evidence/palace-eight-rectangles'
-               / 'cases/plate_3x9/reference/terminal-C.csv')
-# Lower plate A stays at [0, width]. Multipliers for the motion of the left
-# and right boundaries of upper plate B, in units of the test displacement.
-EDGE_MOTION = {'aligned': (0, 0), 'extended': (0, 1), 'retracted': (0, -1), 'translated': (1, 1)}
-PAIRS = (('A', 'B'), ('A', 'subs'), ('B', 'subs'))
-BUDGET_AF = 10.0  # Absolute model error budget used in the two finite-plate studies.
-NOMINAL_HALO_UM = 8.0
 # MAGIC defaultareacap (aF/µm²) and defaultperimeter (aF/µm) for the implicit substrate.
 MAGIC_SUBSTRATE = {'met1': (25.78, 40.57), 'met2': (17.50, 37.76)}
-
-
-def extract_two_plates(tech: TechInfo, shapes: Tuple[kdb.Polygon, kdb.Polygon],
-                       probes: Tuple[kdb.Point, kdb.Point], report_path: Path, *,
-                       scale_ratio_to_fit_halo: bool, marker: Optional[kdb.Box] = None
-                       ) -> Tuple[Dict[NetCoupleKey, float], str]:
-    layout = kdb.Layout()
-    layout.dbu = 0.001
-    top = layout.create_cell('plates')
-    drawings = [layout.layer(*tech.gds_pair(layer)) for layer in ('met1', 'met2')]
-    for drawing, shape in zip(drawings, shapes):
-        top.shapes(drawing).insert(shape)
-
-    lvsdb = kdb.LayoutVsSchematic(kdb.RecursiveShapeIterator(layout, top, []))
-    conductors = [lvsdb.make_polygon_layer(drawing, name)
-                  for drawing, name in zip(drawings, ('met1_con', 'met2_con'))]
-    for conductor in conductors:
-        lvsdb.connect(conductor)
-    lvsdb.extract_netlist()
-    for conductor, point, name in zip(conductors, probes, ('A', 'B')):
-        net = lvsdb.probe_net(conductor, point)
-        net.name = name
-        net.circuit().connect_pin(net.circuit().create_pin(name), net)
-
-    context = KLayoutExtractionContext.prepare_extraction(lvsdb, top.name, tech, blackbox_devices=False)
-    exclusions = None
-    if marker is not None:
-        exclusions = Exclusions.from_region(kdb.Region(marker), substrate_layer_name=tech.internal_substrate_layer_name)
-        prepare_exclusions(exclusions, context, tech)
-    extractor = RCX25Extractor(pex_context=context, pex_mode=PEXMode.CC,
-                               scale_ratio_to_fit_halo=scale_ratio_to_fit_halo,
-                               delaunay_amax=0.0, delaunay_b=0.5, tech_info=tech,
-                               report_path=str(report_path), report_caps=False, exclusions=exclusions)
-    measured_ff = extractor.extract().summarize().capacitances
-    return measured_ff, context.substrate_net_name
-
-
-def extract_pairs_af(tech: TechInfo, width: int, shift: int, motion: str, report_path: Path, *,
-                     scale_ratio_to_fit_halo: bool) -> np.ndarray:
-    """Extract two isolated nets at 1 nm DBU with the actual substrate and fringe halo."""
-    left, right = EDGE_MOTION[motion]
-    a = kdb.Box(0, 0, width, 9000)
-    b = kdb.Box(left * shift, 0, width + right * shift, 9000)
-    measured_ff, substrate = extract_two_plates(tech, (kdb.Polygon(a), kdb.Polygon(b)), (a.center(), b.center()),
-                                                report_path, scale_ratio_to_fit_halo=scale_ratio_to_fit_halo)
-    keys = [NetCoupleKey(a, substrate if b == 'subs' else b).normed() for a, b in PAIRS]
-    assert set(measured_ff) == set(keys)
-    values = np.array([1000 * measured_ff[key] for key in keys])
-    assert np.all(np.isfinite(values)) and np.all(values > 0)
-    return values
-
-
-def palace_pairs_af(path: Path) -> np.ndarray:
-    # Solver rows and columns are 1: subs, 2: A, 3: B. Positive circuit
-    # capacitance is the negative Maxwell off-diagonal, in F in this file.
-    matrix = np.loadtxt(path, skiprows=1, delimiter=',', encoding='utf-8')
-    assert matrix.shape == (3, 4)
-    np.testing.assert_array_equal(matrix[:, 0], [1, 2, 3])
-    energy_f = matrix[:, 1:]
-    np.testing.assert_array_equal(energy_f, energy_f.T)
-    return -1e18 * np.array([energy_f[1, 2], energy_f[1, 0], energy_f[2, 0]])
-
-
-def cartesian_pairs_af(path: Path, shift: int) -> Dict[str, np.ndarray]:
-    # The grid log records positive A–B, A–subs and B–subs in aF.
-    motions = {('edge', 0): 'aligned', ('edge', shift): 'extended',
-               ('edge', -shift): 'retracted', ('shift', shift): 'translated'}
-    reference = {}
-    lines = path.read_text(encoding='utf-8').splitlines()
-    for line in lines:
-        fields = line.split()
-        if fields and fields[0] in ('edge', 'shift') and float(fields[2]) == 9:
-            motion = motions.get((fields[0], int(fields[1])))
-            if motion is not None:
-                assert motion not in reference
-                reference[motion] = np.array(fields[9:12], dtype=float)
-    assert set(reference) == set(EDGE_MOTION)
-    return reference
 
 
 @dataclass
@@ -254,22 +166,14 @@ def test_plate_capacitance_matches_magic(magic_plate_technology: TechInfo, tmp_p
         assert measured == pytest.approx(reference, rel=0, abs=0.025), pair
 
 
-@pytest.fixture(scope='module', params=[(1000, 540), (3000, 200), (6000, 540)],
+@pytest.fixture(scope='module', params=WIDTH_SHIFT_NM,
                 ids=['1um-shift540nm', '3um-shift200nm', '6um-shift540nm'])
 def plates(request: pytest.FixtureRequest, nominal_technology: TechInfo,
            tmp_path_factory: pytest.TempPathFactory) -> PlateStudy:
     width, shift = request.param
-    directory = EVIDENCE / f'w{width}'
     reports = tmp_path_factory.mktemp(f'plates_{width}')
-    extracted = {motion: extract_pairs_af(nominal_technology, width, shift, motion, reports / f'{motion}.rdb',
-                                          scale_ratio_to_fit_halo=True)
-                 for motion in EDGE_MOTION}
-    palace = {motion: palace_pairs_af(ALIGNED_3X9 if (width, motion) == (3000, 'aligned')
-                                      else directory / f'{motion}.csv') for motion in EDGE_MOTION}
-    cartesian = cartesian_pairs_af(directory / 'cartesian.txt', shift)
-    for reference in (palace, cartesian):
-        for values in reference.values():
-            assert values.shape == (len(PAIRS),) and np.all(np.isfinite(values)) and np.all(values > 0)
+    extracted = plate_totals_af(nominal_technology, width, shift, reports)
+    palace, cartesian = plate_references_af(width, shift)
     translations = {0: extracted['aligned'], shift: extracted['translated']}
     offsets = (-shift, -50, -5, 5, 50) if width == 3000 else (-shift,)
     for offset in offsets:
@@ -311,21 +215,12 @@ def test_finite_plate_coupling(plates: PlateStudy, pair: Tuple[str, str], motion
                                request: pytest.FixtureRequest):
     index = PAIRS.index(pair)
 
-    def observable(values: Dict[str, np.ndarray]) -> float:
-        value = values[motion][index]
-        return value - values['aligned'][index] if change else value
-
-    actual = observable(plates.extracted)
-    lower, upper = sorted((observable(plates.palace), observable(plates.cartesian)))
-    # Each solver supplies its own aligned reference for a change. The interval
-    # retains their observed spread before applying the study's model budget.
+    actual = observable_af(plates.extracted, motion, index, change)
+    lower, upper = sorted(observable_af(values, motion, index, change) for values in (plates.palace, plates.cartesian))
     misses = KNOWN_CHANGE_MISSES if change else KNOWN_TOTAL_MISSES
     if pair in misses.get(motion, {}).get(plates.width, ()):
         request.applymarker(KNOWN_MISMATCH)
-    # A resolved direction matters even for small substrate changes where the
-    # absolute budget would admit a zero response or a change of the wrong sign.
-    wrong_direction = change and ((lower > 0 and actual <= 0) or (upper < 0 and actual >= 0))
-    if wrong_direction or not lower - BUDGET_AF <= actual <= upper + BUDGET_AF:
+    if not within_plate_budget(actual, lower, upper, change):
         raise PlateCapacitanceMismatch(
             f'{motion} {pair} {"change" if change else "total"}: extracted {actual:.3f} aF, '
             f'3D references [{lower:.3f}, {upper:.3f}] aF, budget {BUDGET_AF:g} aF')

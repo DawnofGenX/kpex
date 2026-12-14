@@ -73,16 +73,12 @@ def add_calibration_subparser(subparsers: argparse._SubParsersAction):
     add_fit_sidewall_subparser(commands)
     add_fit_fringe_subparser(commands)
     candidate = commands.add_parser(
-        'export-candidate', help='Export a replayed calibration candidate for review',
+        'export-candidate', help='Assemble replayed fits and compare holdouts with KPEX/2.5D',
         formatter_class=RichHelpFormatter, allow_abbrev=False)
     candidate.add_argument('--base-catalog', type=Path, required=True, metavar='PATH',
                            help='Technology catalog used to prepare the nominal cases')
-    candidate.add_argument('--overlap-fit', type=Path, required=True, metavar='PATH',
-                           help='Accepted overlap fit report in protobuf JSON')
-    candidate.add_argument('--study', type=Path, required=True, metavar='PATH',
-                           help='Original study with its referenced collection artifacts')
-    candidate.add_argument('--qualification', type=Path, required=True, metavar='PATH',
-                           help='Qualification report linked by the fit')
+    candidate.add_argument('--specification', type=Path, required=True, metavar='CANDIDATE.pb.json',
+                           help='Candidate specification listing fit, study and qualification files')
     candidate.add_argument('--out-dir', type=Path, required=True, metavar='NEW_DIR',
                            help='New directory for the standalone review catalog and change report')
     add_log_level_argument(candidate)
@@ -122,12 +118,13 @@ def run_calibration_command(args: argparse.Namespace):
         from .fit_cli import run_fit_substrate_command
         return run_fit_substrate_command(args)
     if args.calibration_command == 'export-candidate':
-        from .candidate import export_overlap_candidate
+        from .candidate import export_candidate
         try:
-            catalog, report = export_overlap_candidate(args.base_catalog, args.overlap_fit, args.study,
-                                                       args.qualification, args.out_dir)
+            catalog, report = export_candidate(args.specification, args.base_catalog, args.out_dir)
         except (CalibrationError, ArtifactError, OSError, TechDefError) as exc:
             error(str(exc))
+            for note in getattr(exc, '__notes__', ()):
+                error(note)
             sys.exit(ExitCode.USAGE)
         info(f'Wrote review catalog {catalog} and change report {report}')
         return

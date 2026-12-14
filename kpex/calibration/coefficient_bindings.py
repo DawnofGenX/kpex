@@ -44,6 +44,17 @@ if TYPE_CHECKING:
     from ..tech_info import TechInfo
 
 
+ATTOFARAD_IN_FARADS: float = 1e-18
+
+
+def to_attofarads(value_f: float) -> float:
+    """Convert a fitted value in farads to its exact technology table representation."""
+    converted = value_f / ATTOFARAD_IN_FARADS
+    if not math.isfinite(converted) or converted < 0:
+        raise CalibrationError('Fitted capacitance coefficient exceeds the nonnegative finite technology table range')
+    return converted
+
+
 class CalibrationCoefficientKind(Enum):
     SUBSTRATE = auto()
     OVERLAP = auto()

@@ -205,21 +205,43 @@ terms, with no upper shielding plate.
 
 ## Export a candidate for review
 
-Use the accepted overlap fit from a study whose complete solver artifacts you
-retain. Supply the catalog used to prepare the nominal cases and the exact
-study and qualification files recorded in the fit.
+List completed fits in a `CalibrationCandidateSpecification` and supply the
+catalog used to prepare their nominal cases. Each fit input names its report
+and the exact study and qualification report linked by the fit. Relative paths
+are resolved beside this specification.
+
+```json
+{
+  "schema_version": 1,
+  "fits": [
+    {
+      "overlap_fit_path": "overlap/fit/fit-overlap.pb.json",
+      "study_path": "overlap/study.pb.json",
+      "qualification_path": "overlap/qualified/qualification.pb.json"
+    },
+    {
+      "substrate_fit_path": "substrate/fit/fit-substrate.pb.json",
+      "study_path": "substrate/study.pb.json",
+      "qualification_path": "substrate/qualified/qualification.pb.json"
+    }
+  ]
+}
+```
 
 ```sh
 kpex calibrate export-candidate \
   --base-catalog /path/to/nominal/catalog.pb.json \
-  --overlap-fit fit/fit-overlap.pb.json \
-  --study study.pb.json \
-  --qualification qualified/qualification.pb.json \
-  --out-dir overlap-review
+  --specification candidate-specification.pb.json \
+  --out-dir rectangle-review
 ```
 
-The exporter replays qualification and the fit without launching a solver.
-The fit's case membership, roles, numerical eligibility decisions and results
+The exporter replays qualification and each fit without launching a solver.
+If replay fails, the diagnostic identifies the input by its position in
+`fits` (starting at 1), the supplied report path and any available target IDs.
+The positions follow the specification even when the exporter checks a
+later overlap entry before a dependent fringe fit.
+
+Each fit's case membership, roles, numerical eligibility decisions and results
 must agree with replay. The comparison allows floating-point roundoff on
 computed results. Keep the study's referenced collections, the preparations and scenes,
 run manifests, checkpoints and native outputs covered by their artifact
@@ -229,21 +251,125 @@ numerical eligibility and consistency with the base catalog. It does not
 authenticate the source of the solver files or establish agreement with
 silicon measurements.
 
-The export writes a standalone `overlap-review/review/catalog.pb.json`
-and a protobuf JSON change report `overlap-review/review/overlap-change.pb.json`.
+The export writes a standalone `rectangle-review/review/catalog.pb.json`
+and a protobuf JSON change report `rectangle-review/review/candidate.pb.json`.
 The original default remains selected unless you explicitly request the
 review scenario. Select it with `--corner` when running 2.5D extraction.
 
 ```sh
 kpex extract --pdk sky130A --2.5D --mode CC \
   --lvsdb /path/to/layout.lvsdb \
-  --tech-catalog overlap-review/review/catalog.pb.json \
-  --corner calibration-overlap-candidate
+  --tech-catalog rectangle-review/review/catalog.pb.json \
+  --corner calibration-candidate
 ```
 
-Only the directed overlap area coefficient in a new capacitance dataset
-comes from the fit. The report ties that proposal to its base and candidate
-technology selections and the fit, study and qualification digests. The
+The selected fit report determines which coefficients can change.
+
+| Input | Applied values for an accepted fit |
+| --- | --- |
+| `overlap_fit_path` | Area capacitance in aF/µm² for the ordered upper and lower layers |
+| `substrate_fit_path` | Area capacitance in aF/µm² and perimeter capacitance in aF/µm |
+| `sidewall_fit_path` | Full facing-pair numerator in aF and signed separation offset in µm |
+| `fringe_fit_path` | Both ordered edge-to-receiver capacitances in aF/µm together |
+
+For a sidewall or directional fringe study, use the same three paths per
+entry as in the example, with the corresponding fit field from the table.
+The exporter checks the fixed overlap used to fit both fringe rows against
+the final candidate. A different overlap changes the area subtraction and
+the fringe integral. Repeat the dependent fit before proposing those rows.
+
+A completed rejection retains its nominal rows and records the diagnostics.
+All inputs must resolve to the same nominal technology selection. Two fit
+inputs that claim the same table row cause the entire export to fail, even
+when one would retain that row.
+
+The report records the base and candidate selections, the specification
+digest, and each fit's decision, evidence digests and row values. The
 committed [eight-rectangle evidence](eight-rectangle-study.md) supports
 historical fit replay from native CSVs. Export requires the complete study
 archive referenced in those records.
+
+## Refitting fringe with a proposed overlap
+
+With no `--overlap-input`, `fit-fringe` reads the fixed overlap row from
+the prepared technology. A changed overlap coefficient also changes the
+fringe integral. To refit against an accepted overlap from the same
+nominal technology and stack, reuse the qualified fringe fields.
+No geometry or dielectric parameter has changed.
+
+Save the overlap entry from the candidate specification as a standalone
+`CalibrationFitInput`, here called `overlap-input.pb.json`. Its three paths
+are relative to this file.
+
+```json
+{
+  "overlap_fit_path": "overlap/fit/fit-overlap.pb.json",
+  "study_path": "overlap/study.pb.json",
+  "qualification_path": "overlap/qualified/qualification.pb.json"
+}
+```
+
+Use the original fringe holdouts and budget. This example assumes a
+held-out offset of −0.92 µm and a 10 aF residual budget.
+
+```sh
+kpex calibrate fit-fringe \
+  --study fringe/study.pb.json \
+  --qualification fringe/qualified/qualification.pb.json \
+  --overlap-input overlap-input.pb.json \
+  --validation-offsets-um -0.92 --residual-budget-f 1e-17 \
+  --out-dir fringe/refit
+```
+
+Include the overlap entry and a `fringe_fit_path` entry for
+`fringe/refit/fit-fringe.pb.json` in the candidate specification.
+The order is immaterial. The refit records the exact overlap fit,
+qualification and study digests. The exporter requires all three to match
+and checks the ordered layer and process-profile bindings. A numerically
+equal value from different evidence cannot replace that dependency.
+
+Fringe acceptance is conditional on the fixed overlap. The fringe
+residuals and refinement comparisons do not quantify uncertainty in
+the upstream overlap coefficient.
+
+## Comparing held-out layouts
+
+For each holdout, `export-candidate` builds the drawn conductors on the
+preparation grid and runs the production `KPEX/2.5D` extractor in `CC`
+mode with the nominal catalog and the final assembled scenario. Both use the
+study's fringe scale mode and technology side halo. The report records the
+geometry, layer bindings, solver settings and validation dimensions.
+
+When a fringe fit depends on an overlap fit, compare their
+`holdout_comparisons` before adopting the rows. Each
+`boundary_conditions.outer_boundary` records whether the solver reference
+used an open domain, a grounded enclosure or a zero-normal-flux boundary.
+Export allows these assumptions to differ across fits.
+
+Multiply `domain_margin_grid` by `units.grid_numerator / units.grid_denominator`
+to get the reference's physical stack margin in µm. Check `solver_options`
+for any additional numerical exterior padding. The separate
+`technology_side_halo_um` records the `KPEX/2.5D` search range.
+
+Rectangle studies use the held-out shapes. Wire and fringe studies include
+both the independent lengths and all lengths at the held-out gaps or signed
+lateral offsets. A layout held out on both dimensions appears once with
+both roles. The report includes the mutual coupling and both substrate
+couplings for two conductors, and the substrate coupling for a single plate.
+
+Each circuit coupling is compared separately with the negative off-diagonal
+of the primary native Maxwell matrix in each direction. The row identifies
+the charge conductor. Residuals are prediction minus solver coupling in F.
+A missing circuit branch contributes zero. The `below_resolution` flag marks
+solver values at or below the study's absolute floor in magnitude.
+
+For directions tracked during qualification, `maximum_refinement_change_f`
+is the largest absolute change over the last two steps of each refinement
+axis. It measures observed sensitivity. `numerical_allowance_f` gives the
+qualification threshold. Both fields are absent for untracked directions.
+
+The fit decision and `residual_budget_f` concern the fitted study geometries.
+The production model omits finite-length end corrections and the other
+nuisance terms of the fit, so an accepted fit can
+still have large extraction residuals. Review these separately before adopting
+a coefficient. If extraction fails, the command publishes no review bundle.

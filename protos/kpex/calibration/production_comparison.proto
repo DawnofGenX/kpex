@@ -1,0 +1,75 @@
+// --------------------------------------------------------------------------------
+// SPDX-FileCopyrightText: 2024-2026 Martin Jan Köhler and Harald Pretl
+// Johannes Kepler University, Institute for Integrated Circuits.
+//
+// This file is part of KPEX
+// (see https://github.com/iic-jku/kpex).
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <http://www.gnu.org/licenses/>.
+// SPDX-License-Identifier: GPL-3.0-or-later
+// --------------------------------------------------------------------------------
+syntax = "proto3";
+
+package kpex.calibration;
+
+import "kpex/calibration/coefficients.proto";
+import "kpex/calibration/qualification.proto";
+import "kpex/calibration/preparation.proto";
+import "kpex/calibration/solving.proto";
+import "kpex/pex25d/pex25d_units.proto";
+import "kpex/result/capacitance_matrix.proto";
+import "kpex/result/solver_execution.proto";
+
+enum CalibrationValidationDimension {
+    VALIDATION_DIMENSION_UNSPECIFIED = 0;
+    LENGTH_HOLDOUT = 1;
+    GAP_HOLDOUT = 2;
+    OFFSET_HOLDOUT = 3;
+    GEOMETRY_HOLDOUT = 4;
+}
+
+// Production extraction of the exact drawn qualification case, without fitted end corrections.
+message CalibrationProductionComparison {
+    CalibrationCase case = 1;
+    kpex.pex25d.Units units = 2;
+    repeated CalibrationValidationDimension validation_dimensions = 3;
+    LayerProfileBinding conductor_a = 4;
+    LayerProfileBinding conductor_b = 5; // Absent for the substrate family.
+    double technology_side_halo_um = 6;
+    FringeScaleMode fringe_scale_mode = 7;
+    kpex.result.SolverIdentity solver = 8;
+    CalibrationSolveOptions solver_options = 9;
+    repeated CalibrationCouplingComparison couplings = 10;
+    // Exterior treatment of the primary native reference matrix.
+    kpex.result.ElectrostaticBoundaryConditions boundary_conditions = 11;
+    // Physical stack margin of the reference preparation, in the case grid units.
+    int64 domain_margin_grid = 12;
+}
+
+message CalibrationCouplingComparison {
+    // Each circuit coupling is compared with both native directions
+    // separately. An energy-derived matrix is symmetric by construction.
+    CalibrationMatrixEntry entry = 1;
+    optional double solver_coupling_f = 10;
+    optional double base_coupling_f = 20;
+    optional double candidate_coupling_f = 30;
+    // Prediction minus the negative native Maxwell off-diagonal.
+    optional double base_residual_f = 40;
+    optional double candidate_residual_f = 50;
+    // Absent if this direction was not tracked in the qualification study.
+    // The maximum covers the final two transitions of each refinement axis.
+    optional double maximum_refinement_change_f = 60;
+    optional double numerical_allowance_f = 70;
+    bool below_resolution = 80;
+}

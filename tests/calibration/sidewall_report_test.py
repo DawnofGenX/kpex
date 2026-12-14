@@ -26,9 +26,8 @@
 
 from copy import deepcopy
 from pathlib import Path
-from typing import Callable, Optional, Tuple, List
+from typing import Callable, List
 
-from google.protobuf.json_format import MessageToDict
 import pytest
 
 from kpex.common.artifacts import read_message, write_message
@@ -38,76 +37,18 @@ from kpex.calibration.sidewall_report import _observations, fit_qualified_sidewa
 from kpex.calibration.validation import CalibrationError
 from kpex.kpex_cli import KpexCLI
 from kpex.tech_info import TechInfo
-from kpex_protobuf.kpex.calibration.patterns_pb2 import PatternSetSpecification, TRAINING, VALIDATION
+from kpex_protobuf.kpex.calibration.patterns_pb2 import VALIDATION
 from kpex_protobuf.kpex.calibration.qualification_pb2 import (
     CalibrationRefinementAxis as Axis,
     CalibrationQualificationStatus as Status,
-    CalibrationQualificationStudy,
 )
 from kpex_protobuf.kpex.calibration.sidewall_fit_pb2 import CalibrationSidewallFitReport
 from tests.common.numeric_assertions import approx
-from tests.common.calibration_study import make_study, mock_solver, fit_study, assert_circuit_coupling
+from tests.common.calibration_study import fit_study, assert_circuit_coupling, sidewall_study as study
 from tests.common.cli_runner import run_cli
 from tests.common.ngspice import ngspice_port_admittance, requires_ngspice
 from tests.common.xyce import xyce_port_admittance, requires_xyce
 from tests.common.vacask import vacask_port_admittance, requires_vacask
-
-
-def study(
-    root: Path,
-    tech: TechInfo,
-    monkeypatch: pytest.MonkeyPatch,
-    *,
-    gaps: Tuple[str, ...] = ('0.2', '0.4', '0.8', '1.2'),
-    variant_error: Optional[str] = None,
-    missing_target: bool = False,
-    offset: float = 0.1,
-    largest_gap_relative_error: float = 0.0,
-    held_out_length_error_f: float = 0.0,
-) -> Tuple[CalibrationQualificationStudy, Path]:
-    specification = PatternSetSpecification(schema_version=1, grid_um='0.001', fringe_scale_mode='HALO_NORMALIZED')
-    target = specification.targets.add(id='sidewall').sidewall
-    target.layer.canonical_layer = 'routing2'
-    target.layer.process_profile = 'M2'
-    target.parameters.extend(['COEFFICIENT', 'OFFSET'])
-    geometries = {}
-    for index, gap in enumerate(gaps):
-        for length in (2, 4, 6, 8):
-            name = f'gap{index}_length{length}'
-            geometries[name] = (float(gap), length)
-            pattern = specification.patterns.add(
-                id=name,
-                width_um='0.4',
-                length_um=str(length),
-                role=VALIDATION if length == 6 else TRAINING,
-                target_ids=[] if missing_target else ['sidewall'],
-            )
-            pattern.parallel_wires.layer = 'M2'
-            pattern.parallel_wires.gap_um = gap
-
-    def matrix(case_id: str, variant: str) -> List[List[float]]:
-        gap, length = geometries[case_id]
-        # Independent passive network. The production integration helpers are not used.
-        effective = gap + offset if offset > -gap / 2 else gap / 2
-        factor = 1 + largest_gap_relative_error if gap == max(map(float, gaps)) else 1
-        coupling = factor * 3e-17 * length / effective + (1 + gap) * 1e-18
-        if gap == 0.4 and length == 6:
-            coupling += held_out_length_error_f
-        if variant == variant_error and gap == 1.2:
-            coupling += 1e-19 * length
-        coupling /= 1e-6  # FasterCap's historical output scale, decoded by the real collector.
-        return [[9e-9, -2e-9, -coupling], [-2e-9, 8e-9, -2e-9], [-coupling, -2e-9, 9e-9]]
-
-    if missing_target:
-        del specification.targets[:]
-    mock_solver(monkeypatch, matrix)
-    return make_study(
-        root,
-        tech,
-        MessageToDict(specification, preserving_proto_field_name=True),
-        fake=True,
-        case_count=len(specification.patterns),
-    )
 
 
 def test_verified_sidewall_cli_and_refinements(
