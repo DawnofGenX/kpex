@@ -658,11 +658,16 @@ def accepted_length_entries(length_studies: LengthStudies, tmp_path_factory: pyt
     return _length_entries(length_studies, tmp_path_factory.mktemp('length-fits'))
 
 
+@pytest.fixture(scope='module')
+def rejected_length_entries(length_studies: LengthStudies, tmp_path_factory: pytest.TempPathFactory) -> LengthEntries:
+    return _length_entries(length_studies, tmp_path_factory.mktemp('rejected-length-fits'), 1e-18)
+
+
 @pytest.mark.parametrize('applying', [True, False])
 def test_export_preserves_signed_sidewall_and_both_ordered_fringe_rows(
-        accepted_length_entries: LengthEntries, length_studies: LengthStudies, tmp_path: Path, applying: bool):
+        accepted_length_entries: LengthEntries, rejected_length_entries: LengthEntries, tmp_path: Path, applying: bool):
     output = tmp_path / 'export'
-    entries = accepted_length_entries if applying else _length_entries(length_studies, tmp_path, 1e-18)
+    entries = accepted_length_entries if applying else rejected_length_entries
     source = Path(PDK.SKY130A.config.tech_catalog_path)
     code, message = export_candidate(write_candidate_specification(output, *entries), source, output)
     assert code == 0, message
@@ -734,6 +739,39 @@ def test_export_preserves_signed_sidewall_and_both_ordered_fringe_rows(
     else:
         assert all(row.base_coefficients == row.candidate_coefficients for row in (sidewall, upward, downward))
     assert candidate.tech == expected_tech
+
+
+def test_retained_sidewall_holdouts_include_fitted_substrate(
+        rejected_length_entries: LengthEntries, substrate_evidence: RectangleEvidence, tmp_path: Path):
+    output = tmp_path / 'export'
+    sidewall, _ = rejected_length_entries
+    specification = write_candidate_specification(output, sidewall, substrate_evidence.entry(tmp_path))
+    code, message = export_candidate(specification, substrate_evidence.source, output)
+    assert code == 0, message
+    report = read_message(output / 'review/candidate.pb.json', CalibrationCandidateReport())
+    wire, substrate = report.fits
+    assert wire.decision == wire.RETAIN_BASE_COEFFICIENTS
+    assert substrate.decision == substrate.APPLY_FITTED_COEFFICIENTS
+    row, = wire.rows
+    assert row.base_coefficients == row.candidate_coefficients
+
+    # The later substrate fit affects both wires on the rejected fit's holdouts.
+    assert len(wire.holdout_comparisons) == 7
+    for case in wire.holdout_comparisons:
+        pairs = {(pair.entry.charge_conductor_id, pair.entry.excitation_conductor_id): pair
+                 for pair in case.couplings}
+        # Each 1 µm wire sees the full halo on three edges and only the gap on the fourth.
+        length = float(micrometers(case.case.dimensions_grid.length, case.units))
+        gap = float(micrometers(case.case.dimensions_grid.gap, case.units))
+        fraction = math.atan(0.02 * 100 * gap) / math.atan(0.02 * 100 * 8)
+        expected_f = (100 * length + 20 * (2 + length * (1 + fraction))) * 1e-18
+        for first, second in (('A', 'B'), ('B', 'A')):
+            mutual = pairs[first, second]
+            assert mutual.candidate_coupling_f == mutual.base_coupling_f > 0
+            for direction in ((first, 'subs'), ('subs', first)):
+                pair = pairs[direction]
+                assert pair.candidate_coupling_f == approx(expected_f)
+                assert pair.base_coupling_f != approx(expected_f)
 
 
 def test_candidate_rejects_fringe_fitted_with_a_different_overlap(
