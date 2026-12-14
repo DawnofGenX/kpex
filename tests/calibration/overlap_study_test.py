@@ -336,7 +336,9 @@ def test_common_mesh_isolated_clearance_response(pilot_root: Path):
         energy, charge, _ = _pilot_matrices(post)
         assert max(_charge_errors(energy, charge)) <= 1
         energies.append(-energy[1, 2] * 1e18)
-    workflow = read_message(ROOT / 'workflow-palace.pb.json', CalibrationWorkflowSpecification())
+    # Only the geometry and roles enter the response. The example tests
+    # check that the built-in workflow and Palace use the same patterns.
+    workflow = read_message(ROOT / 'workflow-fastercap.pb.json', CalibrationWorkflowSpecification())
     patterns = workflow.patterns.patterns
     features = []
     for pattern in patterns:
