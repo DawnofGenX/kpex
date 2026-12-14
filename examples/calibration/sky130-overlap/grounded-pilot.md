@@ -1,6 +1,10 @@
 # Grounded `sky130A` overlap pilot
 
-**The physical stack margin still limits the pilot.** Mesh refinement,
+**The physical stack margin limits the original pilot.** The
+[`28 µm` study](grounded-pilot-28um.md) repeats all four numerical
+checks and tests the smallest and largest training rectangles.
+
+At `16 µm` physical margin, mesh refinement,
 linear solver tolerance and exterior padding stabilize at the alternative
 `0.375 µm` target edge length with order three. Both changes in stack
 margin exceed budget for `met2`–substrate coupling. Keep the eight-rectangle
@@ -118,9 +122,9 @@ for a larger volume. It reuses `p3-mesh-coarse` and changes only
 | 28 | 7829.611 | 1970.625 | 924.365 | 0.720 |
 
 The final two changes pass all 16 entries. This establishes margin
-stabilization on the coarse mesh only. The `28 µm` preparation needs
-its own mesh, tolerance and exterior series. The `16 µm` results cannot
-supply those checks.
+stabilization on the coarse mesh only. The [`28 µm` follow-up](grounded-pilot-28um.md)
+uses this same reference for independent mesh, tolerance and exterior
+padding checks.
 
 ## Enclosing-surface placement
 
