@@ -45,7 +45,6 @@ import pytest
 from kpex.common.pex_result import read_pex_result
 from kpex.kpex_cli import KpexCLI
 from kpex.pex25d.diagnostics import ExitCode
-from kpex.rcx25.extraction_result import rcx25_result_summary
 from kpex.run_result import NETLIST_KINDS, FileKind
 from kpex_protobuf.kpex.r.r_network_pb2 import RNetwork, RNode
 from kpex_protobuf.kpex.result.pex_result_pb2 import PEXResult, RCX25ExtractionSettings
@@ -245,11 +244,25 @@ def test_netlists_written_again_are_those_of_the_extraction(tmp_path: Path, plai
         if netlist_arguments else plain
     again = extract_again(tmp_path / 'again', design, plain.result_path, *extraction_arguments, *netlist_arguments)
     assert_same_netlists(direct, again)
-    # NOTE: the netlist options leave the result unchanged, but for the node IDs, which differ from run to run
-    saved, saved_plain = read_pex_result(direct.result_path), read_pex_result(plain.result_path)
-    assert rcx25_result_summary(saved) == rcx25_result_summary(saved_plain)
-    assert saved.top_cell_extraction_result.rcx25_extraction == saved_plain.top_cell_extraction_result.rcx25_extraction
-    assert saved.inputs == saved_plain.inputs
+    # NOTE: the netlist options leave the result unchanged
+    assert read_pex_result(direct.result_path) == read_pex_result(plain.result_path)
+
+
+# NOTE: KLayout's object IDs of the nodes and elements of a resistor network are addresses, and the order it creates
+#       them in can differ as well, in each extraction (#792). The cases: a cell with device terminals of several nodes,
+#       whose capacitances are on the lowest node ID of their netlist node, and the nodes, ties and model joins
+#       that the extraction adds to KLayout's at an exclusion marker and at a cut
+@pytest.mark.parametrize('design,arguments', [
+    (A21O, ('--mode', 'RC', '--schematic', A21O_SCHEMATIC)),
+    (NMOS_DIODE, ('--mode', 'RC', '--gds', NMOS_DIODE.gds_path, '--exclusion-markers', 'ports')),
+    (NFET_BESIDE_CUT, ('--mode', 'R', '--blackbox', 'y', '--gds', NFET_BESIDE_CUT.gds_path, '--cut', 'block=X')),
+], ids=lambda value: ' '.join(value) if isinstance(value, tuple) else None)
+def test_identical_extractions_save_identical_results(tmp_path: Path, plain_extraction: Callable[..., Run],
+                                                      design: Design, arguments: Sequence[str]):
+    first = plain_extraction(design, *arguments)
+    second = extract(tmp_path / 'second', design, *arguments)
+    assert second.code == 0, second.output
+    assert second.result_path.read_bytes() == first.result_path.read_bytes()
 
 
 def test_result_as_json_writes_the_same_netlists(tmp_path: Path, plain_extraction: Callable[..., Run]):

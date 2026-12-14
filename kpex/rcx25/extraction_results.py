@@ -337,7 +337,7 @@ class NetworkNodeNames:
                 return f"{network.net_name}.{node.node_name}"
             return node.net_name
 
-        # NOTE: ordered by name, as the node IDs differ from run to run
+        # NOTE: ordered by name, so that the names of the netlist nodes don't depend on the order of the nodes
         nodes = sorted(network.nodes, key=lambda n: n.node_name)
 
         terminal_node_ids: Dict[DeviceTerminalKey, List[int]] = defaultdict(list)
