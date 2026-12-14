@@ -1,0 +1,68 @@
+{
+  "cases": [
+    {
+      "case_id": "w138_r046_oN023_l004",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "mesh-2",
+      "refinements": [
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-16",
+            "mesh-8",
+            "panel-60",
+            "mesh-2"
+          ]
+        }
+      ]
+    }
+  ],
+  "collections": [
+    {
+      "collection": {
+        "path": "collected/mesh-16/collection.pb.json",
+        "sha256": "c84f39297053e2a2741d9e5ad08c6363debb07db12a9c6233efa849b09061ddd"
+      },
+      "id": "mesh-16"
+    },
+    {
+      "collection": {
+        "path": "collected/mesh-8/collection.pb.json",
+        "sha256": "bf1d4f2b2ed39a7ac14d358861bae83e389dd2f78076c98e9ecbf4363708bc1b"
+      },
+      "id": "mesh-8"
+    },
+    {
+      "collection": {
+        "path": "collected/panel-60/collection.pb.json",
+        "sha256": "e30946d9596b9e7975b18eacc017d8219e31bf0d1c290330ab7ff009b5ef235f"
+      },
+      "id": "panel-60"
+    },
+    {
+      "collection": {
+        "path": "collected/mesh-2/collection.pb.json",
+        "sha256": "06d6b8ea94c625fb35a003627996d07c8464da3e401735a8bc0e2c125e7ec192"
+      },
+      "id": "mesh-2"
+    }
+  ],
+  "schema_version": 1,
+  "tolerance": {
+    "absolute_floor_f": 2e-18,
+    "relative_tolerance": 0.02
+  }
+}

@@ -200,6 +200,7 @@ def _replay_pilot(tmp_path: Path, name: str) -> QualificationEvaluation:
         'margin-24um': ('collections.tar.xz', 'additional-collections.tar.xz'),
         'mesh-24um': ('additional-collections.tar.xz',),
         'panels-24um': ('additional-collections.tar.xz', 'panels-24um/collections.tar.xz'),
+        'requalification-24um': ('panels-24um/collections.tar.xz', 'requalification-24um/collections.tar.xz'),
     }[name]
     for bundle in bundles:
         with tarfile.open(root / bundle, 'r:xz') as archive:
@@ -332,3 +333,48 @@ def test_fringe_panel_refinement_at_fixed_initial_mesh(tmp_path: Path):
     b, subs = (list(native.conductor_ids).index(name) for name in ('B', 'subs'))
     assert -rows[b, subs] == approx(229.77148e-18, rel=1e-7)
     assert -rows[subs, b] == approx(227.55826e-18, rel=1e-7)
+
+
+def test_fringe_mesh_change_exceeds_budget_despite_reciprocity(tmp_path: Path):
+    replay = _replay_pilot(tmp_path, 'requalification-24um')
+    case, = replay.report.cases
+    assert replay.report.study.tolerance == read_message(SPECIFICATION, CalibrationWorkflowSpecification()).tolerance
+    assert case.status == Status.INCOMPLETE
+    axes = {axis.axis: axis for axis in case.refinements}
+    assert set(axes) == {Axis.INITIAL_MESH_MAX_AREA, Axis.LINEAR_SOLVER_TOLERANCE,
+                         Axis.DOMAIN_MARGIN, Axis.ADAPTIVE_MESH_REFINEMENT}
+    assert axes[Axis.LINEAR_SOLVER_TOLERANCE].status == Status.STABILIZED
+    assert axes[Axis.ADAPTIVE_MESH_REFINEMENT].status == Status.STABILIZED
+    mesh = axes[Axis.INITIAL_MESH_MAX_AREA]
+    assert mesh.status == Status.INCOMPLETE
+    assert [level.parameter_value for level in mesh.levels] == [16, 8, 4]
+    assert all(not diag.violations for level in mesh.levels for diag in level.matrix_diagnostics)
+    first, second = mesh.changes
+    assert not _over_budget(first)
+    # A reciprocal result at each level can still move too far between meshes.
+    assert _over_budget(second) == {('subs', 'B')}
+    entry, = (item for item in second.entries if item.entry.charge_conductor_id == 'subs'
+              and item.entry.excitation_conductor_id == 'B')
+    assert entry.signed_delta_f == approx(5.23701e-18, rel=1e-6)
+    assert entry.allowed_change_f == approx(0.02 * 227.55826e-18, rel=1e-7)
+
+    margin = axes[Axis.DOMAIN_MARGIN]
+    assert margin.status == Status.INCOMPLETE
+    assert [level.parameter_value for level in margin.levels] == [160000, 200000, 240000]
+    first, second = margin.changes
+    assert _over_budget(first) == {('A', 'B'), ('B', 'A')}
+    assert not _over_budget(second)
+
+    # Further initial refinement brings back a reciprocity failure, even
+    # though both entries of the mutual pair still pass their change tests.
+    root = ROOT / 'evidence/fastercap-pilot/requalification-24um'
+    study = tmp_path / 'finer-mesh-study.pb.json'
+    shutil.copyfile(root / study.name, study)
+    _, finer = read_verified_qualification(study, root / 'finer-mesh-qualification.pb.json')
+    fine_case, = finer.report.cases
+    fine_mesh, = fine_case.refinements
+    assert fine_case.status == fine_mesh.status == Status.REJECTED
+    assert [level.parameter_value for level in fine_mesh.levels] == [16, 8, 4, 2]
+    assert _over_budget(fine_mesh.changes[-1]) == {('subs', 'B')}
+    errors = [error for diagnostic in fine_mesh.levels[-1].matrix_diagnostics for error in diagnostic.violations]
+    assert errors == ['Reciprocity defect for subs / B']

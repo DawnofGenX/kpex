@@ -2,9 +2,9 @@
 
 At `-m 0.0001171875`, the `met2`–substrate reciprocity error fell to
 **2.213 aF** against a **4.595 aF** allowance. The three finest settings
-passed the matrix checks and both successive comparisons. Use this
-setting for the next qualification runs on this geometry. The full
-fringe sweep remains on hold.
+passed the matrix checks and both successive comparisons. The
+[follow-up qualification](requalification.md) found a remaining
+sensitivity to the initial mesh. The full fringe sweep remains on hold.
 
 [Full sweep](evidence/fastercap-pilot/panels-24um/qualification/qualification.pb.json) ·
 [Finer levels](evidence/fastercap-pilot/panels-24um/fine-qualification/qualification.pb.json) ·
@@ -70,8 +70,8 @@ allowances, both on `subs ← B`.
 This is numerical evidence for one geometry. The `subs ← B` magnitude
 still increased by about `1.2 aF` at each of the last two steps.
 The result does not establish a limiting value or agreement with silicon.
-Recheck GMRES tolerance, initial mesh area and physical stack margin at
-the new `-m` before using this pilot to justify the full study.
+The [repeat study](requalification.md) checks GMRES tolerance, initial
+mesh area and physical stack margin at the new `-m`.
 
 ## Offline replay
 
@@ -93,7 +93,7 @@ kpex calibrate qualify --study "$replay/fine-study.pb.json" --out-dir "$replay/f
 
 Both commands write reports and return `1`. The first retains the
 failed settings. The second reports the case as `INCOMPLETE` because
-the three required axes have yet to be checked at the new reference.
+that study contains only the manual refinement axis.
 The nine collections and both reports replayed byte for byte in the
 original Linux environment.
 
