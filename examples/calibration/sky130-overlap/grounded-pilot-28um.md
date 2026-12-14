@@ -110,7 +110,8 @@ at both endpoints but its mutual energy coupling changes by `62.586 aF`.
 
 **Keep the eight-rectangle run on hold.** The rejected small-rectangle
 matrix rules out applying the pilot mesh series unchanged to every case.
-Test a finer series for the small rectangle before expanding the study.
+The [common mesh study](common-mesh.md) checks a finer series for the
+small rectangle and tests a shared range on three training rectangles.
 
 ## Reproduction
 

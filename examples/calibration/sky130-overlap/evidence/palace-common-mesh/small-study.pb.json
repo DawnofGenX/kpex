@@ -1,0 +1,60 @@
+{
+  "cases": [
+    {
+      "case_id": "plate_2x4",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "plate_2x4--edge-525",
+      "refinements": [
+        {
+          "axis": "INITIAL_MESH_SIZE",
+          "collection_ids": [
+            "plate_2x4--edge-675",
+            "plate_2x4--reference",
+            "plate_2x4--edge-525"
+          ]
+        }
+      ]
+    }
+  ],
+  "collections": [
+    {
+      "collection": {
+        "path": "collected/plate_2x4--edge-675/collection.pb.json",
+        "sha256": "7759a0053c2a6ab4d9621e1cd78b2fbf0880dba3c758c966d289d4e12f94ce0e"
+      },
+      "id": "plate_2x4--edge-675"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x4--reference/collection.pb.json",
+        "sha256": "01b21b48cc7820312d2ede0586a8735904757133dbd6a15aa73af068be37d27d"
+      },
+      "id": "plate_2x4--reference"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x4--edge-525/collection.pb.json",
+        "sha256": "245492cccc312242b210dd1825568394eba7157a8018653f09c29f099a83ece2"
+      },
+      "id": "plate_2x4--edge-525"
+    }
+  ],
+  "schema_version": 1,
+  "tolerance": {
+    "absolute_floor_f": 2e-18,
+    "relative_tolerance": 0.02
+  }
+}

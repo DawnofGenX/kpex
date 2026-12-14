@@ -54,7 +54,13 @@ from tests.common.numeric_assertions import approx
 ROOT = Path(__file__).resolve().parents[2] / 'examples/calibration/sky130-overlap'
 PILOT = ROOT / 'evidence/palace-grounded-pilot'
 PILOT_28UM = ROOT / 'evidence/palace-28um'
+COMMON_MESH = ROOT / 'evidence/palace-common-mesh'
 NATIVE_CSV = ('terminal-C.csv', 'terminal-V.csv', 'surface-F.csv')
+
+
+def _unpack_collections(evidence: Path, root: Path):
+    with tarfile.open(evidence / 'collections.tar.xz', 'r:xz') as archive:
+        archive.extractall(root, filter='data')
 
 
 @pytest.fixture(scope='module')
@@ -62,8 +68,7 @@ def pilot_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
     root = tmp_path_factory.mktemp('grounded-pilot')
     # The 28 µm study reuses the first pilot's physical margin series.
     for evidence in (PILOT, PILOT_28UM):
-        with tarfile.open(evidence / 'collections.tar.xz', 'r:xz') as archive:
-            archive.extractall(root, filter='data')
+        _unpack_collections(evidence, root)
     return root
 
 
@@ -142,7 +147,7 @@ def test_grounded_pilot_checks_enclosing_charge_against_field_energy(pilot_root:
 
 
 def _replay_grounded_pilot(root: Path, series: str = '', *, evidence: Path = PILOT
-                           ) -> CalibrationQualificationCaseResult:
+                           ) -> CalibrationQualificationReport:
     if not any(plugin.name == 'palace' for plugin in CalibrationBackendRegistry().plugins):
         pytest.skip('Palace calibration backend is not registered')
     prefix = f'{series}-' if series else ''
@@ -151,8 +156,7 @@ def _replay_grounded_pilot(root: Path, series: str = '', *, evidence: Path = PIL
     _, replay = read_verified_qualification(study, evidence / f'{prefix}qualification.pb.json')
     assert replay.report.study.tolerance.absolute_floor_f == approx(2e-18)
     assert replay.report.study.tolerance.relative_tolerance == approx(0.02)
-    case, = replay.report.cases
-    return case
+    return replay.report
 
 
 def _check_mesh_steps(case: CalibrationQualificationCaseResult, sizes: Tuple[float, ...],
@@ -167,7 +171,7 @@ def _check_mesh_steps(case: CalibrationQualificationCaseResult, sizes: Tuple[flo
 
 
 def test_grounded_pilot_rejects_order_two_despite_small_mesh_changes(pilot_root: Path):
-    case = _replay_grounded_pilot(pilot_root, 'order-two')
+    case, = _replay_grounded_pilot(pilot_root, 'order-two').cases
     assert len(case.refinements) == 1
     mesh = _check_mesh_steps(case, (0.60, 0.45, 0.30), ('0.247', '0.393'))
     assert case.status == mesh.status == CalibrationQualificationStatus.REJECTED
@@ -181,7 +185,7 @@ def test_grounded_pilot_rejects_order_two_despite_small_mesh_changes(pilot_root:
 
 
 def test_grounded_pilot_separates_physical_margin_from_exterior_padding(pilot_root: Path):
-    case = _replay_grounded_pilot(pilot_root, 'order-three')
+    case, = _replay_grounded_pilot(pilot_root, 'order-three').cases
     assert case.status == CalibrationQualificationStatus.INCOMPLETE
     axes = {series.axis: series for series in case.refinements}
     assert axes[CalibrationRefinementAxis.INITIAL_MESH_SIZE].status == CalibrationQualificationStatus.STABILIZED
@@ -208,7 +212,7 @@ def test_grounded_pilot_separates_physical_margin_from_exterior_padding(pilot_ro
 def test_grounded_pilot_checks_larger_margins_on_the_coarse_mesh(pilot_root: Path):
     # The finer mesh and solver series use the smaller window, so they
     # cannot qualify the 28 µm reference even when its margin axis passes.
-    case = _replay_grounded_pilot(pilot_root, 'larger-margin')
+    case, = _replay_grounded_pilot(pilot_root, 'larger-margin').cases
     assert case.status == CalibrationQualificationStatus.INCOMPLETE
     margin, = case.refinements
     assert margin.axis == CalibrationRefinementAxis.DOMAIN_MARGIN
@@ -280,27 +284,129 @@ def test_grounded_pilot_28um_checks_training_extremes(pilot_root: Path):
 
 
 def test_grounded_pilot_28um_keeps_rejected_mesh_separate_from_retry(pilot_root: Path):
-    initial = _replay_grounded_pilot(pilot_root, 'initial', evidence=PILOT_28UM)
-    retry = _replay_grounded_pilot(pilot_root, evidence=PILOT_28UM)
+    initial, = _replay_grounded_pilot(pilot_root, 'initial', evidence=PILOT_28UM).cases
+    retry, = _replay_grounded_pilot(pilot_root, evidence=PILOT_28UM).cases
     # The original 0.75 → 0.60 µm step passed even without the midpoint.
     # It was the coarse matrix itself that failed the physical checks.
     first = _check_mesh_steps(initial, (0.90, 0.75, 0.60), ('0.479', '0.773'))
     assert initial.status == first.status == CalibrationQualificationStatus.REJECTED
     second = _check_mesh_steps(retry, (0.75, 0.675, 0.60), ('0.424', '0.383'))
     assert second.status == CalibrationQualificationStatus.STABILIZED
-    assert retry.status == CalibrationQualificationStatus.STABILIZED
-    axes = {axis.axis: axis for axis in retry.refinements}
-    assert set(axes) == {CalibrationRefinementAxis.INITIAL_MESH_SIZE, CalibrationRefinementAxis.DOMAIN_MARGIN,
-                         CalibrationRefinementAxis.EXTERIOR_PADDING, CalibrationRefinementAxis.LINEAR_SOLVER_TOLERANCE}
-    assert all(axis.status == CalibrationQualificationStatus.STABILIZED for axis in axes.values())
-    margin = axes[CalibrationRefinementAxis.DOMAIN_MARGIN]
-    assert [step.within_budget for step in margin.changes] == [False, True, True]
-    # The alternative mesh must be checked at the same physical reference
-    # as the tolerance and exterior padding series, including both native directions.
-    assert {axis.levels[-1].collection_id for axis in axes.values()} == {'coarse-28'}
-    assert all(len(change.entries) == 16 for axis in axes.values() for change in axis.changes)
+    _check_stabilized_axes(retry, 'coarse-28')
     assert first.levels[1] == second.levels[0]
     assert first.levels[-1] == second.levels[-1]
+
+
+def _check_stabilized_axes(case: CalibrationQualificationCaseResult, reference: str):
+    # All axes must end at one native solve. Only the original pilot includes
+    # the failed 16 to 20 µm margin step before the two passing steps.
+    assert case.status == CalibrationQualificationStatus.STABILIZED
+    axes = {axis.axis: axis for axis in case.refinements}
+    assert set(axes) == {CalibrationRefinementAxis.INITIAL_MESH_SIZE, CalibrationRefinementAxis.DOMAIN_MARGIN,
+                         CalibrationRefinementAxis.EXTERIOR_PADDING, CalibrationRefinementAxis.LINEAR_SOLVER_TOLERANCE}
+    assert {axis.levels[-1].collection_id for axis in axes.values()} == {reference}
+    assert all(axis.status == CalibrationQualificationStatus.STABILIZED for axis in axes.values())
+    margin = axes[CalibrationRefinementAxis.DOMAIN_MARGIN]
+    pilot = case.case_id == 'plate_6x8'
+    assert [level.parameter_value for level in margin.levels] == ([160000] if pilot else []) + [200000, 240000, 280000]
+    assert [step.within_budget for step in margin.changes] == ([False] if pilot else []) + [True, True]
+    linear = axes[CalibrationRefinementAxis.LINEAR_SOLVER_TOLERANCE]
+    padding = axes[CalibrationRefinementAxis.EXTERIOR_PADDING]
+    assert [level.parameter_value for level in linear.levels] == [1e-6, 1e-8, 1e-10]
+    assert [level.parameter_value for level in padding.levels] == [4, 8, 12, 16]
+    assert all(step.within_budget for axis in (linear, padding) for step in axis.changes)
+    assert all(len(change.entries) == 16 for axis in axes.values() for change in axis.changes)
+
+
+def test_common_mesh_evidence_inventory():
+    # The qualification reports do not cover the separate native resource receipts.
+    receipts = list((COMMON_MESH / 'resources').glob('*.resources.txt'))
+    assert len(receipts) == 20
+    files = sorted(COMMON_MESH.glob('*.pb.json')) + sorted(COMMON_MESH.glob('*.tar.xz')) + sorted(receipts)
+    assert (COMMON_MESH / 'SHA256SUMS').read_text(encoding='utf-8').splitlines() == [
+        f'{sha256_file(path)}  {path.relative_to(COMMON_MESH).as_posix()}' for path in files]
+
+
+def test_common_mesh_isolated_clearance_response(pilot_root: Path):
+    # The change of a linear least-squares fit can be computed without
+    # assuming absolute values for the five unmeasured reference plates.
+    energies = []
+    for stage in ('coarse-28', 'plate_6x8--surface-farther'):
+        post = pilot_root / 'collected' / stage / 'runs/cases/plate_6x8/postpro'
+        energy, charge, _ = _pilot_matrices(post)
+        assert max(_charge_errors(energy, charge)) <= 1
+        energies.append(-energy[1, 2] * 1e18)
+    workflow = read_message(ROOT / 'workflow-palace.pb.json', CalibrationWorkflowSpecification())
+    patterns = workflow.patterns.patterns
+    features = []
+    for pattern in patterns:
+        width, length = float(pattern.width_um), float(pattern.length_um)
+        features.append([width * length, 2 * (width + length), 1])
+    design = np.array(features)
+    training = np.array([p.role == TRAINING for p in patterns])
+    changes = np.array([energies[1] - energies[0] if p.id == 'plate_6x8' else 0 for p in patterns])
+    response, _, rank, _ = np.linalg.lstsq(design[training], changes[training], rcond=None)
+    assert rank == 3
+    assert f'{response[0]:.6f}' == '-0.132302'
+    residuals = design @ response - changes
+    pilot = next(i for i, pattern in enumerate(patterns) if pattern.id == 'plate_6x8')
+    assert residuals[pilot] == max(abs(residuals[training]))
+    assert f'{residuals[pilot]:.6f}' == '8.351044'
+    assert {p.id: f'{delta:.6f}' for p, delta in zip(patterns, residuals, strict=True) if p.role == VALIDATION} == {
+        'plate_3x9': '-0.934130', 'plate_5x6': '-1.782064'}
+
+
+@pytest.fixture(scope='module')
+def common_mesh_root(pilot_root: Path) -> Path:
+    # Only these two qualification replays need the additional archive.
+    _unpack_collections(COMMON_MESH, pilot_root)
+    return pilot_root
+
+
+def test_common_mesh_small_plate_finer_check(common_mesh_root: Path):
+    # The 0.75 µm level failed both substrate reciprocity checks. The new
+    # series includes a finer solve so the 0.60 µm result is tested on both sides.
+    case, = _replay_grounded_pilot(common_mesh_root, 'small', evidence=COMMON_MESH).cases
+    assert case.case_id == 'plate_2x4'
+    assert case.status == CalibrationQualificationStatus.INCOMPLETE
+    mesh = _check_mesh_steps(case, (0.675, 0.60, 0.525), ('0.185', '0.152'))
+    assert mesh.status == CalibrationQualificationStatus.STABILIZED
+    assert [level.collection_id for level in mesh.levels] == [
+        'plate_2x4--edge-675', 'plate_2x4--reference', 'plate_2x4--edge-525']
+    assert all(len(change.entries) == 16 for change in mesh.changes)
+
+
+def test_common_mesh_checks_full_interval(common_mesh_root: Path):
+    # A midpoint could split an excessive change into two passing steps.
+    # Check the net change of each directed entry against the final allowance.
+    report = _replay_grounded_pilot(common_mesh_root, 'common', evidence=COMMON_MESH)
+    expected = {
+        'plate_2x4': (('0.277', '0.114'), '0.184', ('1484.840', '1485.256', '1484.325')),
+        'plate_6x8': (('0.139', '0.333'), '0.383', ('7852.181', '7843.262', '7829.611')),
+        'plate_6x12': (('0.308', '0.317'), '0.624', ('11630.066', '11613.319', '11593.273')),
+    }
+    assert {case.case_id for case in report.cases} == set(expected)
+    assert len(report.study.collections) == 31
+    for case in report.cases:
+        reference = 'coarse-28' if case.case_id == 'plate_6x8' else f'{case.case_id}--reference'
+        _check_stabilized_axes(case, reference)
+        fractions, interval, energy_af = expected[case.case_id]
+        mesh = _check_mesh_steps(case, (0.675, 0.6375, 0.60), fractions)
+        assert mesh.status == CalibrationQualificationStatus.STABILIZED
+        first, second = mesh.changes
+        assert len(first.entries) == len(second.entries) == 16
+        changes = []
+        for left, right in zip(first.entries, second.entries, strict=True):
+            assert left.entry == right.entry
+            assert left.allowed_change_f == right.allowed_change_f
+            changes.append(abs(left.signed_delta_f + right.signed_delta_f) / right.allowed_change_f)
+        assert max(changes) <= 1
+        assert f'{max(changes):.3f}' == interval
+        for level, value in zip(mesh.levels, energy_af, strict=True):
+            post = common_mesh_root / 'collected' / level.collection_id / 'runs/cases' / case.case_id / 'postpro'
+            energy, charge, _ = _pilot_matrices(post)
+            assert f'{-energy[1, 2] * 1e18:.3f}' == value
+            assert max(_charge_errors(energy, charge)) <= 1
 
 
 def test_eight_rectangle_evidence_matches_published_fit():
