@@ -1,0 +1,228 @@
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:fastercap_model_generator.py:121 DBU: 0.001
+INFO     __kpex__:fastercap_model_generator.py:122 Delaunay b: 1
+INFO     __kpex__:fastercap_model_generator.py:123 Delaunay area_max: 0.25
+INFO     __kpex__:pex25d_model_builder.py:105 Ground plane substrate: z=-0.3, height=0.2
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric oxide: z=-0.3, height=1.3
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric fill: z=1.0, height=1.0
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.4
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.05
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-wm7kz7ny/geometry1_outside=oxide_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-wm7kz7ny/geometry2_outside=fill_inside=coat.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-wm7kz7ny/geometry3_outside=coat_inside=(void).geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-wm7kz7ny/geometry4_outside=(void)_inside=oxide.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-wm7kz7ny/geometry5_outside=(void)_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-wm7kz7ny/geometry6_outside=(void)_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-wm7kz7ny/geometry7_outside=oxide_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-wm7kz7ny/geometry8_outside=oxide_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-wm7kz7ny/geometry9_outside=fill_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-wm7kz7ny/geometry10_outside=fill_net=B.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-wm7kz7ny/geometry11_outside=coat_net=B.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:840 /tmp/kpex-calibration-export-wm7kz7ny/geometry.lst
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:fastercap_model_generator.py:121 DBU: 0.001
+INFO     __kpex__:fastercap_model_generator.py:122 Delaunay b: 1
+INFO     __kpex__:fastercap_model_generator.py:123 Delaunay area_max: 0.25
+INFO     __kpex__:pex25d_model_builder.py:105 Ground plane substrate: z=-0.3, height=0.2
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric oxide: z=-0.3, height=1.3
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric fill: z=1.0, height=1.0
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.4
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.05
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-5b0ohd_p/geometry1_outside=oxide_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-5b0ohd_p/geometry2_outside=fill_inside=coat.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-5b0ohd_p/geometry3_outside=coat_inside=(void).geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-5b0ohd_p/geometry4_outside=(void)_inside=oxide.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-5b0ohd_p/geometry5_outside=(void)_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-5b0ohd_p/geometry6_outside=(void)_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-5b0ohd_p/geometry7_outside=oxide_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-5b0ohd_p/geometry8_outside=oxide_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-5b0ohd_p/geometry9_outside=fill_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-5b0ohd_p/geometry10_outside=fill_net=B.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-5b0ohd_p/geometry11_outside=coat_net=B.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:840 /tmp/kpex-calibration-export-5b0ohd_p/geometry.lst
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:fastercap_model_generator.py:121 DBU: 0.001
+INFO     __kpex__:fastercap_model_generator.py:122 Delaunay b: 1
+INFO     __kpex__:fastercap_model_generator.py:123 Delaunay area_max: 0.25
+INFO     __kpex__:pex25d_model_builder.py:105 Ground plane substrate: z=-0.3, height=0.2
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric oxide: z=-0.3, height=1.3
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric fill: z=1.0, height=1.0
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.4
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.05
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-d3bu7mnq/geometry1_outside=oxide_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-d3bu7mnq/geometry2_outside=fill_inside=coat.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-d3bu7mnq/geometry3_outside=coat_inside=(void).geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-d3bu7mnq/geometry4_outside=(void)_inside=oxide.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-d3bu7mnq/geometry5_outside=(void)_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-d3bu7mnq/geometry6_outside=(void)_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-d3bu7mnq/geometry7_outside=oxide_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-d3bu7mnq/geometry8_outside=oxide_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-d3bu7mnq/geometry9_outside=fill_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-d3bu7mnq/geometry10_outside=fill_net=B.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-d3bu7mnq/geometry11_outside=coat_net=B.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:840 /tmp/kpex-calibration-export-d3bu7mnq/geometry.lst
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:fastercap_model_generator.py:121 DBU: 0.001
+INFO     __kpex__:fastercap_model_generator.py:122 Delaunay b: 1
+INFO     __kpex__:fastercap_model_generator.py:123 Delaunay area_max: 2
+INFO     __kpex__:pex25d_model_builder.py:105 Ground plane substrate: z=-0.3, height=0.2
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric oxide: z=-0.3, height=1.3
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric fill: z=1.0, height=1.0
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.4
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.05
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-v32wje3b/geometry1_outside=oxide_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-v32wje3b/geometry2_outside=fill_inside=coat.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-v32wje3b/geometry3_outside=coat_inside=(void).geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-v32wje3b/geometry4_outside=(void)_inside=oxide.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-v32wje3b/geometry5_outside=(void)_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-v32wje3b/geometry6_outside=(void)_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-v32wje3b/geometry7_outside=oxide_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-v32wje3b/geometry8_outside=oxide_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-v32wje3b/geometry9_outside=fill_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-v32wje3b/geometry10_outside=fill_net=B.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-v32wje3b/geometry11_outside=coat_net=B.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:840 /tmp/kpex-calibration-export-v32wje3b/geometry.lst
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:fastercap_model_generator.py:121 DBU: 0.001
+INFO     __kpex__:fastercap_model_generator.py:122 Delaunay b: 1
+INFO     __kpex__:fastercap_model_generator.py:123 Delaunay area_max: 0.75
+INFO     __kpex__:pex25d_model_builder.py:105 Ground plane substrate: z=-0.3, height=0.2
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric oxide: z=-0.3, height=1.3
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric fill: z=1.0, height=1.0
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.4
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.05
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-raqa4lb2/geometry1_outside=oxide_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-raqa4lb2/geometry2_outside=fill_inside=coat.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-raqa4lb2/geometry3_outside=coat_inside=(void).geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-raqa4lb2/geometry4_outside=(void)_inside=oxide.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-raqa4lb2/geometry5_outside=(void)_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-raqa4lb2/geometry6_outside=(void)_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-raqa4lb2/geometry7_outside=oxide_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-raqa4lb2/geometry8_outside=oxide_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-raqa4lb2/geometry9_outside=fill_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-raqa4lb2/geometry10_outside=fill_net=B.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-raqa4lb2/geometry11_outside=coat_net=B.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:840 /tmp/kpex-calibration-export-raqa4lb2/geometry.lst
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:fastercap_model_generator.py:121 DBU: 0.001
+INFO     __kpex__:fastercap_model_generator.py:122 Delaunay b: 1
+INFO     __kpex__:fastercap_model_generator.py:123 Delaunay area_max: 0.25
+INFO     __kpex__:pex25d_model_builder.py:105 Ground plane substrate: z=-0.3, height=0.2
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric oxide: z=-0.3, height=1.3
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric fill: z=1.0, height=1.0
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.4
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.05
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-12em4vbl/geometry1_outside=oxide_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-12em4vbl/geometry2_outside=fill_inside=coat.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-12em4vbl/geometry3_outside=coat_inside=(void).geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-12em4vbl/geometry4_outside=(void)_inside=oxide.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-12em4vbl/geometry5_outside=(void)_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-12em4vbl/geometry6_outside=(void)_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-12em4vbl/geometry7_outside=oxide_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-12em4vbl/geometry8_outside=oxide_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-12em4vbl/geometry9_outside=fill_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-12em4vbl/geometry10_outside=fill_net=B.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-12em4vbl/geometry11_outside=coat_net=B.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:840 /tmp/kpex-calibration-export-12em4vbl/geometry.lst
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:fastercap_model_generator.py:121 DBU: 0.001
+INFO     __kpex__:fastercap_model_generator.py:122 Delaunay b: 1
+INFO     __kpex__:fastercap_model_generator.py:123 Delaunay area_max: 0.25
+INFO     __kpex__:pex25d_model_builder.py:105 Ground plane substrate: z=-0.3, height=0.2
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric oxide: z=-0.3, height=1.3
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric fill: z=1.0, height=1.0
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.4
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.05
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-r_cv5hzo/geometry1_outside=oxide_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-r_cv5hzo/geometry2_outside=fill_inside=coat.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-r_cv5hzo/geometry3_outside=coat_inside=(void).geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-r_cv5hzo/geometry4_outside=(void)_inside=oxide.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-r_cv5hzo/geometry5_outside=(void)_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-r_cv5hzo/geometry6_outside=(void)_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-r_cv5hzo/geometry7_outside=oxide_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-r_cv5hzo/geometry8_outside=oxide_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-r_cv5hzo/geometry9_outside=fill_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-r_cv5hzo/geometry10_outside=fill_net=B.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-r_cv5hzo/geometry11_outside=coat_net=B.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:840 /tmp/kpex-calibration-export-r_cv5hzo/geometry.lst
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:fastercap_model_generator.py:121 DBU: 0.001
+INFO     __kpex__:fastercap_model_generator.py:122 Delaunay b: 1
+INFO     __kpex__:fastercap_model_generator.py:123 Delaunay area_max: 0.25
+INFO     __kpex__:pex25d_model_builder.py:105 Ground plane substrate: z=-0.3, height=0.2
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric oxide: z=-0.3, height=1.3
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric fill: z=1.0, height=1.0
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.4
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.05
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-msor7k2x/geometry1_outside=oxide_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-msor7k2x/geometry2_outside=fill_inside=coat.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-msor7k2x/geometry3_outside=coat_inside=(void).geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-msor7k2x/geometry4_outside=(void)_inside=oxide.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-msor7k2x/geometry5_outside=(void)_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-msor7k2x/geometry6_outside=(void)_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-msor7k2x/geometry7_outside=oxide_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-msor7k2x/geometry8_outside=oxide_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-msor7k2x/geometry9_outside=fill_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-msor7k2x/geometry10_outside=fill_net=B.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-msor7k2x/geometry11_outside=coat_net=B.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:840 /tmp/kpex-calibration-export-msor7k2x/geometry.lst
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:fastercap_model_generator.py:121 DBU: 0.001
+INFO     __kpex__:fastercap_model_generator.py:122 Delaunay b: 1
+INFO     __kpex__:fastercap_model_generator.py:123 Delaunay area_max: 0.25
+INFO     __kpex__:pex25d_model_builder.py:105 Ground plane substrate: z=-0.3, height=0.2
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric oxide: z=-0.3, height=1.3
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric fill: z=1.0, height=1.0
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.4
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.05
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-mji0h2zi/geometry1_outside=oxide_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-mji0h2zi/geometry2_outside=fill_inside=coat.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-mji0h2zi/geometry3_outside=coat_inside=(void).geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-mji0h2zi/geometry4_outside=(void)_inside=oxide.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-mji0h2zi/geometry5_outside=(void)_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-mji0h2zi/geometry6_outside=(void)_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-mji0h2zi/geometry7_outside=oxide_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-mji0h2zi/geometry8_outside=oxide_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-mji0h2zi/geometry9_outside=fill_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-mji0h2zi/geometry10_outside=fill_net=B.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-mji0h2zi/geometry11_outside=coat_net=B.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:840 /tmp/kpex-calibration-export-mji0h2zi/geometry.lst
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
