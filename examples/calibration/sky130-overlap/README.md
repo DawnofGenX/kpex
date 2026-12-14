@@ -5,8 +5,10 @@ They exercise the calibration framework for [#684](https://github.com/iic-jku/kp
 replacement coefficients. The installed overlap coefficient remains `147.570 aF/µm²`.
 The [pilot report](pilot-report.md) retains the results obtained with its recorded
 packages and boundary conditions. The executable Palace workflow below now separates
-physical stack extent from numerical exterior padding; that changed problem needs
-fresh qualification. Neither study establishes agreement with silicon.
+physical stack extent from numerical exterior padding. The
+[grounded pilot](grounded-pilot.md) checks both enclosing-surface charge and
+field energy under these conditions. The order-three reference reached the
+memory limit. None of these studies establishes agreement with silicon.
 
 ## Experiment
 
