@@ -1,0 +1,573 @@
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:fastercap_model_generator.py:121 DBU: 0.001
+INFO     __kpex__:fastercap_model_generator.py:122 Delaunay b: 1
+INFO     __kpex__:fastercap_model_generator.py:123 Delaunay area_max: 0.25
+INFO     __kpex__:pex25d_model_builder.py:105 Ground plane substrate: z=-0.3, height=0.2
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric oxide: z=-0.3, height=1.3
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric fill: z=1.0, height=1.0
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.05
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-274rkfiu/geometry1_outside=oxide_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-274rkfiu/geometry2_outside=fill_inside=coat.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-274rkfiu/geometry3_outside=coat_inside=(void).geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-274rkfiu/geometry4_outside=(void)_inside=oxide.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-274rkfiu/geometry5_outside=(void)_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-274rkfiu/geometry6_outside=(void)_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-274rkfiu/geometry7_outside=oxide_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-274rkfiu/geometry8_outside=oxide_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-274rkfiu/geometry9_outside=fill_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:840 /tmp/kpex-calibration-export-274rkfiu/geometry.lst
+SUBPROCESS __kpex__:solver_runner.py:159 Running FasterCap version 6.4.0
+SUBPROCESS __kpex__:solver_runner.py:159 Copyright 2019 FastFieldSolvers S.R.L. http://www.fastfieldsolvers.com, All Rights reserved
+SUBPROCESS __kpex__:solver_runner.py:159 Starting capacitance extraction with the following parameters:
+SUBPROCESS __kpex__:solver_runner.py:159 Input file: /tmp/pytest-of-runner/pytest-0/test_substrate_refinements_wit0/reference/cases/plate/inputs/geometry.lst
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 3D Solver Engine invoked
+SUBPROCESS __kpex__:solver_runner.py:159 Solution scheme (-g): Collocation, GMRES tolerance (-t): 1e-08
+SUBPROCESS __kpex__:solver_runner.py:159 Out-of-core free memory to link memory condition (-f): 0
+SUBPROCESS __kpex__:solver_runner.py:159 Potential interaction coefficient to mesh refinement ratio (-d): 0.5
+SUBPROCESS __kpex__:solver_runner.py:159 Mesh curvature (-mc): 3
+SUBPROCESS __kpex__:solver_runner.py:159 Mesh refinement (-m): 0.06
+SUBPROCESS __kpex__:solver_runner.py:159 Precond Type(s) (-p): Jacobi 
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels to solver engine: 14174
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 Refining the geometry.. 
+SUBPROCESS __kpex__:solver_runner.py:159 Refinement completed
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 Computing the links.. 
+SUBPROCESS __kpex__:solver_runner.py:159 Number of panels after refinement: 14174
+SUBPROCESS __kpex__:solver_runner.py:159 Number of links to be computed: 11585834
+SUBPROCESS __kpex__:solver_runner.py:159 Done computing links
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 GMRES Iteration: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 
+SUBPROCESS __kpex__:solver_runner.py:159 GMRES Iteration: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 
+SUBPROCESS __kpex__:solver_runner.py:159 Capacitance matrix is:
+SUBPROCESS __kpex__:solver_runner.py:159 Dimension 2 x 2
+SUBPROCESS __kpex__:solver_runner.py:159 g1_substrate  1.65653e-09 -7.42601e-10 
+SUBPROCESS __kpex__:solver_runner.py:159 g2_A  -6.24236e-10 7.53853e-10 
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 Solve statistics:
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels: 14174 of which 5002 conductors and 9172 dielectric
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels to solver engine: 14174
+SUBPROCESS __kpex__:solver_runner.py:159 Number of panels after refinement: 14174
+SUBPROCESS __kpex__:solver_runner.py:159 Number of potential estimates: 11585834
+SUBPROCESS __kpex__:solver_runner.py:159 Number of links: 11600008 (uncompressed 200902276, compression ratio is 94.2%)
+SUBPROCESS __kpex__:solver_runner.py:159 Max recursion level: 31
+SUBPROCESS __kpex__:solver_runner.py:159 Max Mesh relative refinement value: 0.00285369
+SUBPROCESS __kpex__:solver_runner.py:159 Time for reading input file: 0.014284s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for building super hierarchy: 0.004603s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for discretization: 0.292400s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for building potential matrix: 0.888507s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for precond calculation: 0.000954s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for gmres solving: 13.122356s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchical products: 104
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy charge/moments wall time: 0.162404817s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy links wall time (includes I/O): 12.4239769s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy downward field wall time: 0.414554461s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy link loading wall time: 0s
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for panel hierarchy: 12484214 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for links structure: 201440176 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for conductor list: 34440 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for Gmres: 7202744 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for preconditioner: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for charge vectors: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for hierarchical multiplication: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 Total allocated memory: 215978 kilobytes
+SUBPROCESS __kpex__:solver_runner.py:159 Total time: 14.338717s (0 days, 0 hours, 0 mins, 14 s)
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:fastercap_model_generator.py:121 DBU: 0.001
+INFO     __kpex__:fastercap_model_generator.py:122 Delaunay b: 1
+INFO     __kpex__:fastercap_model_generator.py:123 Delaunay area_max: 0.25
+INFO     __kpex__:pex25d_model_builder.py:105 Ground plane substrate: z=-0.3, height=0.2
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric oxide: z=-0.3, height=1.3
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric fill: z=1.0, height=1.0
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.05
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-pc3wr7rq/geometry1_outside=oxide_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-pc3wr7rq/geometry2_outside=fill_inside=coat.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-pc3wr7rq/geometry3_outside=coat_inside=(void).geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-pc3wr7rq/geometry4_outside=(void)_inside=oxide.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-pc3wr7rq/geometry5_outside=(void)_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-pc3wr7rq/geometry6_outside=(void)_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-pc3wr7rq/geometry7_outside=oxide_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-pc3wr7rq/geometry8_outside=oxide_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-pc3wr7rq/geometry9_outside=fill_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:840 /tmp/kpex-calibration-export-pc3wr7rq/geometry.lst
+SUBPROCESS __kpex__:solver_runner.py:159 Running FasterCap version 6.4.0
+SUBPROCESS __kpex__:solver_runner.py:159 Copyright 2019 FastFieldSolvers S.R.L. http://www.fastfieldsolvers.com, All Rights reserved
+SUBPROCESS __kpex__:solver_runner.py:159 Starting capacitance extraction with the following parameters:
+SUBPROCESS __kpex__:solver_runner.py:159 Input file: /tmp/pytest-of-runner/pytest-0/test_substrate_refinements_wit0/solver-coarse/cases/plate/inputs/geometry.lst
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 3D Solver Engine invoked
+SUBPROCESS __kpex__:solver_runner.py:159 Solution scheme (-g): Collocation, GMRES tolerance (-t): 0.0001
+SUBPROCESS __kpex__:solver_runner.py:159 Out-of-core free memory to link memory condition (-f): 0
+SUBPROCESS __kpex__:solver_runner.py:159 Potential interaction coefficient to mesh refinement ratio (-d): 0.5
+SUBPROCESS __kpex__:solver_runner.py:159 Mesh curvature (-mc): 3
+SUBPROCESS __kpex__:solver_runner.py:159 Mesh refinement (-m): 0.06
+SUBPROCESS __kpex__:solver_runner.py:159 Precond Type(s) (-p): Jacobi 
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels to solver engine: 14174
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 Refining the geometry.. 
+SUBPROCESS __kpex__:solver_runner.py:159 Refinement completed
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 Computing the links.. 
+SUBPROCESS __kpex__:solver_runner.py:159 Number of panels after refinement: 14174
+SUBPROCESS __kpex__:solver_runner.py:159 Number of links to be computed: 11585834
+SUBPROCESS __kpex__:solver_runner.py:159 Done computing links
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 GMRES Iteration: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 
+SUBPROCESS __kpex__:solver_runner.py:159 GMRES Iteration: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 
+SUBPROCESS __kpex__:solver_runner.py:159 Capacitance matrix is:
+SUBPROCESS __kpex__:solver_runner.py:159 Dimension 2 x 2
+SUBPROCESS __kpex__:solver_runner.py:159 g1_substrate  1.65624e-09 -7.42538e-10 
+SUBPROCESS __kpex__:solver_runner.py:159 g2_A  -6.24104e-10 7.53838e-10 
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 Solve statistics:
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels: 14174 of which 5002 conductors and 9172 dielectric
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels to solver engine: 14174
+SUBPROCESS __kpex__:solver_runner.py:159 Number of panels after refinement: 14174
+SUBPROCESS __kpex__:solver_runner.py:159 Number of potential estimates: 11585834
+SUBPROCESS __kpex__:solver_runner.py:159 Number of links: 11600008 (uncompressed 200902276, compression ratio is 94.2%)
+SUBPROCESS __kpex__:solver_runner.py:159 Max recursion level: 31
+SUBPROCESS __kpex__:solver_runner.py:159 Max Mesh relative refinement value: 0.00285369
+SUBPROCESS __kpex__:solver_runner.py:159 Time for reading input file: 0.013701s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for building super hierarchy: 0.004564s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for discretization: 0.285576s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for building potential matrix: 0.911299s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for precond calculation: 0.000959s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for gmres solving: 7.188782s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchical products: 56
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy charge/moments wall time: 0.087936688s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy links wall time (includes I/O): 6.85176018s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy downward field wall time: 0.213636051s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy link loading wall time: 0s
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for panel hierarchy: 12484214 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for links structure: 201440176 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for conductor list: 34440 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for Gmres: 4473560 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for preconditioner: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for charge vectors: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for hierarchical multiplication: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 Total allocated memory: 213312 kilobytes
+SUBPROCESS __kpex__:solver_runner.py:159 Total time: 8.421618s (0 days, 0 hours, 0 mins, 8 s)
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:fastercap_model_generator.py:121 DBU: 0.001
+INFO     __kpex__:fastercap_model_generator.py:122 Delaunay b: 1
+INFO     __kpex__:fastercap_model_generator.py:123 Delaunay area_max: 0.25
+INFO     __kpex__:pex25d_model_builder.py:105 Ground plane substrate: z=-0.3, height=0.2
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric oxide: z=-0.3, height=1.3
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric fill: z=1.0, height=1.0
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.05
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-ik2zndm1/geometry1_outside=oxide_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-ik2zndm1/geometry2_outside=fill_inside=coat.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-ik2zndm1/geometry3_outside=coat_inside=(void).geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-ik2zndm1/geometry4_outside=(void)_inside=oxide.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-ik2zndm1/geometry5_outside=(void)_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-ik2zndm1/geometry6_outside=(void)_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-ik2zndm1/geometry7_outside=oxide_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-ik2zndm1/geometry8_outside=oxide_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-ik2zndm1/geometry9_outside=fill_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:840 /tmp/kpex-calibration-export-ik2zndm1/geometry.lst
+SUBPROCESS __kpex__:solver_runner.py:159 Running FasterCap version 6.4.0
+SUBPROCESS __kpex__:solver_runner.py:159 Copyright 2019 FastFieldSolvers S.R.L. http://www.fastfieldsolvers.com, All Rights reserved
+SUBPROCESS __kpex__:solver_runner.py:159 Starting capacitance extraction with the following parameters:
+SUBPROCESS __kpex__:solver_runner.py:159 Input file: /tmp/pytest-of-runner/pytest-0/test_substrate_refinements_wit0/solver-medium/cases/plate/inputs/geometry.lst
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 3D Solver Engine invoked
+SUBPROCESS __kpex__:solver_runner.py:159 Solution scheme (-g): Collocation, GMRES tolerance (-t): 1e-06
+SUBPROCESS __kpex__:solver_runner.py:159 Out-of-core free memory to link memory condition (-f): 0
+SUBPROCESS __kpex__:solver_runner.py:159 Potential interaction coefficient to mesh refinement ratio (-d): 0.5
+SUBPROCESS __kpex__:solver_runner.py:159 Mesh curvature (-mc): 3
+SUBPROCESS __kpex__:solver_runner.py:159 Mesh refinement (-m): 0.06
+SUBPROCESS __kpex__:solver_runner.py:159 Precond Type(s) (-p): Jacobi 
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels to solver engine: 14174
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 Refining the geometry.. 
+SUBPROCESS __kpex__:solver_runner.py:159 Refinement completed
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 Computing the links.. 
+SUBPROCESS __kpex__:solver_runner.py:159 Number of panels after refinement: 14174
+SUBPROCESS __kpex__:solver_runner.py:159 Number of links to be computed: 11585834
+SUBPROCESS __kpex__:solver_runner.py:159 Done computing links
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 GMRES Iteration: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 
+SUBPROCESS __kpex__:solver_runner.py:159 GMRES Iteration: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 
+SUBPROCESS __kpex__:solver_runner.py:159 Capacitance matrix is:
+SUBPROCESS __kpex__:solver_runner.py:159 Dimension 2 x 2
+SUBPROCESS __kpex__:solver_runner.py:159 g1_substrate  1.65653e-09 -7.42602e-10 
+SUBPROCESS __kpex__:solver_runner.py:159 g2_A  -6.24236e-10 7.53853e-10 
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 Solve statistics:
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels: 14174 of which 5002 conductors and 9172 dielectric
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels to solver engine: 14174
+SUBPROCESS __kpex__:solver_runner.py:159 Number of panels after refinement: 14174
+SUBPROCESS __kpex__:solver_runner.py:159 Number of potential estimates: 11585834
+SUBPROCESS __kpex__:solver_runner.py:159 Number of links: 11600008 (uncompressed 200902276, compression ratio is 94.2%)
+SUBPROCESS __kpex__:solver_runner.py:159 Max recursion level: 31
+SUBPROCESS __kpex__:solver_runner.py:159 Max Mesh relative refinement value: 0.00285369
+SUBPROCESS __kpex__:solver_runner.py:159 Time for reading input file: 0.013541s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for building super hierarchy: 0.004480s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for discretization: 0.285799s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for building potential matrix: 0.874353s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for precond calculation: 0.000882s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for gmres solving: 10.404371s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchical products: 81
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy charge/moments wall time: 0.124850273s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy links wall time (includes I/O): 9.9093901s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy downward field wall time: 0.296159549s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy link loading wall time: 0s
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for panel hierarchy: 12484214 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for links structure: 201440176 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for conductor list: 34440 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for Gmres: 5951296 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for preconditioner: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for charge vectors: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for hierarchical multiplication: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 Total allocated memory: 214755 kilobytes
+SUBPROCESS __kpex__:solver_runner.py:159 Total time: 11.599825s (0 days, 0 hours, 0 mins, 11 s)
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:fastercap_model_generator.py:121 DBU: 0.001
+INFO     __kpex__:fastercap_model_generator.py:122 Delaunay b: 1
+INFO     __kpex__:fastercap_model_generator.py:123 Delaunay area_max: 2
+INFO     __kpex__:pex25d_model_builder.py:105 Ground plane substrate: z=-0.3, height=0.2
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric oxide: z=-0.3, height=1.3
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric fill: z=1.0, height=1.0
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.05
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-tuv19olc/geometry1_outside=oxide_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-tuv19olc/geometry2_outside=fill_inside=coat.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-tuv19olc/geometry3_outside=coat_inside=(void).geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-tuv19olc/geometry4_outside=(void)_inside=oxide.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-tuv19olc/geometry5_outside=(void)_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-tuv19olc/geometry6_outside=(void)_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-tuv19olc/geometry7_outside=oxide_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-tuv19olc/geometry8_outside=oxide_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-tuv19olc/geometry9_outside=fill_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:840 /tmp/kpex-calibration-export-tuv19olc/geometry.lst
+SUBPROCESS __kpex__:solver_runner.py:159 Running FasterCap version 6.4.0
+SUBPROCESS __kpex__:solver_runner.py:159 Copyright 2019 FastFieldSolvers S.R.L. http://www.fastfieldsolvers.com, All Rights reserved
+SUBPROCESS __kpex__:solver_runner.py:159 Starting capacitance extraction with the following parameters:
+SUBPROCESS __kpex__:solver_runner.py:159 Input file: /tmp/pytest-of-runner/pytest-0/test_substrate_refinements_wit0/mesh-coarse/cases/plate/inputs/geometry.lst
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 3D Solver Engine invoked
+SUBPROCESS __kpex__:solver_runner.py:159 Solution scheme (-g): Collocation, GMRES tolerance (-t): 1e-08
+SUBPROCESS __kpex__:solver_runner.py:159 Out-of-core free memory to link memory condition (-f): 0
+SUBPROCESS __kpex__:solver_runner.py:159 Potential interaction coefficient to mesh refinement ratio (-d): 0.5
+SUBPROCESS __kpex__:solver_runner.py:159 Mesh curvature (-mc): 3
+SUBPROCESS __kpex__:solver_runner.py:159 Mesh refinement (-m): 0.06
+SUBPROCESS __kpex__:solver_runner.py:159 Precond Type(s) (-p): Jacobi 
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels to solver engine: 3586
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 Refining the geometry.. 
+SUBPROCESS __kpex__:solver_runner.py:159 Refinement completed
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 Computing the links.. 
+SUBPROCESS __kpex__:solver_runner.py:159 Number of panels after refinement: 3586
+SUBPROCESS __kpex__:solver_runner.py:159 Number of links to be computed: 1851930
+SUBPROCESS __kpex__:solver_runner.py:159 Done computing links
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 GMRES Iteration: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 
+SUBPROCESS __kpex__:solver_runner.py:159 GMRES Iteration: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 
+SUBPROCESS __kpex__:solver_runner.py:159 Capacitance matrix is:
+SUBPROCESS __kpex__:solver_runner.py:159 Dimension 2 x 2
+SUBPROCESS __kpex__:solver_runner.py:159 g1_substrate  1.5714e-09 -7.33262e-10 
+SUBPROCESS __kpex__:solver_runner.py:159 g2_A  -7.06296e-10 7.45062e-10 
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 Solve statistics:
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels: 3586 of which 1022 conductors and 2564 dielectric
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels to solver engine: 3586
+SUBPROCESS __kpex__:solver_runner.py:159 Number of panels after refinement: 3586
+SUBPROCESS __kpex__:solver_runner.py:159 Number of potential estimates: 1851930
+SUBPROCESS __kpex__:solver_runner.py:159 Number of links: 1855516 (uncompressed 12859396, compression ratio is 85.6%)
+SUBPROCESS __kpex__:solver_runner.py:159 Max recursion level: 31
+SUBPROCESS __kpex__:solver_runner.py:159 Max Mesh relative refinement value: 0.00463442
+SUBPROCESS __kpex__:solver_runner.py:159 Time for reading input file: 0.003504s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for building super hierarchy: 0.000958s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for discretization: 0.053737s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for building potential matrix: 0.167803s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for precond calculation: 0.000241s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for gmres solving: 1.090136s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchical products: 90
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy charge/moments wall time: 0.013965475s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy links wall time (includes I/O): 0.993055248s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy downward field wall time: 0.056041511s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy link loading wall time: 0s
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for panel hierarchy: 3156186 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for links structure: 33583152 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for conductor list: 34440 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for Gmres: 1662832 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for preconditioner: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for charge vectors: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for hierarchical multiplication: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 Total allocated memory: 37535 kilobytes
+SUBPROCESS __kpex__:solver_runner.py:159 Total time: 1.319937s (0 days, 0 hours, 0 mins, 1 s)
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:fastercap_model_generator.py:121 DBU: 0.001
+INFO     __kpex__:fastercap_model_generator.py:122 Delaunay b: 1
+INFO     __kpex__:fastercap_model_generator.py:123 Delaunay area_max: 0.75
+INFO     __kpex__:pex25d_model_builder.py:105 Ground plane substrate: z=-0.3, height=0.2
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric oxide: z=-0.3, height=1.3
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric fill: z=1.0, height=1.0
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.05
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-1kd5597r/geometry1_outside=oxide_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-1kd5597r/geometry2_outside=fill_inside=coat.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-1kd5597r/geometry3_outside=coat_inside=(void).geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-1kd5597r/geometry4_outside=(void)_inside=oxide.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-1kd5597r/geometry5_outside=(void)_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-1kd5597r/geometry6_outside=(void)_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-1kd5597r/geometry7_outside=oxide_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-1kd5597r/geometry8_outside=oxide_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-1kd5597r/geometry9_outside=fill_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:840 /tmp/kpex-calibration-export-1kd5597r/geometry.lst
+SUBPROCESS __kpex__:solver_runner.py:159 Running FasterCap version 6.4.0
+SUBPROCESS __kpex__:solver_runner.py:159 Copyright 2019 FastFieldSolvers S.R.L. http://www.fastfieldsolvers.com, All Rights reserved
+SUBPROCESS __kpex__:solver_runner.py:159 Starting capacitance extraction with the following parameters:
+SUBPROCESS __kpex__:solver_runner.py:159 Input file: /tmp/pytest-of-runner/pytest-0/test_substrate_refinements_wit0/mesh-medium/cases/plate/inputs/geometry.lst
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 3D Solver Engine invoked
+SUBPROCESS __kpex__:solver_runner.py:159 Solution scheme (-g): Collocation, GMRES tolerance (-t): 1e-08
+SUBPROCESS __kpex__:solver_runner.py:159 Out-of-core free memory to link memory condition (-f): 0
+SUBPROCESS __kpex__:solver_runner.py:159 Potential interaction coefficient to mesh refinement ratio (-d): 0.5
+SUBPROCESS __kpex__:solver_runner.py:159 Mesh curvature (-mc): 3
+SUBPROCESS __kpex__:solver_runner.py:159 Mesh refinement (-m): 0.06
+SUBPROCESS __kpex__:solver_runner.py:159 Precond Type(s) (-p): Jacobi 
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels to solver engine: 6058
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 Refining the geometry.. 
+SUBPROCESS __kpex__:solver_runner.py:159 Refinement completed
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 Computing the links.. 
+SUBPROCESS __kpex__:solver_runner.py:159 Number of panels after refinement: 6058
+SUBPROCESS __kpex__:solver_runner.py:159 Number of links to be computed: 4078490
+SUBPROCESS __kpex__:solver_runner.py:159 Done computing links
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 GMRES Iteration: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 
+SUBPROCESS __kpex__:solver_runner.py:159 GMRES Iteration: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 
+SUBPROCESS __kpex__:solver_runner.py:159 Capacitance matrix is:
+SUBPROCESS __kpex__:solver_runner.py:159 Dimension 2 x 2
+SUBPROCESS __kpex__:solver_runner.py:159 g1_substrate  1.61121e-09 -7.44736e-10 
+SUBPROCESS __kpex__:solver_runner.py:159 g2_A  -6.80123e-10 7.5523e-10 
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 Solve statistics:
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels: 6058 of which 2018 conductors and 4040 dielectric
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels to solver engine: 6058
+SUBPROCESS __kpex__:solver_runner.py:159 Number of panels after refinement: 6058
+SUBPROCESS __kpex__:solver_runner.py:159 Number of potential estimates: 4078490
+SUBPROCESS __kpex__:solver_runner.py:159 Number of links: 4084548 (uncompressed 36699364, compression ratio is 88.9%)
+SUBPROCESS __kpex__:solver_runner.py:159 Max recursion level: 31
+SUBPROCESS __kpex__:solver_runner.py:159 Max Mesh relative refinement value: 0.00294997
+SUBPROCESS __kpex__:solver_runner.py:159 Time for reading input file: 0.006106s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for building super hierarchy: 0.001959s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for discretization: 0.108899s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for building potential matrix: 0.336177s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for precond calculation: 0.000389s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for gmres solving: 3.171523s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchical products: 94
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy charge/moments wall time: 0.035093137s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy links wall time (includes I/O): 2.9887208s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy downward field wall time: 0.100705091s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy link loading wall time: 0s
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for panel hierarchy: 5334018 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for links structure: 67157392 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for conductor list: 34440 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for Gmres: 2867960 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for preconditioner: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for charge vectors: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for hierarchical multiplication: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 Total allocated memory: 73626 kilobytes
+SUBPROCESS __kpex__:solver_runner.py:159 Total time: 3.631295s (0 days, 0 hours, 0 mins, 3 s)
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:fastercap_model_generator.py:121 DBU: 0.001
+INFO     __kpex__:fastercap_model_generator.py:122 Delaunay b: 1
+INFO     __kpex__:fastercap_model_generator.py:123 Delaunay area_max: 0.25
+INFO     __kpex__:pex25d_model_builder.py:105 Ground plane substrate: z=-0.3, height=0.2
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric oxide: z=-0.3, height=1.3
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric fill: z=1.0, height=1.0
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.05
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-r0y3j4pc/geometry1_outside=oxide_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-r0y3j4pc/geometry2_outside=fill_inside=coat.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-r0y3j4pc/geometry3_outside=coat_inside=(void).geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-r0y3j4pc/geometry4_outside=(void)_inside=oxide.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-r0y3j4pc/geometry5_outside=(void)_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-r0y3j4pc/geometry6_outside=(void)_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-r0y3j4pc/geometry7_outside=oxide_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-r0y3j4pc/geometry8_outside=oxide_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-r0y3j4pc/geometry9_outside=fill_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:840 /tmp/kpex-calibration-export-r0y3j4pc/geometry.lst
+SUBPROCESS __kpex__:solver_runner.py:159 Running FasterCap version 6.4.0
+SUBPROCESS __kpex__:solver_runner.py:159 Copyright 2019 FastFieldSolvers S.R.L. http://www.fastfieldsolvers.com, All Rights reserved
+SUBPROCESS __kpex__:solver_runner.py:159 Starting capacitance extraction with the following parameters:
+SUBPROCESS __kpex__:solver_runner.py:159 Input file: /tmp/pytest-of-runner/pytest-0/test_substrate_refinements_wit0/domain-small/cases/plate/inputs/geometry.lst
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 3D Solver Engine invoked
+SUBPROCESS __kpex__:solver_runner.py:159 Solution scheme (-g): Collocation, GMRES tolerance (-t): 1e-08
+SUBPROCESS __kpex__:solver_runner.py:159 Out-of-core free memory to link memory condition (-f): 0
+SUBPROCESS __kpex__:solver_runner.py:159 Potential interaction coefficient to mesh refinement ratio (-d): 0.5
+SUBPROCESS __kpex__:solver_runner.py:159 Mesh curvature (-mc): 3
+SUBPROCESS __kpex__:solver_runner.py:159 Mesh refinement (-m): 0.06
+SUBPROCESS __kpex__:solver_runner.py:159 Precond Type(s) (-p): Jacobi 
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels to solver engine: 2819
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 Refining the geometry.. 
+SUBPROCESS __kpex__:solver_runner.py:159 Refinement completed
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 Computing the links.. 
+SUBPROCESS __kpex__:solver_runner.py:159 Number of panels after refinement: 2819
+SUBPROCESS __kpex__:solver_runner.py:159 Number of links to be computed: 1556310
+SUBPROCESS __kpex__:solver_runner.py:159 Done computing links
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 GMRES Iteration: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 
+SUBPROCESS __kpex__:solver_runner.py:159 GMRES Iteration: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 
+SUBPROCESS __kpex__:solver_runner.py:159 Capacitance matrix is:
+SUBPROCESS __kpex__:solver_runner.py:159 Dimension 2 x 2
+SUBPROCESS __kpex__:solver_runner.py:159 g1_substrate  9.33925e-10 -6.74163e-10 
+SUBPROCESS __kpex__:solver_runner.py:159 g2_A  -6.03604e-10 7.28924e-10 
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 Solve statistics:
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels: 2819 of which 924 conductors and 1895 dielectric
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels to solver engine: 2819
+SUBPROCESS __kpex__:solver_runner.py:159 Number of panels after refinement: 2819
+SUBPROCESS __kpex__:solver_runner.py:159 Number of potential estimates: 1556310
+SUBPROCESS __kpex__:solver_runner.py:159 Number of links: 1559129 (uncompressed 7946761, compression ratio is 80.4%)
+SUBPROCESS __kpex__:solver_runner.py:159 Max recursion level: 27
+SUBPROCESS __kpex__:solver_runner.py:159 Max Mesh relative refinement value: 0.00838668
+SUBPROCESS __kpex__:solver_runner.py:159 Time for reading input file: 0.002710s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for building super hierarchy: 0.000806s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for discretization: 0.040121s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for building potential matrix: 0.126504s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for precond calculation: 0.000103s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for gmres solving: 0.809361s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchical products: 72
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy charge/moments wall time: 0.008274851s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy links wall time (includes I/O): 0.75560649s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy downward field wall time: 0.031434361s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy link loading wall time: 0s
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for panel hierarchy: 2480459 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for links structure: 33577016 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for conductor list: 34440 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for Gmres: 1113296 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for preconditioner: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for charge vectors: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for hierarchical multiplication: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 Total allocated memory: 36333 kilobytes
+SUBPROCESS __kpex__:solver_runner.py:159 Total time: 0.982546s (0 days, 0 hours, 0 mins, 0 s)
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 
+INFO     __kpex__:pex25d_stack.py:304 GROUND_PLANE substrate: z -300 … -100
+INFO     __kpex__:pex25d_stack.py:541 DIELECTRIC_BACKGROUND air: k=1.0
+INFO     __kpex__:fastercap_model_generator.py:121 DBU: 0.001
+INFO     __kpex__:fastercap_model_generator.py:122 Delaunay b: 1
+INFO     __kpex__:fastercap_model_generator.py:123 Delaunay area_max: 0.25
+INFO     __kpex__:pex25d_model_builder.py:105 Ground plane substrate: z=-0.3, height=0.2
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric oxide: z=-0.3, height=1.3
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric fill: z=1.0, height=1.0
+INFO     __kpex__:pex25d_model_builder.py:118 Dielectric coat: z=2.0, height=0.05
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-bid27ost/geometry1_outside=oxide_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-bid27ost/geometry2_outside=fill_inside=coat.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-bid27ost/geometry3_outside=coat_inside=(void).geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-bid27ost/geometry4_outside=(void)_inside=oxide.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-bid27ost/geometry5_outside=(void)_inside=fill.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-bid27ost/geometry6_outside=(void)_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-bid27ost/geometry7_outside=oxide_net=substrate.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-bid27ost/geometry8_outside=oxide_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:853 /tmp/kpex-calibration-export-bid27ost/geometry9_outside=fill_net=A.geo
+SUBPROCESS __kpex__:fastercap_model_generator.py:840 /tmp/kpex-calibration-export-bid27ost/geometry.lst
+SUBPROCESS __kpex__:solver_runner.py:159 Running FasterCap version 6.4.0
+SUBPROCESS __kpex__:solver_runner.py:159 Copyright 2019 FastFieldSolvers S.R.L. http://www.fastfieldsolvers.com, All Rights reserved
+SUBPROCESS __kpex__:solver_runner.py:159 Starting capacitance extraction with the following parameters:
+SUBPROCESS __kpex__:solver_runner.py:159 Input file: /tmp/pytest-of-runner/pytest-0/test_substrate_refinements_wit0/domain-medium/cases/plate/inputs/geometry.lst
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 3D Solver Engine invoked
+SUBPROCESS __kpex__:solver_runner.py:159 Solution scheme (-g): Collocation, GMRES tolerance (-t): 1e-08
+SUBPROCESS __kpex__:solver_runner.py:159 Out-of-core free memory to link memory condition (-f): 0
+SUBPROCESS __kpex__:solver_runner.py:159 Potential interaction coefficient to mesh refinement ratio (-d): 0.5
+SUBPROCESS __kpex__:solver_runner.py:159 Mesh curvature (-mc): 3
+SUBPROCESS __kpex__:solver_runner.py:159 Mesh refinement (-m): 0.06
+SUBPROCESS __kpex__:solver_runner.py:159 Precond Type(s) (-p): Jacobi 
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels to solver engine: 5719
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 Refining the geometry.. 
+SUBPROCESS __kpex__:solver_runner.py:159 Refinement completed
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 Computing the links.. 
+SUBPROCESS __kpex__:solver_runner.py:159 Number of panels after refinement: 5719
+SUBPROCESS __kpex__:solver_runner.py:159 Number of links to be computed: 3845146
+SUBPROCESS __kpex__:solver_runner.py:159 Done computing links
+SUBPROCESS __kpex__:solver_runner.py:159 ***************************************
+SUBPROCESS __kpex__:solver_runner.py:159 GMRES Iteration: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 
+SUBPROCESS __kpex__:solver_runner.py:159 GMRES Iteration: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 
+SUBPROCESS __kpex__:solver_runner.py:159 Capacitance matrix is:
+SUBPROCESS __kpex__:solver_runner.py:159 Dimension 2 x 2
+SUBPROCESS __kpex__:solver_runner.py:159 g1_substrate  1.1971e-09 -7.25943e-10 
+SUBPROCESS __kpex__:solver_runner.py:159 g2_A  -6.20269e-10 7.51351e-10 
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 Solve statistics:
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels: 5719 of which 1890 conductors and 3829 dielectric
+SUBPROCESS __kpex__:solver_runner.py:159 Number of input panels to solver engine: 5719
+SUBPROCESS __kpex__:solver_runner.py:159 Number of panels after refinement: 5719
+SUBPROCESS __kpex__:solver_runner.py:159 Number of potential estimates: 3845146
+SUBPROCESS __kpex__:solver_runner.py:159 Number of links: 3850865 (uncompressed 32706961, compression ratio is 88.2%)
+SUBPROCESS __kpex__:solver_runner.py:159 Max recursion level: 30
+SUBPROCESS __kpex__:solver_runner.py:159 Max Mesh relative refinement value: 0.0121578
+SUBPROCESS __kpex__:solver_runner.py:159 Time for reading input file: 0.005744s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for building super hierarchy: 0.001495s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for discretization: 0.099550s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for building potential matrix: 0.301169s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for precond calculation: 0.000355s
+SUBPROCESS __kpex__:solver_runner.py:159 Time for gmres solving: 2.828858s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchical products: 85
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy charge/moments wall time: 0.032137797s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy links wall time (includes I/O): 2.6638802s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy downward field wall time: 0.096592077s
+SUBPROCESS __kpex__:solver_runner.py:159 Hierarchy link loading wall time: 0s
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for panel hierarchy: 5035359 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for links structure: 67154680 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for conductor list: 34440 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for Gmres: 2480104 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for preconditioner: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for charge vectors: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 Memory allocated for hierarchical multiplication: 0 bytes
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159 Total allocated memory: 72953 kilobytes
+SUBPROCESS __kpex__:solver_runner.py:159 Total time: 3.244865s (0 days, 0 hours, 0 mins, 3 s)
+SUBPROCESS __kpex__:solver_runner.py:159 
+SUBPROCESS __kpex__:solver_runner.py:159
