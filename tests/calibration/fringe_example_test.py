@@ -36,7 +36,8 @@ import pytest
 from kpex.calibration.fit_evidence import read_verified_qualification
 from kpex.calibration.fringe_fit import FringeGeometry, FringeModel
 from kpex.calibration.qualification import QualificationEvaluation, charge_rows
-from kpex.common.artifacts import read_message
+from kpex.calibration.qualification_evidence import read_collection, read_measurement
+from kpex.common.artifacts import read_message, sha256_file
 from kpex.fastercap.calibration_backend import controls_message, statistics_message
 from kpex.kpex_cli import KpexCLI
 from kpex_protobuf.kpex.calibration.coefficients_pb2 import HALO_NORMALIZED
@@ -191,6 +192,13 @@ def test_nominal_fringe_workflow_generates_and_prepares_an_identifiable_plan(tmp
         assert controls.mesh_refinement == 0.0001953125
 
 
+def _unpack_pilot(tmp_path: Path, bundles: Tuple[str, ...]):
+    root = ROOT / 'evidence/fastercap-pilot'
+    for bundle in bundles:
+        with tarfile.open(root / bundle, 'r:xz') as archive:
+            archive.extractall(tmp_path, filter='data')
+
+
 def _replay_pilot(tmp_path: Path, name: str) -> QualificationEvaluation:
     root = ROOT / 'evidence/fastercap-pilot'
     study_root = root if name == 'initial' else root / name
@@ -201,10 +209,10 @@ def _replay_pilot(tmp_path: Path, name: str) -> QualificationEvaluation:
         'mesh-24um': ('additional-collections.tar.xz',),
         'panels-24um': ('additional-collections.tar.xz', 'panels-24um/collections.tar.xz'),
         'requalification-24um': ('panels-24um/collections.tar.xz', 'requalification-24um/collections.tar.xz'),
+        'margin-28um': ('panels-24um/collections.tar.xz', 'requalification-24um/collections.tar.xz',
+                        'margin-28um/collections.tar.xz'),
     }[name]
-    for bundle in bundles:
-        with tarfile.open(root / bundle, 'r:xz') as archive:
-            archive.extractall(tmp_path, filter='data')
+    _unpack_pilot(tmp_path, bundles)
     study = tmp_path / 'study.pb.json'
     shutil.copyfile(study_root / study.name, study)
     _, verified = read_verified_qualification(study, study_root / 'qualification/qualification.pb.json')
@@ -378,3 +386,68 @@ def test_fringe_mesh_change_exceeds_budget_despite_reciprocity(tmp_path: Path):
     assert _over_budget(fine_mesh.changes[-1]) == {('subs', 'B')}
     errors = [error for diagnostic in fine_mesh.levels[-1].matrix_diagnostics for error in diagnostic.violations]
     assert errors == ['Reciprocity defect for subs / B']
+
+
+def test_fringe_margin_steps_pass_but_reference_is_nonreciprocal(tmp_path: Path):
+    replay = _replay_pilot(tmp_path, 'margin-28um')
+    case, = replay.report.cases
+    margin, = case.refinements
+    assert case.status == margin.status == Status.REJECTED
+    assert margin.axis == Axis.DOMAIN_MARGIN
+    assert [level.parameter_value for level in margin.levels] == [160000, 200000, 240000, 280000]
+    assert all(len(change.entries) == 8 for change in margin.changes)
+    assert [_over_budget(change) for change in margin.changes] == [{('A', 'B'), ('B', 'A')}, set(), set()]
+
+    # The two entries move apart. Neither exceeds its margin budget,
+    # but their difference at the final level exceeds the reciprocity budget.
+    assert all(not diag.violations for level in margin.levels[:-1] for diag in level.matrix_diagnostics)
+    failed = [error for diag in margin.levels[-1].matrix_diagnostics for error in diag.violations]
+    assert failed == ['Reciprocity defect for subs / B']
+    native = case.reference_native_matrix
+    b, subs = (list(native.conductor_ids).index(name) for name in ('B', 'subs'))
+    rows = charge_rows(native)
+    assert -rows[b, subs] == approx(231.77988e-18, rel=1e-7)
+    assert -rows[subs, b] == approx(225.90924e-18, rel=1e-7)
+    reference = replay.references[case.case_id].run
+    assert reference.preparation.domain_margin_grid == 280000
+    controls = controls_message(reference.manifest.options.solver_controls)
+    assert controls.mesh_max_area_um2 == 4
+    assert controls.mesh_refinement == 0.0001171875
+    assert controls.interaction_ratio == 0.5
+    assert controls.gmres_tolerance == 1e-8
+
+
+def test_fringe_interaction_ratio_preserves_panels_but_misses_reciprocity(tmp_path: Path):
+    _unpack_pilot(tmp_path, ('additional-collections.tar.xz', 'requalification-24um/collections.tar.xz',
+                             'margin-28um/collections.tar.xz'))
+    # The first two runs isolate the interaction ratio. The last two have
+    # equal products of -m and -d but different panel hierarchies.
+    reference = None
+    for stage, mesh, ratio, panels, links, upper_af, subs_af in [
+        ('mesh-fine-24', 0.0001953125, 0.5, 50874, 113141354, 230.12534, 219.24730),
+        ('ratio-3', 0.0001953125, 0.3, 50874, 116557550, 229.69968, 218.78848),
+        ('mesh-2', 0.0001171875, 0.5, 77176, 188322120, 229.61721, 218.35365),
+    ]:
+        path = tmp_path / 'collected' / stage / 'collection.pb.json'
+        run = read_collection(path, sha256_file(path))
+        measurement = read_measurement(run, 'w138_r046_oN023_l004')
+        assert run.preparation.domain_margin_grid == 240000
+        assert len(measurement.solver_inputs) == 34
+        settings = controls_message(run.manifest.options.solver_controls)
+        assert settings.mesh_max_area_um2 == 2 and settings.gmres_tolerance == 1e-8
+        assert (settings.mesh_refinement, settings.interaction_ratio) == (mesh, ratio)
+        settings.ClearField('mesh_refinement')
+        settings.ClearField('interaction_ratio')
+        comparable = (run.manifest.solver, run.manifest.preparation, measurement.solver_inputs, settings)
+        if reference is None:
+            reference = comparable
+        assert comparable == reference
+
+        stats = statistics_message(measurement.record.solver_statistics)
+        assert (stats.input_panels, stats.refined_panels, stats.links) == (32933, panels, links)
+        matrix = measurement.evaluation.native_matrix
+        b, subs = (list(matrix.conductor_ids).index(name) for name in ('B', 'subs'))
+        rows = charge_rows(matrix)
+        upper, substrate = -rows[b, subs], -rows[subs, b]
+        assert (upper, substrate) == approx((upper_af * 1e-18, subs_af * 1e-18), rel=1e-7)
+        assert abs(upper - substrate) > max(2e-18, 0.02 * max(upper, substrate))

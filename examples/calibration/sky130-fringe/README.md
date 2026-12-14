@@ -8,6 +8,8 @@ Both margin changes at the initial `16 µm` reference exceeded budget. At `24 µ
 found three finer settings that passed reciprocity.
 [Rechecking the pilot](requalification.md) at `-m 0.0001171875` still found
 an excessive mesh change in substrate charge under `met2` excitation.
+At a [`28 µm` margin](margin-28um.md) both final margin changes pass,
+but the reference matrix fails `met2`–substrate reciprocity.
 Keep the full study on hold. The workflow retains its original controls.
 
 ## Geometry and fit
