@@ -34,7 +34,7 @@ from kpex.calibration.qualification import charge_rows
 from kpex.calibration.qualification_evidence import read_collection, read_measurement
 from kpex.common.artifacts import sha256_file
 from kpex.fastercap.result_collection import SOURCE_VALUE_SCALE_TO_FARADS
-from tests.common.calibration_fringe import unpack_fringe_pilot
+from tests.common.calibration_fringe_evidence import unpack_fringe_pilot
 from tests.common.numeric_assertions import approx
 
 

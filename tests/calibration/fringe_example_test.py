@@ -49,7 +49,7 @@ from kpex_protobuf.kpex.calibration.preparation_pb2 import CalibrationManifest
 from kpex_protobuf.kpex.calibration.workflow_pb2 import CalibrationWorkflowFit, CalibrationWorkflowSpecification
 from kpex_protobuf.kpex.fastercap.calibration_pb2 import CalibrationControls
 from kpex_protobuf.kpex.tech.tech_pb2 import Technology
-from tests.common.calibration_fringe import FRINGE_EXAMPLE, unpack_fringe_pilot
+from tests.common.calibration_fringe_evidence import FRINGE_EXAMPLE, unpack_fringe_pilot
 from tests.common.cli_runner import run_cli
 from tests.common.numeric_assertions import approx
 
