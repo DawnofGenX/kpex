@@ -27,7 +27,6 @@
 from decimal import Decimal
 from pathlib import Path
 import shutil
-import tarfile
 from typing import Set, Tuple
 
 import numpy as np
@@ -50,12 +49,12 @@ from kpex_protobuf.kpex.calibration.preparation_pb2 import CalibrationManifest
 from kpex_protobuf.kpex.calibration.workflow_pb2 import CalibrationWorkflowFit, CalibrationWorkflowSpecification
 from kpex_protobuf.kpex.fastercap.calibration_pb2 import CalibrationControls
 from kpex_protobuf.kpex.tech.tech_pb2 import Technology
+from tests.common.calibration_fringe import FRINGE_EXAMPLE, unpack_fringe_pilot
 from tests.common.cli_runner import run_cli
 from tests.common.numeric_assertions import approx
 
-ROOT = Path(__file__).resolve().parents[2] / 'examples/calibration/sky130-fringe'
-SPECIFICATION = ROOT / 'workflow-fastercap.pb.json'
-PILOT = ROOT / 'pilot-patterns.pb.json'
+SPECIFICATION = FRINGE_EXAMPLE / 'workflow-fastercap.pb.json'
+PILOT = FRINGE_EXAMPLE / 'pilot-patterns.pb.json'
 
 
 def test_nominal_fringe_workflow_generates_and_prepares_an_identifiable_plan(tmp_path: Path):
@@ -192,15 +191,8 @@ def test_nominal_fringe_workflow_generates_and_prepares_an_identifiable_plan(tmp
         assert controls.mesh_refinement == 0.0001953125
 
 
-def _unpack_pilot(tmp_path: Path, bundles: Tuple[str, ...]):
-    root = ROOT / 'evidence/fastercap-pilot'
-    for bundle in bundles:
-        with tarfile.open(root / bundle, 'r:xz') as archive:
-            archive.extractall(tmp_path, filter='data')
-
-
 def _replay_pilot(tmp_path: Path, name: str) -> QualificationEvaluation:
-    root = ROOT / 'evidence/fastercap-pilot'
+    root = FRINGE_EXAMPLE / 'evidence/fastercap-pilot'
     study_root = root if name == 'initial' else root / name
     # The panel sweep reuses the 24 µm result from the margin comparison.
     bundles = {
@@ -212,7 +204,7 @@ def _replay_pilot(tmp_path: Path, name: str) -> QualificationEvaluation:
         'margin-28um': ('panels-24um/collections.tar.xz', 'requalification-24um/collections.tar.xz',
                         'margin-28um/collections.tar.xz'),
     }[name]
-    _unpack_pilot(tmp_path, bundles)
+    unpack_fringe_pilot(tmp_path, bundles)
     study = tmp_path / 'study.pb.json'
     shutil.copyfile(study_root / study.name, study)
     _, verified = read_verified_qualification(study, study_root / 'qualification/qualification.pb.json')
@@ -323,7 +315,7 @@ def test_fringe_panel_refinement_at_fixed_initial_mesh(tmp_path: Path):
 
     # Reuse the same three finest collections to check both successive
     # changes independently of the failures at coarser settings.
-    root = ROOT / 'evidence/fastercap-pilot/panels-24um'
+    root = FRINGE_EXAMPLE / 'evidence/fastercap-pilot/panels-24um'
     study = tmp_path / 'fine-study.pb.json'
     shutil.copyfile(root / study.name, study)
     _, fine = read_verified_qualification(study, root / 'fine-qualification/qualification.pb.json')
@@ -375,7 +367,7 @@ def test_fringe_mesh_change_exceeds_budget_despite_reciprocity(tmp_path: Path):
 
     # Further initial refinement brings back a reciprocity failure, even
     # though both entries of the mutual pair still pass their change tests.
-    root = ROOT / 'evidence/fastercap-pilot/requalification-24um'
+    root = FRINGE_EXAMPLE / 'evidence/fastercap-pilot/requalification-24um'
     study = tmp_path / 'finer-mesh-study.pb.json'
     shutil.copyfile(root / study.name, study)
     _, finer = read_verified_qualification(study, root / 'finer-mesh-qualification.pb.json')
@@ -418,7 +410,7 @@ def test_fringe_margin_steps_pass_but_reference_is_nonreciprocal(tmp_path: Path)
 
 
 def test_fringe_interaction_ratio_preserves_panels_but_misses_reciprocity(tmp_path: Path):
-    _unpack_pilot(tmp_path, ('additional-collections.tar.xz', 'requalification-24um/collections.tar.xz',
+    unpack_fringe_pilot(tmp_path, ('additional-collections.tar.xz', 'requalification-24um/collections.tar.xz',
                              'margin-28um/collections.tar.xz'))
     # The first two runs isolate the interaction ratio. The last two have
     # equal products of -m and -d but different panel hierarchies.

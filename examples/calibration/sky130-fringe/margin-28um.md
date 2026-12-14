@@ -69,7 +69,8 @@ The last two runs share the interaction threshold, but the finer
 panel discretization changes the hierarchy as well. This comparison
 does not isolate a single source of error. The interaction probe
 is outside the formal margin study. It provides no basis for accepting
-a directional fringe fit.
+a directional fringe fit. The [charge-density replay](substrate-charge.md)
+locates the change on the substrate faces at fixed `24 µm` margin.
 
 ## Reproduction
 

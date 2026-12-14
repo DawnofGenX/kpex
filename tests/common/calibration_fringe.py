@@ -25,9 +25,21 @@
 """Independent rectangular fringe references and a shared test-pattern specification."""
 
 import math
+from pathlib import Path
+import tarfile
 from typing import Tuple
 
 from kpex_protobuf.kpex.calibration.patterns_pb2 import PatternSetSpecification, TRAINING, VALIDATION
+
+
+FRINGE_EXAMPLE = Path(__file__).resolve().parents[2] / 'examples/calibration/sky130-fringe'
+
+
+def unpack_fringe_pilot(tmp_path: Path, bundles: Tuple[str, ...]):
+    root = FRINGE_EXAMPLE / 'evidence/fastercap-pilot'
+    for bundle in bundles:
+        with tarfile.open(root / bundle, 'r:xz') as archive:
+            archive.extractall(tmp_path, filter='data')
 
 
 def reference_weights(width: float, receiver_width: float, offset: float,
