@@ -320,6 +320,9 @@ versus total rows:
 | `ihp-sg13g2` | 9 / 9 | 36 / 78 | 9 / 9 | 72 / 114 |
 | `ihp-sg13cmos5l` | 6 / 6 | 15 / 42 | 6 / 6 | 30 / 57 |
 
+The [nominal row inventory](../nominal-capacitance-coverage.md) identifies
+the layer keys, available profiles and missing directions behind these counts.
+
 Selectability is not qualification. Some canonical rows have multiple physical
 profiles, and paired fringe directions can share a fit. These counts therefore are
 not counts of independent experiments. Missing bindings include well and diffusion
