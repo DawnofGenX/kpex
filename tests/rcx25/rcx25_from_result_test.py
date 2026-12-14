@@ -30,7 +30,9 @@ the result was extracted with.
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
+import math
 import os
 from pathlib import Path
 import re
@@ -40,15 +42,19 @@ from unittest import mock
 
 import allure
 from google.protobuf.descriptor import FieldDescriptor
+import klayout.pex as klp
 import pytest
 
 from kpex.common.pex_result import read_pex_result
+from kpex.klayout.rex_core import extract_resistor_network
 from kpex.kpex_cli import KpexCLI
 from kpex.pex25d.diagnostics import ExitCode
 from kpex.run_result import NETLIST_KINDS, FileKind
+from kpex.util.disjoint_sets import DisjointSets
 from kpex_protobuf.kpex.r.r_network_pb2 import RNetwork, RNode
 from kpex_protobuf.kpex.result.pex_result_pb2 import PEXResult, RCX25ExtractionSettings
 from tests.common.cli_runner import run_cli
+from tests.common.klayout_resistor_networks import Resistor, ResistorNetwork
 from tests.common.lvsdb_fixtures import lvsdb_fixture_path
 from tests.common.pdk_test_config import PDKName, PDKTestConfig
 from tests.common.saved_fastercap_result import save_fastercap_result
@@ -78,6 +84,7 @@ A21O_SCHEMATIC = PDKTestConfig(PDKName.IHP_SG13G2).gds_path('sg13g2_a21o_1', 'sg
 NMOS_DIODE = Design(PDKName.IHP_SG13G2, ('test_patterns', 'exclusion_nmos_diode2.gds.gz'))
 NFET_BESIDE_CUT = Design(PDKName.SKY130A, ('test_patterns', 'cut_nfet_finger_beside_top.gds.gz'))
 NFET = Design(PDKName.SKY130A, ('test_patterns', 'nfet_li1.gds.gz'))
+VARACTOR = Design(PDKName.SKY130A, ('test_patterns', 'cap_var_lvt_w1_l2_hvt_w2_l0p5.gds.gz'))
 
 
 @dataclass(frozen=True)
@@ -208,7 +215,7 @@ RESISTANCE_SUM_ORDER_REL = 2 ** -49
 
 def assert_same_result(path: Path, expected_path: Path):
     """
-    Asserts that two saved results are the same, the resistances within the rounding of KLayout's sums
+    Asserts that two saved results are the same, the resistances within the rounding of sums of conductances
     """
     result, expected = read_pex_result(path), read_pex_result(expected_path)
     elements, expected_elements = ([element for network in r.top_cell_extraction_result.r_result.networks
@@ -284,6 +291,76 @@ def test_identical_extractions_save_the_same_result(tmp_path: Path, plain_extrac
     second = extract(tmp_path / 'second', design, *arguments)
     assert second.code == 0, second.output
     assert_same_result(second.result_path, first.result_path)
+
+
+def reattached_at_shorted_nodes(network: klp.RNetwork,
+                                ends: Callable[[List[klp.RNode]], List[klp.RNode]]) -> ResistorNetwork:
+    """
+    The network with each resistor at nodes that KLayout shorts attached to the given ones of them instead,
+    in parallel to several, and the resistors in parallel between two nodes as one, like KLayout's
+
+    :param ends: of the shorted nodes, in the order of their layers, port indexes and locations
+    """
+    shorted = DisjointSets(node.object_id() for node in network.each_node())
+    for element in network.each_element():
+        if element.resistance() == 0.0:
+            shorted.union(element.a().object_id(), element.b().object_id())
+
+    def key(node: klp.RNode) -> Tuple:
+        box = node.location()
+        return node.layer(), str(node.type()), node.port_index(), box.left, box.bottom, box.right, box.top
+
+    nodes_by_root: Dict[int, List[klp.RNode]] = defaultdict(list)
+    for node in sorted(network.each_node(), key=key):
+        nodes_by_root[shorted.find(node.object_id())].append(node)
+
+    def node_ends(node: klp.RNode) -> List[klp.RNode]:
+        nodes = nodes_by_root[shorted.find(node.object_id())]
+        return ends(nodes) if len(nodes) > 1 else [node]
+
+    resistors: List[Resistor] = []
+    parallel: Dict[Tuple[int, int], List[Tuple[klp.RNode, klp.RNode, float]]] = defaultdict(list)
+    for element in network.each_element():
+        a, b, resistance = element.a(), element.b(), element.resistance()
+        if resistance in (0.0, math.inf) or shorted.find(a.object_id()) == shorted.find(b.object_id()):
+            resistors.append(Resistor(a, b, resistance))
+            continue
+        ends_a, ends_b = node_ends(a), node_ends(b)
+        for end_a in ends_a:
+            for end_b in ends_b:
+                key_ab = tuple(sorted((end_a.object_id(), end_b.object_id())))
+                parallel[key_ab].append((end_a, end_b, resistance * len(ends_a) * len(ends_b)))
+    for resistances in parallel.values():
+        end_a, end_b, resistance = resistances[0]
+        if len(resistances) > 1:
+            resistance = 1.0 / math.fsum(1.0 / r for _, _, r in resistances)
+        resistors.append(Resistor(end_a, end_b, resistance))
+    return ResistorNetwork(list(network.each_node()), resistors, klayout_network=network)
+
+
+def extract_reattached(out_dir: Path, ends: Callable[[List[klp.RNode]], List[klp.RNode]]) -> Run:
+    """
+    Extracts the varactor, with each resistor at nodes that KLayout shorts attached to the given ones of them
+    """
+    def reattaching_extraction(*arguments, **keywords) -> ResistorNetwork:
+        return reattached_at_shorted_nodes(extract_resistor_network(*arguments, **keywords), ends)
+
+    with mock.patch('kpex.rcx25.r.r_extractor.extract_resistor_network', reattaching_extraction):
+        run = extract(out_dir, VARACTOR, '--mode', 'RC')
+    assert run.code == 0, run.output
+    return run
+
+
+# NOTE: KLayout attaches each resistor at nodes that it shorts to one of them, which can differ from run to run (#792),
+#       e.g. at the met1 contacts of HVT_C1, 1.18 µm apart. Here it's the first of them in every extraction,
+#       the last, or both in parallel, so the test doesn't depend on the order KLayout creates them in
+def test_resistors_at_either_shorted_node_save_the_same_result(tmp_path: Path):
+    first = extract_reattached(tmp_path / 'first', lambda nodes: nodes[:1])
+    last = extract_reattached(tmp_path / 'last', lambda nodes: nodes[-1:])
+    both = extract_reattached(tmp_path / 'both', lambda nodes: [nodes[0], nodes[-1]])
+    assert_same_result(last.result_path, first.result_path)
+    assert_same_result(both.result_path, first.result_path)
+    assert_same_netlists(last, extract_again(tmp_path / 'again', VARACTOR, first.result_path, '--mode', 'RC'))
 
 
 def test_result_as_json_writes_the_same_netlists(tmp_path: Path, plain_extraction: Callable[..., Run]):

@@ -1078,12 +1078,62 @@ class RExtractor:
                 taken_names.add(name_by_root[root])
         return {key: name_by_root[ports.find(key)] for key in keys}
 
+    @staticmethod
+    def shorted_nodes(resistor_network: klp.RNetwork) -> DisjointSets:
+        """
+        :return: the object IDs of the nodes, joined where KLayout shorts them (by an element without resistance)
+
+        NOTE: KLayout shorts the ports of a polygon at the same coordinate along its long axis (square counting),
+              in an order that can differ from run to run, and attaches the resistors on either side to the first
+              and the last of them, e.g. at the met1 contacts of HVT_C1 of cap_var_lvt_w1_l2_hvt_w2_l0p5 (#792)
+        """
+        shorted = DisjointSets(rn.object_id() for rn in resistor_network.each_node())
+        for el, resistance in _conducting_elements(resistor_network):
+            if resistance == 0.0:
+                shorted.union(el.a().object_id(), el.b().object_id())
+        return shorted
+
+    @staticmethod
+    def resistances_between_nodes(resistor_network: klp.RNetwork,
+                                  shorted: DisjointSets,
+                                  node_ids: Dict[int, int]) -> Dict[Tuple[int, int], float]:
+        """
+        The resistors of the result, whichever of the shorted nodes KLayout attaches a resistor to:
+        each at the lowest node ID of the shorted nodes, those in parallel as one (like KLayout's between two nodes),
+        and the shorts from the lowest node ID of the shorted nodes to each other one
+
+        :param shorted: the nodes that KLayout shorts (see shorted_nodes)
+        :param node_ids: the node IDs of the result, by the object IDs of KLayout's nodes, of the nodes kept
+        :return: the resistances, by the node IDs of the resistors, the lower first
+        """
+        node_ids_by_root: Dict[int, List[int]] = defaultdict(list)
+        for object_id, node_id in node_ids.items():
+            node_ids_by_root[shorted.find(object_id)].append(node_id)
+        lowest_node_ids = {root: min(ids) for root, ids in node_ids_by_root.items()}
+
+        parallel: Dict[Tuple[int, int], List[float]] = defaultdict(list)
+        for el, resistance in _conducting_elements(resistor_network):
+            if resistance == 0.0 or el.a().object_id() not in node_ids:
+                continue  # NOTE: the shorts follow, and b of a node left out is left out too, of the same piece
+            node_id_a, node_id_b = sorted(lowest_node_ids[shorted.find(rn.object_id())] for rn in (el.a(), el.b()))
+            if node_id_a != node_id_b:  # NOTE: else shorted
+                parallel[(node_id_a, node_id_b)].append(resistance)
+
+        resistances = {key: rs[0] if len(rs) == 1 else 1.0 / math.fsum(1.0 / r for r in rs)
+                       for key, rs in parallel.items()}
+        for root, ids in node_ids_by_root.items():
+            for node_id in ids:
+                if node_id != lowest_node_ids[root]:
+                    resistances[(lowest_node_ids[root], node_id)] = 0.0
+        return resistances
+
     def ordered_nodes(self,
                       resistor_network: klp.RNetwork,
-                      layer_names: Dict[int, LayerName]) -> List[klp.RNode]:
+                      layer_names: Dict[int, LayerName],
+                      shorted: DisjointSets) -> List[klp.RNode]:
         """
         The nodes of a resistor network in the order of their layers, the ports by their indexes,
-        the internal nodes by their locations, nodes of the same location by their elements
+        the internal nodes by their locations, nodes of the same location by the resistors at their shorted nodes
 
         NOTE: KLayout creates the nodes and elements in an order that can differ from run to run (the internal nodes
               with KLayout 0.30.12, the elements with 0.30.14), and their object IDs are addresses.
@@ -1091,6 +1141,8 @@ class RExtractor:
               and their names decide ties in the distribution of the capacitances (#286).
               The nodes and elements of the result are numbered in this order, so that identical extractions
               give the same IDs (#792)
+
+        :param shorted: the nodes that KLayout shorts, whose resistors can be at any of them (see shorted_nodes)
         """
         dbu = self.pex_context.dbu
 
@@ -1103,13 +1155,21 @@ class RExtractor:
             p2 = box.p2.to_itype(dbu)
             return layer_names[rn.layer()], str(rn.type()), -1, p1.x, p1.y, p2.x, p2.y
 
+        nodes = list(resistor_network.each_node())
+        locations_by_root: Dict[int, List[Tuple]] = defaultdict(list)
+        for rn in nodes:
+            locations_by_root[shorted.find(rn.object_id())].append(location(rn))
+        shorted_locations = {root: tuple(sorted(locations)) for root, locations in locations_by_root.items()}
+
+        # NOTE: the resistors at each set of shorted nodes, by its root, with the locations of the set at the other end
         neighbors: Dict[int, List[Tuple[float, Tuple]]] = defaultdict(list)
         for el, resistance in _conducting_elements(resistor_network):
-            neighbors[el.a().object_id()].append((resistance, location(el.b())))
-            neighbors[el.b().object_id()].append((resistance, location(el.a())))
+            root_a, root_b = shorted.find(el.a().object_id()), shorted.find(el.b().object_id())
+            if root_a != root_b:
+                neighbors[root_a].append((resistance, shorted_locations[root_b]))
+                neighbors[root_b].append((resistance, shorted_locations[root_a]))
 
-        nodes = list(resistor_network.each_node())
-        keys = {rn.object_id(): (location(rn), sorted(neighbors[rn.object_id()])) for rn in nodes}
+        keys = {rn.object_id(): (location(rn), sorted(neighbors[shorted.find(rn.object_id())])) for rn in nodes}
         return sorted(nodes, key=lambda rn: keys[rn.object_id()])
 
     def extract(self, rex_request: pex_request_pb2.RExtractionRequest) -> pex_result_pb2.RExtractionResult:
@@ -1217,7 +1277,8 @@ class RExtractor:
                                                                                 connected_shapes, sets_of_cuts,
                                                                                 layer_names, labels_outside)
 
-            ordered_nodes = self.ordered_nodes(resistor_network, node_layer_names)
+            shorted = self.shorted_nodes(resistor_network)
+            ordered_nodes = self.ordered_nodes(resistor_network, node_layer_names, shorted)
             node_order = {rn.object_id(): index for index, rn in enumerate(ordered_nodes)}
 
             # NOTE: in the order of their nodes, as they are named after their index (see find_net_pieces)
@@ -1325,14 +1386,9 @@ class RExtractor:
                 raise RExtractionTechError(f"Nodes of net {result_network.net_name} have the same name, "
                                            f"as layers of the same name have ports: {', '.join(duplicate_names)}")
 
-            elements: List[Tuple[int, int, float]] = []
-            for el, resistance in _conducting_elements(resistor_network):
-                if el.a().object_id() in isolated_well_node_ids:
-                    continue  # NOTE: and so is b, of the same piece
-                node_id_a, node_id_b = sorted((node_ids[el.a().object_id()], node_ids[el.b().object_id()]))
-                elements.append((node_id_a, node_id_b, resistance))
             # NOTE: by their nodes, rather than in the order KLayout creates them in (see ordered_nodes)
-            for node_id_a, node_id_b, resistance in sorted(elements):
+            elements = self.resistances_between_nodes(resistor_network, shorted, node_ids)
+            for (node_id_a, node_id_b), resistance in sorted(elements.items()):
                 self.add_element(result_network, node_id_a, node_id_b, resistance)
 
             for node_id_a, node_id_b in node_id_ties:

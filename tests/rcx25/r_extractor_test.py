@@ -46,6 +46,7 @@ from kpex_protobuf.kpex.klayout.r_extractor_tech_pb2 import RExtractorTech
 import kpex_protobuf.kpex.layout.location_pb2 as location_pb2
 import kpex_protobuf.kpex.r.r_network_pb2 as r_network_pb2
 import kpex_protobuf.kpex.tech.tech_pb2 as tech_pb2
+from tests.common.klayout_resistor_networks import Node, Resistor, ResistorNetwork
 
 
 REPO_DIR = os.path.realpath(os.path.join(__file__, '..', '..', '..'))
@@ -257,6 +258,37 @@ def test_open_resistor_keeps_its_nodes_in_separate_network_pieces():
     # The short still joins its endpoints, and the isolated node can carry capacitance.
     pieces = {frozenset(n.object_id() for n in piece) for piece in RExtractor.network_pieces(network)}
     assert pieces == {frozenset((pin.object_id(), junction.object_id())), frozenset((floating.object_id(),))}
+
+
+def ordered_node_ids(resistor_at_node_id: int) -> List[int]:
+    """
+    The order of nodes 4 and 5 at the same location, 4 with a resistor to the shorted nodes 1 and 2,
+    at the given one of them, and 5 with a resistor to node 3, which lies between them in the order of the locations
+    """
+    shorted = [Node(1, kdb.DBox(0, 0, 1, 1)), Node(2, kdb.DBox(4, 0, 5, 1))]
+    between = Node(3, kdb.DBox(2, 4, 3, 5))
+    coincident = [Node(4, kdb.DBox(2, 0, 3, 1)), Node(5, kdb.DBox(2, 0, 3, 1))]
+    network = ResistorNetwork(nodes=[*shorted, between, *coincident],
+                              resistors=[Resistor(shorted[0], shorted[1], 0.0),
+                                         Resistor(coincident[0], shorted[resistor_at_node_id - 1], 1.0),
+                                         Resistor(coincident[1], between, 1.0)])
+    rex = RExtractor(pex_context=mock.Mock(dbu=0.001),
+                     substrate_algorithm=RExtractorTech.Algorithm.ALGORITHM_TESSELATION,
+                     wire_algorithm=RExtractorTech.Algorithm.ALGORITHM_SQUARE_COUNTING,
+                     delaunay_b=0.5,
+                     delaunay_amax=0.0,
+                     via_merge_distance=0.0,
+                     skip_simplify=True)
+    return [node.object_id() for node in rex.ordered_nodes(network, {0: 'met1'}, rex.shorted_nodes(network))]
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("R", "Node Names")
+def test_nodes_at_the_same_location_are_in_the_same_order_whichever_shorted_node_their_resistor_is_at():
+    # NOTE: KLayout attaches each resistor at nodes that it shorts to one of them, which can differ from run to run
+    #       (#792), and the nodes at the same location are in the order of their resistors (#286)
+    assert ordered_node_ids(resistor_at_node_id=1) == [1, 4, 5, 3, 2]
+    assert ordered_node_ids(resistor_at_node_id=2) == [1, 4, 5, 3, 2]
 
 
 def network_of_metal_and_well(joined_by_via: bool, with_metal: bool = True) -> klp.RNetwork:
