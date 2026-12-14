@@ -335,6 +335,17 @@ mode with the nominal catalog and the final assembled scenario. Both use the
 study's fringe scale mode and technology side halo. The report records the
 geometry, layer bindings, solver settings and validation dimensions.
 
+When a fringe fit depends on an overlap fit, compare their
+`holdout_comparisons` before adopting the rows. Each
+`boundary_conditions.outer_boundary` records whether the solver reference
+used an open domain, a grounded enclosure or a zero-normal-flux boundary.
+Export allows these assumptions to differ across fits.
+
+Multiply `domain_margin_grid` by `units.grid_numerator / units.grid_denominator`
+to get the reference's physical stack margin in µm. Check `solver_options`
+for any additional numerical exterior padding. The separate
+`technology_side_halo_um` records the `KPEX/2.5D` search range.
+
 Rectangle studies use the held-out shapes. Wire and fringe studies include
 both the independent lengths and all lengths at the held-out gaps or signed
 lateral offsets. A layout held out on both dimensions appears once with

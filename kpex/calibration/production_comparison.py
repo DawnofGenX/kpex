@@ -149,8 +149,11 @@ def compare_production(evidence: QualificationEvaluation, base: TechInfo, candid
         targets = {target.id: target for target in reference.run.preparation.targets}
         bindings = _case_bindings(case, targets)
         preparation = reference.run.preparation
+        native = reference.evaluation.native_matrix
         comparison = CalibrationProductionComparison(
             units=case.units,
+            boundary_conditions=native.boundary_conditions,
+            domain_margin_grid=preparation.domain_margin_grid,
             technology_side_halo_um=preparation.technology_side_halo_um,
             fringe_scale_mode=preparation.fringe_scale_mode,
             solver=reference.run.manifest.solver,
@@ -170,7 +173,6 @@ def compare_production(evidence: QualificationEvaluation, base: TechInfo, candid
         scale = preparation.fringe_scale_mode == HALO_NORMALIZED
         baseline = _predict(base, bindings, case, scale, scratch / 'base.rdb')
         proposed = _predict(candidate, bindings, case, scale, scratch / 'candidate.rdb')
-        native = reference.evaluation.native_matrix
         values = charge_rows(native)
         positions = {name: index for index, name in enumerate(native.conductor_ids)}
         expected_names = {*bindings, case.pattern.measurement.reference.profile}

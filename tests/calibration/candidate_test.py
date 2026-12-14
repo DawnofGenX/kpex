@@ -31,7 +31,7 @@ from unittest.mock import patch
 
 import pytest
 
-from kpex.calibration.fit_evidence import micrometers
+from kpex.calibration.fit_evidence import micrometers, read_verified_qualification
 from kpex.calibration.fringe_report import fit_qualified_fringe
 from kpex.calibration.sidewall_report import fit_qualified_sidewall
 from kpex.calibration.production_comparison import compare_production
@@ -55,6 +55,7 @@ from kpex_protobuf.kpex.calibration.production_comparison_pb2 import (
 )
 from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationCollection
 from kpex_protobuf.kpex.calibration.substrate_fit_pb2 import CalibrationSubstrateFitReport
+from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import ElectrostaticBoundaryConditions as Boundary
 from tests.common.calibration_fringe import nominal_fringe_evidence, reference_weights
 from tests.common.calibration_candidate import (
     RectangleEvidence, export_candidate, make_rectangle_evidence, write_candidate_specification,
@@ -164,6 +165,8 @@ def test_overlap_holdout_compares_all_directed_pairs_in_production(review_bundle
     assert list(holdout.validation_dimensions) == [GEOMETRY_HOLDOUT]
     assert micrometers(holdout.case.dimensions_grid.width, holdout.units) == 3
     assert micrometers(holdout.case.dimensions_grid.length, holdout.units) == 6
+    assert holdout.boundary_conditions.outer_boundary == Boundary.OPEN_DOMAIN
+    assert micrometers(holdout.domain_margin_grid, holdout.units) == 8
     assert holdout.technology_side_halo_um == 8
     assert holdout.fringe_scale_mode == HALO_NORMALIZED
     assert len(holdout.couplings) == 6
@@ -196,6 +199,22 @@ def test_overlap_holdout_compares_all_directed_pairs_in_production(review_bundle
         assert item.maximum_refinement_change_f == approx(1.5e-18, rel=1e-12)
         assert item.numerical_allowance_f == approx(2e-18)
         assert not item.below_resolution
+
+
+def test_comparison_uses_reference_boundary_and_physical_margin(overlap_evidence: RectangleEvidence, tmp_path: Path):
+    _, evidence = read_verified_qualification(overlap_evidence.study, overlap_evidence.qualification)
+    reference = evidence.references['held_out']
+    # At the comparison boundary, give the same solver options a finite exterior
+    # and a physical margin distinct from the 8 µm extraction halo.
+    evaluation = reference.evaluation
+    for matrix in (evaluation.native_matrix, evaluation.measured_matrix):
+        matrix.boundary_conditions.outer_boundary = Boundary.GROUND
+    reference.run.preparation.domain_margin_grid = 72500
+    nominal = TechInfo.from_catalog(str(overlap_evidence.source), None)
+    holdout, = compare_production(evidence, nominal, nominal, tmp_path, set())
+    assert holdout.boundary_conditions.outer_boundary == Boundary.GROUND
+    assert micrometers(holdout.domain_margin_grid, holdout.units) == 7.25
+    assert holdout.technology_side_halo_um == 8
 
 
 def test_review_against_independent_plate_references(review_bundle: Path, tmp_path: Path):

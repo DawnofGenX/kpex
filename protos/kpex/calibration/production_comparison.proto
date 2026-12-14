@@ -28,6 +28,7 @@ import "kpex/calibration/qualification.proto";
 import "kpex/calibration/preparation.proto";
 import "kpex/calibration/solving.proto";
 import "kpex/pex25d/pex25d_units.proto";
+import "kpex/result/capacitance_matrix.proto";
 import "kpex/result/solver_execution.proto";
 
 enum CalibrationValidationDimension {
@@ -50,6 +51,10 @@ message CalibrationProductionComparison {
     kpex.result.SolverIdentity solver = 8;
     CalibrationSolveOptions solver_options = 9;
     repeated CalibrationCouplingComparison couplings = 10;
+    // Exterior treatment of the primary native reference matrix.
+    kpex.result.ElectrostaticBoundaryConditions boundary_conditions = 11;
+    // Physical stack margin of the reference preparation, in the case grid units.
+    int64 domain_margin_grid = 12;
 }
 
 message CalibrationCouplingComparison {
