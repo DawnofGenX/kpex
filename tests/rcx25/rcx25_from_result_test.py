@@ -199,6 +199,27 @@ def assert_same_netlists(direct: Run, again: Run):
         assert getattr(again.cli.run_result, attribute) == getattr(direct.cli.run_result, attribute), attribute
 
 
+# NOTE: KLayout's resistances can differ in the last place from run to run (by 1 ULP, seen with the ports of
+#       NMOS_DIODE), presumably as it adds the conductances of the parallel pieces of an element in an order that
+#       differs too. A sum of n positive terms in another order differs by at most (n - 1) * 2**-53 relative:
+#       this allows 16 pieces
+RESISTANCE_SUM_ORDER_REL = 2 ** -49
+
+
+def assert_same_result(path: Path, expected_path: Path):
+    """
+    Asserts that two saved results are the same, the resistances within the rounding of KLayout's sums
+    """
+    result, expected = read_pex_result(path), read_pex_result(expected_path)
+    elements, expected_elements = ([element for network in r.top_cell_extraction_result.r_result.networks
+                                    for element in network.elements] for r in (result, expected))
+    assert [e.resistance for e in elements] == \
+           pytest.approx([e.resistance for e in expected_elements], rel=RESISTANCE_SUM_ORDER_REL, abs=0)
+    for element in (*elements, *expected_elements):
+        element.ClearField('resistance')
+    assert result == expected
+
+
 @pytest.fixture(scope='module')
 def plain_extraction(tmp_path_factory: pytest.TempPathFactory) -> Callable[..., Run]:
     """
@@ -245,7 +266,7 @@ def test_netlists_written_again_are_those_of_the_extraction(tmp_path: Path, plai
     again = extract_again(tmp_path / 'again', design, plain.result_path, *extraction_arguments, *netlist_arguments)
     assert_same_netlists(direct, again)
     # NOTE: the netlist options leave the result unchanged
-    assert read_pex_result(direct.result_path) == read_pex_result(plain.result_path)
+    assert_same_result(direct.result_path, plain.result_path)
 
 
 # NOTE: KLayout's object IDs of the nodes and elements of a resistor network are addresses, and the order it creates
@@ -257,12 +278,12 @@ def test_netlists_written_again_are_those_of_the_extraction(tmp_path: Path, plai
     (NMOS_DIODE, ('--mode', 'RC', '--gds', NMOS_DIODE.gds_path, '--exclusion-markers', 'ports')),
     (NFET_BESIDE_CUT, ('--mode', 'R', '--blackbox', 'y', '--gds', NFET_BESIDE_CUT.gds_path, '--cut', 'block=X')),
 ], ids=lambda value: ' '.join(value) if isinstance(value, tuple) else None)
-def test_identical_extractions_save_identical_results(tmp_path: Path, plain_extraction: Callable[..., Run],
-                                                      design: Design, arguments: Sequence[str]):
+def test_identical_extractions_save_the_same_result(tmp_path: Path, plain_extraction: Callable[..., Run],
+                                                     design: Design, arguments: Sequence[str]):
     first = plain_extraction(design, *arguments)
     second = extract(tmp_path / 'second', design, *arguments)
     assert second.code == 0, second.output
-    assert second.result_path.read_bytes() == first.result_path.read_bytes()
+    assert_same_result(second.result_path, first.result_path)
 
 
 def test_result_as_json_writes_the_same_netlists(tmp_path: Path, plain_extraction: Callable[..., Run]):

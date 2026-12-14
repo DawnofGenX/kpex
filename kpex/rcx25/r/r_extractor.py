@@ -1090,7 +1090,7 @@ class RExtractor:
               The internal nodes are named after their index in this order,
               and their names decide ties in the distribution of the capacitances (#286).
               The nodes and elements of the result are numbered in this order, so that identical extractions
-              give identical results (#792)
+              give the same IDs (#792)
         """
         dbu = self.pex_context.dbu
 
