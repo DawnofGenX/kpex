@@ -24,6 +24,7 @@
 
 """Replay fitted overlap evidence before proposing ordered fringe rows."""
 
+import math
 from pathlib import Path
 from typing import Tuple
 from unittest.mock import patch
@@ -44,6 +45,7 @@ from kpex_protobuf.kpex.calibration.candidate_pb2 import CalibrationCandidateRep
 from kpex_protobuf.kpex.calibration.coefficients_pb2 import LayerProfileBinding
 from kpex_protobuf.kpex.calibration.fit_pb2 import CalibrationFitInput
 from kpex_protobuf.kpex.calibration.fringe_fit_pb2 import CalibrationFringeFitReport
+from kpex_protobuf.kpex.calibration.overlap_fit_pb2 import CalibrationOverlapFitReport
 from tests.common.calibration_candidate import (
     RectangleEvidence, export_candidate, make_rectangle_evidence, write_candidate_specification,
 )
@@ -232,7 +234,37 @@ def test_stale_evidence_identifies_the_declared_input_and_its_targets(
     assert not output.exists()
 
 
-@pytest.mark.parametrize('change', ['missing', 'equivalent', 'study digest'])
+def test_verified_overlap_roundoff_preserves_the_exact_fixed_input(
+        overlap_prior: RectangleEvidence, proposed_fringe: Tuple[Path, Path], tmp_path: Path):
+    # Simulate another platform's last bits. Four ULPs keep the difference
+    # observable through conversion to the table's aF/µm² and back.
+    saved = read_message(overlap_prior.fit, CalibrationOverlapFitReport())
+    area = saved.fit.area_coupling_f_per_um2
+    saved.fit.area_coupling_f_per_um2 = math.nextafter(area, math.inf, steps=4)
+    table_value = saved.fit.area_coupling_f_per_um2 / 1e-18
+    assert table_value != area / 1e-18
+    fit = write_message(tmp_path / 'recorded.pb.json', saved)
+    overlap = overlap_prior.entry(tmp_path, fit)
+    dependency = write_message(tmp_path / 'input.pb.json', overlap)
+    code, message = _fit_with_overlap_input(*proposed_fringe, dependency, tmp_path / 'refit')
+    assert code == 0, message
+    path = tmp_path / 'refit/fit-fringe.pb.json'
+    refit = read_message(path, CalibrationFringeFitReport())
+    assert refit.overlap_coefficient_f_per_um2 == table_value * 1e-18
+    assert refit.overlap_dependency.fit_sha256 == sha256_file(fit)
+
+    output = tmp_path / 'export'
+    fringe = CalibrationFitInput(fringe_fit_path=str(path), study_path=str(proposed_fringe[0]),
+                                 qualification_path=str(proposed_fringe[1]))
+    code, message = export_candidate(write_candidate_specification(output, fringe, overlap), overlap_prior.source, output)
+    assert code == 0, message
+    report = read_message(output / 'review/candidate.pb.json', CalibrationCandidateReport())
+    dependent, upstream = report.fits
+    assert upstream.rows[0].candidate_coefficients.overlap.area_capacitance_af_per_um2 == table_value
+    assert dependent.fringe.overlap_coefficient_f_per_um2 == refit.overlap_coefficient_f_per_um2
+
+
+@pytest.mark.parametrize('change', ['missing', 'equivalent', 'study digest', 'fixed value', 'edge weight'])
 def test_fringe_dependency_requires_the_exact_upstream_evidence(
         dependent_fit: Path, proposed_fringe: Tuple[Path, Path], overlap_prior: RectangleEvidence,
         tmp_path: Path, change: str):
@@ -247,12 +279,19 @@ def test_fringe_dependency_requires_the_exact_upstream_evidence(
         other = tmp_path / 'other.pb.json'
         other.write_bytes(overlap_prior.fit.read_bytes() + b'\n')
         entries.append(overlap_prior.entry(tmp_path, other))
-    elif change == 'study digest':
+    elif change != 'missing':
         altered = read_message(dependent_fit, CalibrationFringeFitReport())
-        altered.overlap_dependency.study_sha256 = 'f' * 64
+        diagnostic = 'differs from the replayed fit'
+        if change == 'study digest':
+            altered.overlap_dependency.study_sha256 = 'f' * 64
+            diagnostic = 'inconsistent evidence digests'
+        elif change == 'fixed value':
+            altered.overlap_coefficient_f_per_um2 = math.nextafter(altered.overlap_coefficient_f_per_um2, math.inf)
+        else:
+            section = altered.fit.cross_sections[0]
+            section.edge_to_receiver_weight = math.nextafter(section.edge_to_receiver_weight, math.inf)
         fringe.fringe_fit_path = str(write_message(tmp_path / 'altered.pb.json', altered))
         entries.append(overlap_prior.entry(tmp_path))
-        diagnostic = 'inconsistent evidence digests'
     specification = write_candidate_specification(output, *entries)
     code, message = export_candidate(specification, overlap_prior.source, output)
     assert code != 0 and diagnostic in message
