@@ -43,10 +43,11 @@ surface-placement probes per rectangle are additional diagnostics.
 
 ## Wide-plate study
 
-**Hold the wide-plate sweep.** The order-three [coarse pilot](wide-pilot.md)
-reached the working-set stop on the smallest rectangle. The same mesh
-completed at order two. Check refinement at a feasible order under the
-same guard before expanding the study.
+**Hold the wide-plate sweep.** On the smallest rectangle the
+[order-two pilot](wide-pilot.md#numerical-qualification) passed all four
+numerical checks at a target edge size of `0.375 µm`. The largest
+square [hit the memory guard](wide-pilot.md#largest-training-plate) at
+that setting. The formal workflow still specifies order three.
 
 The [wide-plate workflow](workflow-wide-palace.pb.json) repeats the same
 eleven settings on eight larger rectangles. Keep its fit separate from the
@@ -91,10 +92,11 @@ kpex calibrate solve --manifest wide-pilot/manifest.json \
   --out-dir wide-pilot-coarse
 ```
 
-Review memory, time and matrix diagnostics before refining this geometry.
-Qualify all four axes on the pilot before expanding to the 88 formal solves
-with `make -C met1-substrate-wide all`. The two independent surface placements
-add 16 diagnostic solves. Compare the fitted area term and its refinement
+The [order-two pilot](wide-pilot.md) uses a separate set of numerical controls.
+Before expanding to 88 formal solves, require all four axes to pass at one
+reference setting and check resource use on larger plates under the same guard.
+The two independent surface placements add 16 diagnostic solves.
+Compare the fitted area term and its refinement
 sensitivity with the nominal series-layer estimate of `25.385140 aF/µm²`
 and upper bound of `28.310146 aF/µm²` in the [physical check](study-report.md).
 Report the held-out residuals at the same `10 aF` budget. The narrow range
