@@ -18,16 +18,23 @@ The archived run used `kpex 0.14.0`, `kpex-plugin-palace 0.4.1` and `kpex-plugin
 For the current workflow, use core and plugin versions that support separate physical
 extent and exterior padding, as described in the [Palace setup](../sky130-overlap/README.md#generate-repeatable-runs).
 The workflow explicitly selects the tested fixed-mesh error-estimator tolerance of
-`0.01`; it does not change the separate linear-solver tolerance.
+`0.01` and keeps the separate linear-solver tolerance fixed for mesh refinement.
+
+**Hold the eight-rectangle run.** The [grounded `6 × 8 µm` pilot](grounded-pilot.md)
+reached the process-tree memory stop at the requested `0.3 µm` edge size.
+The pilot passes at `0.45 µm`, but the largest training plate reaches
+the same memory limit at that setting.
+Generate the requested workflow and check the resource limits first.
 
 ```sh
 kpex calibrate makefile \
   --specification examples/calibration/sky130-substrate/workflow-palace.pb.json \
   --out-dir met1-substrate-palace
 
-make -C met1-substrate-palace all
+make -C met1-substrate-palace limits
 ```
 
+Once feasibility is established, `make -C met1-substrate-palace all` runs the full study.
 If `fit-substrate` rejects a fit, it writes its report and exits with a nonzero
 status. `make all` stops at that stage and leaves the results available for inspection.
 
@@ -155,8 +162,9 @@ dielectric surface around `A`, with lateral, below and above clearances of
 `0.5 µm`. Substrate charge is integrated on a surface `0.2 µm` outside it on all sides.
 
 The supplied [`surface-nearer.pb.json`](surface-nearer.pb.json) and
-[`surface-farther.pb.json`](surface-farther.pb.json) multiply all three enclosure
-clearances by `0.75` and `1.25`. The physical conductors remain unchanged, while
+[`surface-farther.pb.json`](surface-farther.pb.json) multiply all three clearances
+around `A` by `0.75` and `1.25` and keep the substrate clearance fixed.
+The physical conductors remain unchanged, while
 remeshing can shift both the energy and surface-charge measurements. After the formal
 workflow, run these commands under the same resource guard, from the repository root:
 
