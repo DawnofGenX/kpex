@@ -35,6 +35,7 @@ import numpy as np
 
 from kpex.kpex_cli import KpexCLI
 from kpex.netlist.netlist_format import NetlistFormat
+from kpex.netlist.spice_netlist import SpiceSubcircuit
 from kpex.netlist.spice_rc_netlist import SpiceRCNetlist
 from kpex.rcx25.extraction_results import CellExtractionResults
 from kpex.pdk_config import PDK
@@ -169,6 +170,16 @@ def pair(net1: str, net2: str) -> FrozenSet[str]:
     :return: the key of a capacitance or a resistance, by its nets
     """
     return frozenset((net1, net2))
+
+
+def resistances_of(circuit: SpiceSubcircuit) -> Dict[FrozenSet[str], float]:
+    conductances: Dict[FrozenSet[str], float] = {}
+    for element in circuit.elements:
+        if element.kind == 'R':
+            assert isinstance(element.value, float)
+            nodes = frozenset(element.nodes)
+            conductances[nodes] = conductances.get(nodes, 0.0) + 1.0 / element.value
+    return {nodes: 1.0 / value for nodes, value in conductances.items()}
 
 
 def effective_resistance(resistances: Mapping[FrozenSet[str], float],
