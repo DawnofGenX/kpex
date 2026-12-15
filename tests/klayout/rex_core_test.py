@@ -516,25 +516,96 @@ def test_half_grid_checks_port_bounds_too(port_type: str):
         extract_resistor_network(tech, {layer: cut.dup() for layer in range(5)}, vertices, polygons, 0.001)
 
 
-@pytest.mark.parametrize('contact, expected_components, should_warn', [
-    ('point', 2, True), ('edge', 1, False), ('gap', 2, False), ('routed', 2, False),
+@pytest.mark.parametrize('contact, expected_components, expected_layers', [
+    ('point', 2, ['metal0']), ('edge', 1, []), ('gap', 2, []), ('routed', 2, []),
 ])
 def test_warning_names_nets_split_at_point_contacts(
-        contact: str, expected_components: int, should_warn: bool, monkeypatch: pytest.MonkeyPatch):
+        contact: str, expected_components: int, expected_layers: List[str], monkeypatch: pytest.MonkeyPatch):
     y = {'point': 100, 'edge': 0, 'gap': 101, 'routed': 100}[contact]
-    metal = kdb.Region(kdb.Box(0, 0, 100, 100))
-    metal.insert(kdb.Box(100, y, 200, y + 100))
-    pins = [(0, 25, 50, 'A'), (0, 75, 50, 'B'), (0, 125, y + 50, 'C'), (0, 175, y + 50, 'D')]
+    metal, pins = squares_side_by_side(0, y, 'ABCD')
     regions = {0: metal}
     if contact == 'routed':
-        # The vias provide a DC path around the corner. A third, unrelated
-        # island still makes this a disconnected net and must not trigger the warning.
-        regions[1] = kdb.Region(kdb.Box(40, 40, 160, 160))
-        cuts = kdb.Region(kdb.Box(45, 45, 55, 55))
-        cuts.insert(kdb.Box(145, 145, 155, 155))
-        regions[3] = cuts
+        # A third, unrelated island still makes this a disconnected net and must not trigger the warning.
+        bypass_corner(regions)
         metal.insert(kdb.Box(300, 10, 400, 90))
         pins.extend([(0, 325, 50, 'E'), (0, 375, 50, 'F')])
+    assert_point_contact_warning(regions, pins, expected_components, expected_layers, monkeypatch)
+
+
+@pytest.mark.parametrize('bypassed, expected_components, expected_layers', [
+    (False, 4, ['metal0', 'metal2']), (True, 3, ['metal2']),
+], ids=['split', 'bypassed'])
+def test_warning_names_each_layer_with_point_contacts(
+        bypassed: bool, expected_components: int, expected_layers: List[str], monkeypatch: pytest.MonkeyPatch):
+    # The layers are checked one after the other: the point contact on a later layer is named too,
+    # and one that the vias bypass is left out beside one that splits the net
+    regions: Dict[int, kdb.Region] = {}
+    pins: List[Tuple[int, int, int, str]] = []
+    for layer, labels in ((0, 'ABCD'), (2, 'EFGH')):
+        regions[layer], layer_pins = squares_side_by_side(layer, 100, labels)
+        pins.extend(layer_pins)
+    if bypassed:
+        bypass_corner(regions)
+    assert_point_contact_warning(regions, pins, expected_components, expected_layers, monkeypatch)
+
+
+@pytest.mark.parametrize('lower_gap, upper_gap, middle_pin, bridged, expected_components, expected_layers', [
+    (0, 0, False, False, 2, ['metal0', 'metal1']),
+    (0, 0, True, False, 3, ['metal0', 'metal1']),
+    (1, 0, False, False, 2, ['metal1']),
+    (0, 1, False, False, 2, ['metal0']),
+    (0, 0, False, True, 2, []),
+], ids=['chain', 'middle_pin', 'chain_only', 'chain_apart', 'bridged'])
+def test_warning_names_layers_of_point_contact_chains(
+        lower_gap: int, upper_gap: int, middle_pin: bool, bridged: bool,
+        expected_components: int, expected_layers: List[str], monkeypatch: pytest.MonkeyPatch):
+    # Along a diagonal, two squares on metal0 touch at a corner, three on metal1 at two corners,
+    # and vias join the end squares of both layers. The middle square on metal1 has no node,
+    # unless it has a pin, so it joins the ends through its corners only, which a contact
+    # apart by 1 DBU breaks. A bridge over the corner on metal0 joins the ends instead,
+    # and an island keeps the net in several pieces, so that the corners are checked
+    lower = [kdb.Box(0, 0, 300, 300), kdb.Box(300 + lower_gap, 300 + lower_gap, 600, 600)]
+    upper = [kdb.Box(0, 0, 200, 200), kdb.Box(200, 200, 400, 400),
+             kdb.Box(400 + upper_gap, 400 + upper_gap, 600, 600)]
+    regions = {0: kdb.Region(), 1: kdb.Region(), 3: kdb.Region()}
+    for layer, boxes in ((0, lower), (1, upper), (3, [kdb.Box(60, 60, 80, 80), kdb.Box(520, 520, 540, 540)])):
+        for box in boxes:
+            regions[layer].insert(box)
+    pins = [(0, 100, 100, 'A'), (0, 500, 500, 'B')]
+    if middle_pin:
+        pins.append((1, 300, 300, 'C'))
+    if bridged:
+        regions[0].insert(kdb.Box(250, 250, 350, 350))
+        regions[0].insert(kdb.Box(800, 0, 900, 100))
+        pins.extend([(0, 825, 50, 'E'), (0, 875, 50, 'F')])
+    assert_point_contact_warning(regions, pins, expected_components, expected_layers, monkeypatch)
+
+
+def squares_side_by_side(layer: int, y: int, labels: str) -> Tuple[kdb.Region, List[Tuple[int, int, int, str]]]:
+    """
+    Two squares of 100 nm, with two pins each, the right one raised by y:
+    by 100 they touch at a corner, by 0 they share an edge, by 101 they are apart
+    """
+    region = kdb.Region()
+    pins: List[Tuple[int, int, int, str]] = []
+    for index, (x, bottom) in enumerate(((0, 0), (100, y))):
+        region.insert(kdb.Box(x, bottom, x + 100, bottom + 100))
+        pins.extend((layer, x + dx, bottom + 50, label)
+                    for dx, label in zip((25, 75), labels[2 * index:2 * index + 2]))
+    return region, pins
+
+
+def bypass_corner(regions: Dict[int, kdb.Region]):
+    """Vias to metal1 provide a DC path around the corner of squares_side_by_side on metal0"""
+    regions[1] = kdb.Region(kdb.Box(40, 40, 160, 160))
+    cuts = kdb.Region(kdb.Box(45, 45, 55, 55))
+    cuts.insert(kdb.Box(145, 145, 155, 155))
+    regions[3] = cuts
+
+
+def assert_point_contact_warning(regions: Dict[int, kdb.Region], pins: List[Tuple[int, int, int, str]],
+                                 expected_components: int, expected_layers: List[str],
+                                 monkeypatch: pytest.MonkeyPatch):
     extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING, regions, pins)
     messages = []
     monkeypatch.setattr('kpex.rcx25.r.r_extractor.warning', messages.append)
@@ -543,9 +614,11 @@ def test_warning_names_nets_split_at_point_contacts(
     for resistor in network.elements:
         components.union(resistor.node_a.node_id, resistor.node_b.node_id)
     assert len({components.find(node.node_id) for node in network.nodes}) == expected_components
-    if should_warn:
+    if expected_layers:
         message, = messages
-        assert network.net_name in message and 'touch only at a point' in message and 'no DC path' in message
+        # NOTE: up to the period, so that no other layer is named
+        assert f"'{network.net_name}' on {', '.join(expected_layers)}." in message
+        assert 'touch only at a point' in message and 'no DC path' in message
     else:
         assert messages == []
 

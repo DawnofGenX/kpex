@@ -43,6 +43,7 @@ message RNode {
     message Via {}
     message WireJunction {}
 
+    // Unique within the network, and the same in identical extractions
     uint64 node_id = 10;
     string node_name = 20;
     Kind node_kind = 30;
@@ -68,6 +69,7 @@ message RNodeRef {
 }
 
 message RElement {
+    // Unique within the network, and the same in identical extractions
     uint64 element_id = 1;
     RNodeRef node_a = 20;
     RNodeRef node_b = 30;

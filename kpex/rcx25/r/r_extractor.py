@@ -1078,16 +1078,88 @@ class RExtractor:
                 taken_names.add(name_by_root[root])
         return {key: name_by_root[ports.find(key)] for key in keys}
 
-    def internal_node_indexes(self,
-                              resistor_network: klp.RNetwork,
-                              layer_names: Dict[int, LayerName],
-                              excluded_node_ids: Set[int]) -> Dict[int, int]:
+    @staticmethod
+    def shorted_nodes(resistor_network: klp.RNetwork) -> DisjointSets:
         """
-        The index of each internal node of a resistor network, by its object ID:
-        in the order of their layers and locations, nodes of the same location by their elements
+        :return: the object IDs of the nodes, joined where KLayout shorts them (by an element without resistance)
 
-        NOTE: KLayout numbers the internal nodes in the order it creates them, which can differ from run to run
-              (e.g. KLayout 0.30.12), and their names decide ties in the distribution of the capacitances (#286)
+        NOTE: KLayout shorts the ports of a polygon at the same coordinate along its long axis (square counting),
+              in an order that can differ from run to run, and attaches the resistors on either side to the first
+              and the last of them, e.g. at the met1 contacts of HVT_C1 of cap_var_lvt_w1_l2_hvt_w2_l0p5 (#792)
+        """
+        shorted = DisjointSets(rn.object_id() for rn in resistor_network.each_node())
+        for el, resistance in _conducting_elements(resistor_network):
+            if resistance == 0.0:
+                shorted.union(el.a().object_id(), el.b().object_id())
+        return shorted
+
+    @staticmethod
+    def resistances_between_shorted_nodes(resistor_network: klp.RNetwork,
+                                          shorted: DisjointSets) -> Dict[Tuple[int, int], float]:
+        """
+        The resistances between the sets of shorted nodes, whichever of their nodes KLayout attaches a resistor to:
+        the resistors between two sets in parallel as one (like KLayout's between two nodes)
+
+        :param shorted: the nodes that KLayout shorts (see shorted_nodes)
+        :return: the resistances, by the roots of the sets of the resistors, the lower first
+        """
+        parallel: Dict[Tuple[int, int], List[float]] = defaultdict(list)
+        for el, resistance in _conducting_elements(resistor_network):
+            root_a, root_b = sorted(shorted.find(rn.object_id()) for rn in (el.a(), el.b()))
+            if root_a != root_b:  # NOTE: else shorted, by this element or others
+                parallel[(root_a, root_b)].append(resistance)
+        return {roots: rs[0] if len(rs) == 1 else 1.0 / math.fsum(1.0 / r for r in rs)
+                for roots, rs in parallel.items()}
+
+    @staticmethod
+    def resistances_between_nodes(shorted: DisjointSets,
+                                  resistances: Dict[Tuple[int, int], float],
+                                  node_ids: Dict[int, int]) -> Dict[Tuple[int, int], float]:
+        """
+        The resistors of the result: each at the lowest node ID of the shorted nodes at either end,
+        and the shorts from the lowest node ID of the shorted nodes to each other one
+
+        :param shorted: the nodes that KLayout shorts (see shorted_nodes)
+        :param resistances: between the sets of shorted nodes (see resistances_between_shorted_nodes)
+        :param node_ids: the node IDs of the result, by the object IDs of KLayout's nodes, of the nodes kept
+        :return: the resistances, by the node IDs of the resistors, the lower first
+        """
+        node_ids_by_root: Dict[int, List[int]] = defaultdict(list)
+        for object_id, node_id in node_ids.items():
+            node_ids_by_root[shorted.find(object_id)].append(node_id)
+        lowest_node_ids = {root: min(ids) for root, ids in node_ids_by_root.items()}
+
+        resistances_by_node_ids: Dict[Tuple[int, int], float] = {}
+        for (root_a, root_b), resistance in resistances.items():
+            if root_a not in lowest_node_ids:
+                continue  # NOTE: left out, and so is b, of the same piece
+            node_id_a, node_id_b = sorted((lowest_node_ids[root_a], lowest_node_ids[root_b]))
+            resistances_by_node_ids[(node_id_a, node_id_b)] = resistance
+        for root, ids in node_ids_by_root.items():
+            for node_id in ids:
+                if node_id != lowest_node_ids[root]:
+                    resistances_by_node_ids[(lowest_node_ids[root], node_id)] = 0.0
+        return resistances_by_node_ids
+
+    def ordered_nodes(self,
+                      resistor_network: klp.RNetwork,
+                      layer_names: Dict[int, LayerName],
+                      shorted: DisjointSets,
+                      resistances: Dict[Tuple[int, int], float]) -> List[klp.RNode]:
+        """
+        The nodes of a resistor network in the order of their layers, the ports by their indexes,
+        the internal nodes by their locations, nodes of the same location by their sets of shorted nodes:
+        by the locations of the set, then by the resistances to the other sets and their locations
+
+        NOTE: KLayout creates the nodes and elements in an order that can differ from run to run (the internal nodes
+              with KLayout 0.30.12, the elements with 0.30.14), and their object IDs are addresses.
+              The internal nodes are named after their index in this order,
+              and their names decide ties in the distribution of the capacitances (#286).
+              The nodes and elements of the result are numbered in this order, so that identical extractions
+              give the same IDs (#792)
+
+        :param shorted: the nodes that KLayout shorts, whose resistors can be at any of them (see shorted_nodes)
+        :param resistances: between the sets of shorted nodes (see resistances_between_shorted_nodes)
         """
         dbu = self.pex_context.dbu
 
@@ -1100,15 +1172,24 @@ class RExtractor:
             p2 = box.p2.to_itype(dbu)
             return layer_names[rn.layer()], str(rn.type()), -1, p1.x, p1.y, p2.x, p2.y
 
-        neighbors: Dict[int, List[Tuple[float, Tuple]]] = defaultdict(list)
-        for el, resistance in _conducting_elements(resistor_network):
-            neighbors[el.a().object_id()].append((resistance, location(el.b())))
-            neighbors[el.b().object_id()].append((resistance, location(el.a())))
+        nodes = list(resistor_network.each_node())
+        roots = {rn.object_id(): shorted.find(rn.object_id()) for rn in nodes}
+        locations = {rn.object_id(): location(rn) for rn in nodes}
+        locations_by_root: Dict[int, List[Tuple]] = defaultdict(list)
+        for object_id, root in roots.items():
+            locations_by_root[root].append(locations[object_id])
+        shorted_locations = {root: tuple(sorted(set_locations)) for root, set_locations in locations_by_root.items()}
 
-        keys = {rn.object_id(): (location(rn), sorted(neighbors[rn.object_id()]))
-                for rn in resistor_network.each_node()
-                if rn.type() == klp.RNodeType.Internal and rn.object_id() not in excluded_node_ids}
-        return {node_id: index for index, node_id in enumerate(sorted(keys, key=keys.get))}
+        # NOTE: the resistances at each set of shorted nodes, with the locations of the set at the other end
+        connections: Dict[int, List[Tuple[float, Tuple]]] = defaultdict(list)
+        for (root_a, root_b), resistance in resistances.items():
+            connections[root_a].append((resistance, shorted_locations[root_b]))
+            connections[root_b].append((resistance, shorted_locations[root_a]))
+
+        # NOTE: one per set, shared by its nodes, as a set can have many (e.g. the vias on a plate)
+        set_keys = {root: (set_locations, tuple(sorted(connections[root])))
+                    for root, set_locations in shorted_locations.items()}
+        return sorted(nodes, key=lambda rn: (locations[rn.object_id()], set_keys[roots[rn.object_id()]]))
 
     def extract(self, rex_request: pex_request_pb2.RExtractionRequest) -> pex_result_pb2.RExtractionResult:
         rex_result = pex_result_pb2.RExtractionResult()
@@ -1138,7 +1219,7 @@ class RExtractor:
             if computed_layer_info and computed_layer_info.layer_info.purpose in (LP.PURPOSE_NWELL, LP.PURPOSE_PWELL):
                 well_layer_ids.add(c.layer.id)
 
-        nets_with_point_contacts: Set[NetName] = set()
+        point_contact_layers_by_net: Dict[NetName, Set[LayerName]] = defaultdict(set)
         nets_with_isolated_wells: List[NetName] = []
         nets_with_cuts_along_conductors: List[NetName] = []
 
@@ -1215,7 +1296,14 @@ class RExtractor:
                                                                                 connected_shapes, sets_of_cuts,
                                                                                 layer_names, labels_outside)
 
-            pieces = self.network_pieces(resistor_network, node_id_ties)
+            shorted = self.shorted_nodes(resistor_network)
+            resistances = self.resistances_between_shorted_nodes(resistor_network, shorted)
+            ordered_nodes = self.ordered_nodes(resistor_network, node_layer_names, shorted, resistances)
+            node_order = {rn.object_id(): index for index, rn in enumerate(ordered_nodes)}
+
+            # NOTE: in the order of their nodes, as they are named after their index (see find_net_pieces)
+            pieces = sorted(self.network_pieces(resistor_network, node_id_ties),
+                            key=lambda piece: min(node_order[rn.object_id()] for rn in piece))
 
             # NOTE: LVS may join a well to its net other than by the contacts over its taps,
             #       e.g. by a label of the net on the well, so it's a piece of the network that joins nothing else.
@@ -1224,21 +1312,22 @@ class RExtractor:
             if isolated_well_node_ids:
                 nets_with_isolated_wells.append(result_network.net_name)
 
-            internal_node_indexes = self.internal_node_indexes(resistor_network, node_layer_names,
-                                                               isolated_well_node_ids)
+            retained_nodes = [rn for rn in ordered_nodes if rn.object_id() not in isolated_well_node_ids]
+            internal_node_indexes = {rn.object_id(): index for index, rn in
+                                     enumerate(rn for rn in retained_nodes if rn.type() == klp.RNodeType.Internal)}
 
-            for rn in resistor_network.each_node():
-                if rn.object_id() in isolated_well_node_ids:
-                    continue
+            # the node IDs of the result, by the object IDs of KLayout's nodes
+            node_ids: Dict[int, int] = {}
 
+            for rn in retained_nodes:
                 node_by_node_id: Dict[int, r_network_pb2.RNode] = {}
 
                 loc = rn.location()
                 layer_id = rn.layer()
                 canonical_layer_name = layer_names[layer_id]
 
-                r_node = result_network.nodes.add()
-                r_node.node_id = rn.object_id()
+                r_node = self.add_node(result_network)
+                node_ids[rn.object_id()] = r_node.node_id
                 r_node.node_name = self.node_name(rn, node_layer_names[layer_id],
                                                   internal_node_indexes.get(rn.object_id(), rn.port_index()))
                 r_node.node_kind = r_network_pb2.RNode.Kind.KIND_UNSPECIFIED  # TODO!
@@ -1326,35 +1415,35 @@ class RExtractor:
                 raise RExtractionTechError(f"Nodes of net {result_network.net_name} have the same name, "
                                            f"as layers of the same name have ports: {', '.join(duplicate_names)}")
 
-            for el, resistance in _conducting_elements(resistor_network):
-                if el.a().object_id() in isolated_well_node_ids:
-                    continue  # NOTE: and so is b, of the same piece
-                r_element = result_network.elements.add()
-                r_element.element_id = el.object_id()
-                r_element.node_a.node_id = el.a().object_id()
-                r_element.node_b.node_id = el.b().object_id()
-                r_element.resistance = resistance
+            # NOTE: by their nodes, rather than in the order KLayout creates them in (see ordered_nodes)
+            elements = self.resistances_between_nodes(shorted, resistances, node_ids)
+            for (node_id_a, node_id_b), resistance in sorted(elements.items()):
+                self.add_element(result_network, node_id_a, node_id_b, resistance)
 
             for node_id_a, node_id_b in node_id_ties:
                 if node_id_a in isolated_well_node_ids:
                     continue  # NOTE: and so is b, of the same piece
-                self.add_tie(result_network, node_id_a, node_id_b)
+                self.add_tie(result_network, node_ids[node_id_a], node_ids[node_id_b])
 
             node_ids_by_set: Dict[int, List[int]] = defaultdict(list)
             for key, cut_set in sets_of_cuts.items():
-                node_ids_by_set[cut_set].append(polygon_port_node_ids[key])
+                node_ids_by_set[cut_set].append(node_ids[polygon_port_node_ids[key]])
 
             nodes_within = self.add_nodes_within_markers(result_network, split, terminal_port_names, cut_port_names,
                                                          layer_names, vertex_port_pins, connected_shapes,
                                                          node_ids_by_set)
             if self.exclusions is not None:
-                self.find_net_pieces(result_network, pieces, nodes_within, split, regions, layer_names, wire_layer_ids,
-                                     well_layer_ids)
+                self.find_net_pieces(result_network, pieces, node_ids, nodes_within, split, regions, layer_names,
+                                     wire_layer_ids, well_layer_ids)
 
             retained = [piece for piece in pieces if piece[0].object_id() not in isolated_well_node_ids]
             if len(retained) > 1:
-                if self.point_contact_between_pieces(retained, regions, wire_layer_ids, self.pex_context.dbu):
-                    nets_with_point_contacts.add(result_network.net_name)
+                point_contact_layer_ids = self.point_contact_layer_ids(retained, regions, wire_layer_ids,
+                                                                       self.pex_context.dbu)
+                if point_contact_layer_ids:
+                    # NOTE: by name, as an ideal layer has the one of its conductor
+                    point_contact_layers_by_net[result_network.net_name].update(
+                        layer_names[layer_id] for layer_id in point_contact_layer_ids)
                 node_ids = self.substrate_joined_node_ids(result_network, regions, layer_names, well_layer_ids)
                 result_network.substrate_joined_node_ids.extend(sorted(node_ids))
 
@@ -1367,9 +1456,11 @@ class RExtractor:
                  "alone, with a short port for each model, as a port can't connect a model in parallel to it: " +
                  listed_names(sorted(nets_with_cuts_along_conductors)))
 
-        if nets_with_point_contacts:
-            warning("LVS joins conductor shapes that touch only at a point on " +
-                    ', '.join(f"'{name}'" for name in sorted(nets_with_point_contacts)) +
+        if point_contact_layers_by_net:
+            # NOTE: separated by semicolons, as a net name can have commas, e.g. of several labels
+            warning("LVS joins conductor shapes that touch only at a point: " +
+                    '; '.join(f"'{net_name}' on {', '.join(sorted(layers))}"
+                              for net_name, layers in sorted(point_contact_layers_by_net.items())) +
                     ". The extracted conductors provide no DC path between the pieces at those contacts. "
                     "Capacitances on a separate piece can be left floating.")
 
@@ -1382,15 +1473,31 @@ class RExtractor:
         return rex_result
 
     @staticmethod
-    def add_tie(network: r_network_pb2.RNetwork, node_id_a: int, node_id_b: int):
+    def add_node(network: r_network_pb2.RNetwork) -> r_network_pb2.RNode:
+        """
+        Adds a node, whose ID is its position in the network, from 1 (see ordered_nodes)
+        """
+        node = network.nodes.add()
+        node.node_id = len(network.nodes)
+        return node
+
+    @staticmethod
+    def add_element(network: r_network_pb2.RNetwork, node_id_a: int, node_id_b: int, resistance: float):
+        """
+        Adds an element, whose ID is its position in the network, from 1 (see ordered_nodes)
+        """
+        element = network.elements.add()
+        element.element_id = len(network.elements)
+        element.node_a.node_id = node_id_a
+        element.node_b.node_id = node_id_b
+        element.resistance = resistance
+
+    @classmethod
+    def add_tie(cls, network: r_network_pb2.RNetwork, node_id_a: int, node_id_b: int):
         """
         Adds an element without resistance, which makes the nodes one (see NetworkNodeNames.from_network)
         """
-        element = network.elements.add()
-        element.element_id = node_id_a
-        element.node_a.node_id = node_id_a
-        element.node_b.node_id = node_id_b
-        element.resistance = 0.0
+        cls.add_element(network, node_id_a, node_id_b, 0.0)
 
     @classmethod
     def add_nodes_within_markers(cls,
@@ -1407,23 +1514,17 @@ class RExtractor:
         the device terminals with their ports, and the pins that name no cut, which are ports for the model too,
         but those that are pins of the net outside the markers as well
 
-        NOTE: the extractor's node IDs are addresses, so these small ones are unique
-
         :param connected_shapes: of the shapes within the blocks, if there are such nodes
         :param node_ids_by_set: the ports by what is joined to them within the blocks (see ConnectedShapesWithin),
                                 to which these go too
         :return: the nodes
         """
         K = r_network_pb2.RNode.Kind
-        next_node_id = 1
         nodes: List[r_network_pb2.RNode] = []
 
         def add_node(kind: r_network_pb2.RNode.Kind, name: str, layer_id: int, box: kdb.Box) -> r_network_pb2.RNode:
-            nonlocal next_node_id
-            node = network.nodes.add()
+            node = cls.add_node(network)
             nodes.append(node)
-            node.node_id = next_node_id
-            next_node_id += 1
             node.node_name = name
             node.node_kind = kind
             node.layer_name = layer_names[layer_id]
@@ -1463,6 +1564,7 @@ class RExtractor:
     def find_net_pieces(self,
                         network: r_network_pb2.RNetwork,
                         pieces: List[List[klp.RNode]],
+                        node_ids: Dict[int, int],
                         nodes_within: List[r_network_pb2.RNode],
                         split: NetSplit,
                         regions: Dict[int, kdb.Region],
@@ -1472,6 +1574,9 @@ class RExtractor:
         """
         Finds the pieces of a net with ports at exclusion markers (see NetPiece), by the nodes of its network:
         what resistors join outside the markers, and what is within each marker, with the ports at its cuts
+
+        :param node_ids: the IDs of the network's nodes, by the object IDs of KLayout's nodes,
+                         but of those it leaves out
         """
         if not split.regions_within:
             return
@@ -1500,7 +1605,7 @@ class RExtractor:
             return name
 
         for index, piece in enumerate(pieces):
-            piece_nodes = [node_by_id[rn.object_id()] for rn in piece if rn.object_id() in node_by_id]
+            piece_nodes = [node_by_id[node_ids[rn.object_id()]] for rn in piece if rn.object_id() in node_ids]
             name = piece_name(f"{network.net_name}#piece{index}")
             region_by_layer: Dict[LayerName, kdb.Region] = {}
             for layer_id in sorted(wire_layer_ids & set(regions)):
@@ -1562,14 +1667,21 @@ class RExtractor:
         return list(pieces.values())
 
     @staticmethod
-    def point_contact_between_pieces(pieces: List[List[klp.RNode]], regions: Dict[int, kdb.Region],
-                                     conductor_layers: Set[int], dbu: float) -> bool:
-        """Whether sheets belonging to different resistive components meet at a single point."""
+    def point_contact_layer_ids(pieces: List[List[klp.RNode]], regions: Dict[int, kdb.Region],
+                                conductor_layers: Set[int], dbu: float) -> Set[int]:
+        """
+        :return: the conductor layers on which sheets of different pieces of the network meet at a single point,
+                 also through a chain of such contacts, of sheets without nodes in between
+        """
         index = RegionIndex()
+        layer_ids: Set[int] = set()
         for layer in conductor_layers.intersection(regions):
             metal = regions[layer]
             sheets = metal.merged(True, 0)
-            if sheets.count() == metal.merged(False, 0).count():
+            # NOTE: of maximum coherence, so the sheets that touch at a point are one polygon,
+            #       which LVS joins to one net
+            joined_sheets = metal.merged(False, 0)
+            if sheets.count() == joined_sheets.count():
                 continue
 
             # Use nodes on the actual network: another layer can connect two
@@ -1584,16 +1696,17 @@ class RExtractor:
                         if len(candidates) == 1:
                             owners[candidates[0]].add(component)
 
-            by_component: Dict[int, kdb.Region] = defaultdict(kdb.Region)
+            # NOTE: per joined sheet, as a sheet without nodes is of no piece, but LVS still joins
+            #       the sheets it touches at a point, e.g. in the middle of a chain of them
+            components_by_joined_sheet: Dict[kdb.Polygon, Set[int]] = defaultdict(set)
             for sheet, components in owners.items():
                 if len(components) == 1:
-                    by_component[next(iter(components))].insert(sheet)
-            previous = kdb.Region()
-            for group in by_component.values():
-                if not group.interacting(previous).is_empty():
-                    return True
-                previous.insert(group)
-        return False
+                    for joined_sheet in index.near(joined_sheets, sheet.bbox()).each():
+                        if joined_sheet.touches(sheet):
+                            components_by_joined_sheet[joined_sheet].update(components)
+            if any(len(components) > 1 for components in components_by_joined_sheet.values()):
+                layer_ids.add(layer)
+        return layer_ids
 
     @staticmethod
     def isolated_well_node_ids(pieces: List[List[klp.RNode]],
