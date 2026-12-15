@@ -1243,8 +1243,10 @@ class KpexCLI:
                     (args.command != 'extract' or
                      (args.run_fastcap or args.run_fastercap or args.run_2_5D) and args.from_result_path is None)
 
-        if hasattr(args, 'output_dir_path'):
-            result_files = KpexCLI.result_files(args, needs_lvs)
+        # NOTE: unknown with --from-result if the arguments fail before its result is read: then --out-result
+        #       stays unwritten, as it could be one of them (#804)
+        result_files = KpexCLI.result_files(args, needs_lvs) if hasattr(args, 'output_dir_path') else None
+        if result_files is not None:
             if not args.out_result_checked:
                 args.out_result_checked = not output_alias_problems(KpexCLI.out_result_file(args), result_files)
             for problem in output_alias_problems(KpexCLI.output_files(args), result_files):
@@ -1935,28 +1937,29 @@ class KpexCLI:
     @staticmethod
     def out_result_may_alias_run_files(args: argparse.Namespace) -> bool:
         """
-        :return: whether --out-result could name a file that validate_args knows only, as it lies below --out-dir,
-                 where the run directory and its results are, or the directory of --from-result, where the
-                 artifacts of that result are
+        :return: whether --out-result could name a file of the run that validate_args knows only: with
+                 --from-result, any artifact that its result names, else a file of a run directory, which lies
+                 below --out-dir (#804)
         """
         if args.out_result_path is None:
             return False
-        directories = [Path(args.output_dir_base_path)]
-        from_result_path = getattr(args, 'from_result_path', None)
-        if from_result_path is not None:
-            directories.append(Path(from_result_path).absolute().parent)
+        if getattr(args, 'from_result_path', None) is not None:
+            return True
         # NOTE: same_file, also for another spelling of an existing directory, e.g. its case on macOS
-        return any(same_file(parent, directory)
-                   for parent in Path(args.out_result_path).resolve().parents for directory in directories)
+        return any(same_file(parent, Path(args.output_dir_base_path))
+                   for parent in Path(args.out_result_path).resolve().parents)
 
     @classmethod
-    def result_files(cls, args: argparse.Namespace, needs_lvs: bool) -> List[Tuple[str, Path]]:
+    def result_files(cls, args: argparse.Namespace, needs_lvs: bool) -> Optional[List[Tuple[str, Path]]]:
         """
         :param needs_lvs: whether the run writes its LVS database, which its results refer to
         :return: the results of the run and the files they refer to, each described: with --from-result,
-                 the artifacts of that result, which the run reads; else the results that the run writes
+                 the artifacts of that result, which the run reads, unknown before it is read; else the results
+                 that the run writes
         """
-        if getattr(args, 'saved_result', None) is not None:
+        if getattr(args, 'from_result_path', None) is not None:
+            if args.saved_result is None:
+                return None
             result_dir = Path(args.from_result_path).parent
             return [(f'the artifact {artifact.path} of --from-result {args.from_result_path}',
                      result_dir / artifact.path) for artifact in input_artifacts(args.saved_result)]

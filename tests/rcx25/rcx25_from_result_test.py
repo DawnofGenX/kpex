@@ -487,15 +487,15 @@ def result_of_its_lvs(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return run.result_path
 
 
-# NOTE: the artifacts of the result are known once it is read, and --out-result is written before only outside
-#       the directory of the result. That write replaces the file of its name, so a hard link elsewhere keeps
-#       the artifact, as the netlist doesn't. A file beside the artifacts, which is none, is written
+# NOTE: the artifacts of the result are known once it is read, and --out-result is written only after, as it could
+#       name one. A hard link elsewhere is one of them, which its replacement would keep, as the netlist doesn't,
+#       but the checks don't tell how a file is written. A file beside the artifacts, which is none, is written
 @pytest.mark.parametrize('option,alias,code', [
     ('--out-netlist', 'same-path', 1),
     ('--out-netlist', 'hard-link', 1),
     ('--out-result', 'same-path', 1),
     ('--out-result', 'relative-path', 1),
-    ('--out-result', 'hard-link', 0),
+    ('--out-result', 'hard-link', 1),
     ('--out-result', 'beside', 0),
 ])
 def test_replay_preserves_artifact_of_the_result_when_output_aliases_it(tmp_path: Path, result_of_its_lvs: Path,
@@ -553,6 +553,22 @@ def test_retry_preserves_result_when_output_aliases_it(tmp_path: Path, option: s
         again = extract_again_with_its_lvs(tmp_path / 'again', first.result_path)
     else:
         again = extract_again(tmp_path / 'again', NFET, first.result_path, '--mode', 'RC')
+    assert again.code == 0, again.output
+
+
+def test_replay_rejected_before_reading_its_result_keeps_its_artifacts(tmp_path: Path, result_of_its_lvs: Path):
+    # NOTE: an argument error comes before the result is read (see the next test), so its artifacts are unknown,
+    #       and --out-result, which could be one of them, stays unwritten (#804)
+    shutil.copytree(result_of_its_lvs.parent, tmp_path / 'saved')
+    result = tmp_path / 'saved' / result_of_its_lvs.name
+    artifact = result.parent / 'nfet_li1.lvsdb.gz'
+    original = artifact.read_bytes()
+    run = extract_again_with_its_lvs(tmp_path / 'output', result, '--out-result', str(artifact),
+                                     '--cut-keep-net', 'D')
+    assert run.code == 1, run.output
+    assert '--cut-keep-net D needs --cut' in ' '.join(run.output.split()), run.output
+    assert artifact.read_bytes() == original
+    again = extract_again_with_its_lvs(tmp_path / 'again', result)
     assert again.code == 0, again.output
 
 
