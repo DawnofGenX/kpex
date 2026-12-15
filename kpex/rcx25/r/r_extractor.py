@@ -1255,8 +1255,17 @@ class RExtractor:
                         r_node.location.point.y = p.y
                     case klp.RNodeType.PolygonPort | klp.RNodeType.Internal:
                         r_node.location.kind = location_pb2.Location.Kind.LOCATION_KIND_BOX
-                        p1 = loc.p1.to_itype(self.pex_context.dbu)
-                        p2 = loc.p2.to_itype(self.pex_context.dbu)
+                        if rn.type() == klp.RNodeType.PolygonPort:
+                            # NOTE: at its polygon, the polygon port, rather than where KLayout locates the node:
+                            #       KLayout extends the location of the first port of a short by the internal
+                            #       nodes it joins to that port, and which port comes first can differ
+                            #       from run to run (e.g. KLayout 0.30.14), and so would the nodes
+                            #       the capacitances near it go to (#799)
+                            box = polygon_ports[rn.layer()][rn.port_index()].bbox()
+                            p1, p2 = box.p1, box.p2
+                        else:
+                            p1 = loc.p1.to_itype(self.pex_context.dbu)
+                            p2 = loc.p2.to_itype(self.pex_context.dbu)
                         r_node.location.box.lower_left.x = p1.x
                         r_node.location.box.lower_left.y = p1.y
                         r_node.location.box.upper_right.x = p2.x
