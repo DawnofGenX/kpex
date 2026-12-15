@@ -435,11 +435,27 @@ def test_result_as_json_writes_the_same_netlists(tmp_path: Path, plain_extractio
     assert_same_netlists(plain, again)
 
 
-def test_result_of_the_lvs_of_its_run_checks_its_lvs_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+def test_rerun_in_out_dir_spelled_with_parent_reference_is_written_again(tmp_path: Path):
+    # NOTE: `work/../out` names the run directory of `out` (#807). The rerun removes the result and snapshot of the
+    #       first run before it saves its own: a failure to reference its snapshot below the run directory lost both
+    (tmp_path / 'work').mkdir()
+    first = extract(tmp_path / 'out', NFET, '--mode', 'RC')
+    assert first.code == 0, first.output
+    rerun = extract(tmp_path / 'work' / '..' / 'out', NFET, '--mode', 'RC')
+    assert rerun.code == 0, rerun.output
+    assert rerun.result_path.resolve() == first.result_path.resolve()
+    assert_same_netlists(rerun, extract_again(tmp_path / 'again', NFET, rerun.result_path, '--mode', 'RC'))
+
+
+@pytest.mark.parametrize('out_dir', ['output', 'work/../output'])
+def test_result_of_the_lvs_of_its_run_checks_its_lvs_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                              out_dir: str):
     # The GDS mode: the result refers to the LVS database that the LVS of its run wrote, next to it,
     # whose SHA256 is checked, but not read, as the connectivity snapshot next to it replaces it.
     # Written again into the run directory, the result, the snapshot and that database stay as they are.
-    # Without LVS, the netlists are written again without the KLayout executable (as in CI)
+    # Without LVS, the netlists are written again without the KLayout executable (as in CI).
+    # Both artifacts are referenced below the run directory however --out-dir spells it (#807)
+    (tmp_path / 'work').mkdir()
     executable = tmp_path / 'tools' / 'klayout'
     executable.parent.mkdir()
     executable.touch()
@@ -450,7 +466,7 @@ def test_result_of_the_lvs_of_its_run_checks_its_lvs_database(tmp_path: Path, mo
         shutil.copyfile(NFET.lvsdb_path, lvsdb_path)
 
     arguments = ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'RC', '--gds', NFET.gds_path,
-                 '--cache-lvs', 'n', '--out-dir', str(tmp_path / 'output')]
+                 '--cache-lvs', 'n', '--out-dir', str(tmp_path / out_dir)]
     with mock.patch('kpex.kpex_cli.LVSRunner.run_klayout_lvs', side_effect=run_lvs):
         code, output = run_cli(cli.main, [*arguments, '--tool-version-checks', 'off'])
     direct = Run(cli, code, output)

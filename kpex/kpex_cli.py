@@ -1862,12 +1862,20 @@ class KpexCLI:
                     f'({", ".join(whiteboxed)}); use --blackbox y to keep their models and terminal coupling')
 
     @staticmethod
-    def kpex_2_5d_output_path(args: argparse.Namespace, name: str) -> str:
+    def run_directory(args: argparse.Namespace) -> Path:
+        """
+        :return: the absolute path of the run directory, without '..': the paths of its artifacts and the directory
+                 that a saved result references them from derive from it, so that they share its spelling
+        """
+        return Path(os.path.abspath(args.output_dir_path))
+
+    @classmethod
+    def kpex_2_5d_output_path(cls, args: argparse.Namespace, name: str) -> str:
         """
         :param name: e.g. 'netlist.spice'
         :return: the absolute path of an output of the 2.5D engine in the run directory
         """
-        return os.path.abspath(os.path.join(args.output_dir_path, f"{args.effective_cell_name}_k25d_pex_{name}"))
+        return str(cls.run_directory(args) / f"{args.effective_cell_name}_k25d_pex_{name}")
 
     @classmethod
     def kpex_2_5d_result_stem(cls, args: argparse.Namespace) -> str:
@@ -1899,7 +1907,7 @@ class KpexCLI:
         path = Path(self.connectivity_snapshot_stem(args) + args.pex_result_format.suffix)
         # NOTE: the digest of the bytes written, as the netlists derive from these: verify_rcx25_inputs rejects
         #       a file replaced after writing
-        reference = write_connectivity_snapshot(path.absolute(), Path(args.output_dir_path).absolute(), snapshot)
+        reference = write_connectivity_snapshot(path, self.run_directory(args), snapshot)
         info(f"Wrote connectivity snapshot to: {path}")
         self.run_result.add_file(FileKind.CONNECTIVITY_SNAPSHOT, str(path), engine=ExtractionEngine.K25D)
         args.rcx25_inputs.connectivity_snapshot.CopyFrom(reference)
@@ -2039,12 +2047,12 @@ class KpexCLI:
             args.saved_result = result
         return problems
 
-    @staticmethod
-    def run_lvs_database_path(args: argparse.Namespace) -> str:
+    @classmethod
+    def run_lvs_database_path(cls, args: argparse.Namespace) -> str:
         """
         :return: of the LVS database that the LVS of the run writes (input mode GDS)
         """
-        return os.path.join(args.output_dir_path, f"{args.effective_cell_name}.lvsdb.gz")
+        return str(cls.run_directory(args) / f"{args.effective_cell_name}.lvsdb.gz")
 
     @staticmethod
     def verify_rcx25_inputs(args: argparse.Namespace, inputs: ExtractionInputs, artifact_dir: Path):
@@ -2067,7 +2075,7 @@ class KpexCLI:
 
         :return: the result as saved
         """
-        self.verify_rcx25_inputs(args, args.rcx25_inputs, Path(args.output_dir_path))
+        self.verify_rcx25_inputs(args, args.rcx25_inputs, self.run_directory(args))
         cell_results, = extraction_results.cell_extraction_results.values()
         result = rcx25_pex_result(
             cell_name=pex_context.annotated_top_cell.name,
@@ -2477,7 +2485,7 @@ class KpexCLI:
                 self.run_result.add_file(FileKind.LVSDB, lvsdb_path)
                 if getattr(args, 'rcx25_inputs', None) is not None:
                     args.rcx25_inputs.lvs_database_artifact.CopyFrom(
-                        artifact_reference(Path(lvsdb_path).absolute(), Path(args.output_dir_path).absolute()))
+                        artifact_reference(Path(lvsdb_path), self.run_directory(args)))
                 lvsdb.read(lvsdb_path)
         return lvsdb
 
