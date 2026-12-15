@@ -371,39 +371,56 @@ def test_result_as_json_writes_the_same_netlists(tmp_path: Path, plain_extractio
     assert_same_netlists(plain, again)
 
 
-def test_result_of_the_lvs_of_its_run_reads_its_lvs_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    # The GDS mode: the result refers to the LVS database that the LVS of its run wrote, next to it.
-    # Written again into the run directory, the result and that database stay as they are.
-    # Without LVS, the netlists are written again without the KLayout executable (as in CI)
-    executable = tmp_path / 'tools' / 'klayout'
+def extract_with_its_lvs(out_dir: Path, *arguments: str) -> Run:
+    """
+    Extracts NFET in the GDS mode, whose result refers to the LVS database that the LVS of its run wrote,
+    next to it: a copy of that of the design, without the KLayout executable (as in CI)
+    """
+    executable = out_dir.with_name(out_dir.name + '-tools') / 'klayout'
     executable.parent.mkdir()
     executable.touch()
-    monkeypatch.setenv('KPEX_KLAYOUT_EXE', str(executable))
     cli = KpexCLI()
 
     def run_lvs(*, lvsdb_path: str, **kwargs):
         shutil.copyfile(NFET.lvsdb_path, lvsdb_path)
 
-    arguments = ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'RC', '--gds', NFET.gds_path,
-                 '--cache-lvs', 'n', '--out-dir', str(tmp_path / 'output')]
-    with mock.patch('kpex.kpex_cli.LVSRunner.run_klayout_lvs', side_effect=run_lvs):
-        code, output = run_cli(cli.main, [*arguments, '--tool-version-checks', 'off'])
-    direct = Run(cli, code, output)
-    assert code == 0, output
+    with mock.patch.dict(os.environ, {'KPEX_KLAYOUT_EXE': str(executable)}), \
+            mock.patch('kpex.kpex_cli.LVSRunner.run_klayout_lvs', side_effect=run_lvs):
+        code, output = run_cli(cli.main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'RC',
+                                          '--gds', NFET.gds_path, '--cache-lvs', 'n', '--out-dir', str(out_dir),
+                                          '--tool-version-checks', 'off', *arguments])
+    return Run(cli, code, output)
+
+
+def extract_again_with_its_lvs(out_dir: Path, result_path: Path, *arguments: str) -> Run:
+    """
+    Writes the netlists of a result of extract_with_its_lvs again, failing if it extracts or runs LVS,
+    without the KLayout executable
+    """
+    cli = KpexCLI()
+    with mock.patch.dict(os.environ, {'KPEX_KLAYOUT_EXE': '/nonexistent'}), \
+            mock.patch('kpex.kpex_cli.RCX25Extractor', side_effect=AssertionError('extracts')), \
+            mock.patch.object(KpexCLI, 'create_lvsdb', side_effect=AssertionError('runs LVS')):
+        code, output = run_cli(cli.main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'RC',
+                                          '--gds', NFET.gds_path, '--out-dir', str(out_dir),
+                                          '--from-result', str(result_path), *arguments])
+    return Run(cli, code, output)
+
+
+def test_result_of_the_lvs_of_its_run_reads_its_lvs_database(tmp_path: Path):
+    # The GDS mode: the result refers to the LVS database that the LVS of its run wrote, next to it.
+    # Written again into the run directory, the result and that database stay as they are
+    direct = extract_with_its_lvs(tmp_path / 'output')
+    assert direct.code == 0, direct.output
     lvs_database = direct.result_path.parent / 'nfet_li1.lvsdb.gz'
     saved = direct.result_path.read_bytes(), lvs_database.read_bytes()
     written = {key: text_without_date(path) for key, path in direct.written().items()}
 
-    monkeypatch.setenv('KPEX_KLAYOUT_EXE', '/nonexistent')
-    again_cli = KpexCLI()
-    with mock.patch('kpex.kpex_cli.RCX25Extractor', side_effect=AssertionError('extracts')), \
-            mock.patch.object(KpexCLI, 'create_lvsdb', side_effect=AssertionError('runs LVS')):
-        code, output = run_cli(again_cli.main, [*arguments, '--from-result', str(direct.result_path)])
-    again = Run(again_cli, code, output)
-    assert code == 0, output
+    again = extract_again_with_its_lvs(tmp_path / 'output', direct.result_path)
+    assert again.code == 0, again.output
     assert {key: text_without_date(path) for key, path in again.written().items()} == written
     assert (direct.result_path.read_bytes(), lvs_database.read_bytes()) == saved
-    assert again_cli.run_result.inputs['pex_result'] == str(direct.result_path)
+    assert again.cli.run_result.inputs['pex_result'] == str(direct.result_path)
 
     # Its LVS database is an artifact of the result, not an input: --lvsdb, even with that database, is another run
     output = rejected(tmp_path, direct.result_path, '--mode', 'RC', '--gds', NFET.gds_path,
@@ -440,19 +457,85 @@ def test_options_that_extract_are_a_usage_error(tmp_path: Path, arguments: Seque
     assert not (tmp_path / name).exists()
 
 
+# NOTE: the inputs on the command line are checked before the first write, to --out-result, before the result is read.
+#       A copy of the LVS database, which the replay would overwrite otherwise
 @pytest.mark.parametrize('option', ['--out-result', '--out-netlist', '--out_spice'])
 @pytest.mark.parametrize('alias', [False, True], ids=['same-path', 'hard-link'])
-def test_replay_preserves_input_when_output_aliases_it(tmp_path: Path, nfet_result: Path, option: str, alias: bool):
-    source = tmp_path / 'saved.pb'
-    original = nfet_result.read_bytes()
-    source.write_bytes(original)
+@pytest.mark.parametrize('input_option', ['--from-result', '--lvsdb'])
+def test_replay_preserves_input_when_output_aliases_it(tmp_path: Path, nfet_result: Path, input_option: str,
+                                                       option: str, alias: bool):
+    result, lvs_database = tmp_path / 'saved.pb', tmp_path / 'nfet_li1.lvsdb.gz'
+    shutil.copyfile(nfet_result, result)
+    shutil.copyfile(NFET.lvsdb_path, lvs_database)
+    source = result if input_option == '--from-result' else lvs_database
+    original = source.read_bytes()
     destination = tmp_path / 'other' if alias else source
     if alias:
         os.link(source, destination)
-    run = extract_again(tmp_path / 'output', NFET, source, '--mode', 'RC', option, str(destination))
+    run = extract_again(tmp_path / 'output', NFET, result, '--mode', 'RC', option, str(destination),
+                        lvsdb_path=str(lvs_database))
     assert run.code == ExitCode.USAGE, run.output
-    assert option in run.output and '--from-result' in run.output
+    assert f'{option} {destination} would overwrite {input_option} {source}' in ' '.join(run.output.split())
     assert source.read_bytes() == destination.read_bytes() == original
+
+
+@pytest.fixture(scope='module')
+def result_of_its_lvs(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    run = extract_with_its_lvs(tmp_path_factory.mktemp('its-lvs') / 'output')
+    assert run.code == 0, run.output
+    return run.result_path
+
+
+# NOTE: the artifacts of the result are known once it is read, after --out-result was written first. That write
+#       replaces the file of its name, which can be an artifact only in the directory of the result, where kpex
+#       finds them before. A hard link elsewhere, which it replaces, keeps the artifact, as the netlist doesn't
+@pytest.mark.parametrize('option,alias,code', [
+    ('--out-netlist', 'same-path', 1),
+    ('--out-netlist', 'hard-link', 1),
+    ('--out-result', 'same-path', ExitCode.USAGE),
+    ('--out-result', 'relative-path', ExitCode.USAGE),
+    ('--out-result', 'hard-link', 0),
+])
+def test_replay_preserves_artifact_of_the_result_when_output_aliases_it(tmp_path: Path, result_of_its_lvs: Path,
+                                                                        monkeypatch: pytest.MonkeyPatch,
+                                                                        option: str, alias: str, code: int):
+    shutil.copytree(result_of_its_lvs.parent, tmp_path / 'saved')
+    result = tmp_path / 'saved' / result_of_its_lvs.name
+    if alias == 'relative-path':
+        monkeypatch.chdir(tmp_path)
+        result = result.relative_to(tmp_path)
+    artifact = result.parent / 'nfet_li1.lvsdb.gz'
+    original = artifact.read_bytes()
+    destination = tmp_path / 'other' if alias == 'hard-link' else artifact
+    if alias == 'hard-link':
+        os.link(artifact, destination)
+    run = extract_again_with_its_lvs(tmp_path / 'output', result, option, str(destination))
+    assert run.code == code, run.output
+    rejection = f'{option} {destination} would overwrite the artifact nfet_li1.lvsdb.gz of --from-result {result}'
+    assert (rejection in ' '.join(run.output.split())) == (code != 0), run.output
+    assert artifact.read_bytes() == original
+    again = extract_again_with_its_lvs(tmp_path / 'again', result)
+    assert again.code == 0, again.output
+
+
+# NOTE: the result that the run saves, and in the GDS mode the LVS database that it refers to (#804).
+#       Neither is known before the run directory, so --out-result was written before
+@pytest.mark.parametrize('option', ['--out-result', '--out-netlist'])
+@pytest.mark.parametrize('saved', ['result', 'lvs-database'])
+def test_extraction_rejects_output_that_aliases_its_result(tmp_path: Path, option: str, saved: str):
+    run_dir = tmp_path / 'output' / 'nfet_li1__nfet_li1'
+    if saved == 'result':
+        destination = run_dir / 'nfet_li1_k25d_pex_result.pb.json'
+        description = f'the 2.5D extraction result {destination} of the run'
+        run = extract(tmp_path / 'output', NFET, '--mode', 'RC', '--pex-result-format', 'json',
+                      option, str(destination))
+    else:
+        destination = run_dir / 'nfet_li1.lvsdb.gz'
+        description = f'the LVS database {destination} of the run'
+        run = extract_with_its_lvs(tmp_path / 'output', option, str(destination))
+    assert run.code == 1, run.output
+    assert f'{option} {destination} would overwrite {description}' in ' '.join(run.output.split()), run.output
+    assert not run.written() and not any(f.kind == FileKind.PEX_RESULT for f in run.cli.run_result.files), run.output
 
 
 def test_other_arguments_are_checked_before_the_result_is_read(tmp_path: Path):

@@ -33,7 +33,9 @@ import math
 from pathlib import Path
 from typing import Collection, Dict, Final, Iterable, List, Optional, Set, TYPE_CHECKING
 
-from .artifacts import ArtifactError, ProtobufEncoding, is_sha256_digest, read_message, verify_artifacts, write_message
+from .artifacts import (
+    ArtifactError, ProtobufEncoding, artifact_path, is_sha256_digest, read_message, verify_artifacts, write_message,
+)
 
 if TYPE_CHECKING:
     from kpex_protobuf.kpex.r.r_network_pb2 import RNetwork
@@ -206,7 +208,7 @@ def _validated_rcx25_artifacts(result: PEXResult) -> List[ArtifactReference]:
         raise ValueError(f'a result of mode {mode} needs its capacitances')
     else:
         _validate_analytical_capacitances(cell.c_result.analytical_result, node_ids_by_net)
-    return _validated_input_artifacts(result)
+    return input_artifacts(result)
 
 
 def _validated_networks(networks: Iterable[RNetwork]) -> Dict[str, Set[int]]:
@@ -283,9 +285,28 @@ def _validate_analytical_capacitances(capacitances: AnalyticalCapacitanceResult,
                              f"{capacitance.capacitance} F, not a finite value ≥ 0")
 
 
-def _validated_input_artifacts(result: PEXResult) -> List[ArtifactReference]:
+def input_artifact_paths(path: Path) -> List[Path]:
     """
-    :return: the artifacts among the inputs: the LVS database, if the extraction run wrote it
+    :param path: of a result of the 2.5D engine
+    :return: the artifacts among its inputs (see input_artifacts), without verifying them or the rest of the result,
+             e.g. to keep a run from overwriting them before it reads the result
+    :raise ArtifactError: for a result that is unreadable or whose inputs are invalid
+    """
+    from kpex_protobuf.kpex.result.pex_result_pb2 import PEXResult
+    encoding = ProtobufEncoding.of_path(path)
+    result = read_message(path, PEXResult(), max_bytes=pex_result_max_bytes(encoding), encoding=encoding)
+    try:
+        artifacts = input_artifacts(result)
+    except ValueError as exc:
+        raise ArtifactError(f"Invalid extraction result '{path}': {exc}") from exc
+    return [artifact_path(path.parent, artifact.path, required=False) for artifact in artifacts]
+
+
+def input_artifacts(result: PEXResult) -> List[ArtifactReference]:
+    """
+    :param result: of the 2.5D engine
+    :return: the artifacts among its inputs: the LVS database, if the extraction run wrote it
+    :raise ValueError: for invalid inputs
     """
     if not result.HasField('inputs'):
         raise ValueError('the inputs it derives from are missing')

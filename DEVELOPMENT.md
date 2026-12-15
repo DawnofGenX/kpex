@@ -254,6 +254,17 @@ To quickly run a PEX example with the KPEX/2.5D and KPEX/FasterCap engines:
 > The older flat form without a subcommand (`./kpex.sh --pdk sky130A --gds …`) still
 > works and is treated as `kpex extract …`, but it warns and will be removed.
 
+The output options `--out-result`, `--out-netlist`, `--out-file` and `--out-scene` name files of
+their own. Before the run overwrites it, kpex rejects an option that names, also by another path or
+as a hard link:
+- a file that the run reads, e.g. `--lvsdb` or `--from-result`
+- another output option
+- a result that the run saves, or its LVS database
+- a file that the result of `--from-result` refers to
+
+It exits with code 2 for the files of the command line, and with 1 for the others, which it knows
+only from the saved result or the run directory.
+
 ### Preparing calibration patterns
 
 `kpex calibrate prepare` creates finite 3D test patterns from the same physical stack

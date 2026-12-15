@@ -22,13 +22,14 @@
 # --------------------------------------------------------------------------------
 #
 
+import os
 from pathlib import Path
 from unittest.mock import patch
 
 import allure
 import pytest
 
-from kpex.common.path_validation import same_file, validate_files
+from kpex.common.path_validation import output_alias_problems, same_file, validate_files
 
 
 @allure.parent_suite('Unit Tests')
@@ -45,6 +46,34 @@ class TestFileValidation:
         saved.write_bytes(b'capacitance')
         copy.write_bytes(saved.read_bytes())
         assert not same_file(saved, copy)
+
+    # NOTE: a run writes an output under any name of the file, also one that differs from the name of
+    #       the protected file, e.g. as a hard link
+    @pytest.mark.parametrize('alias', ['same-path', 'other-spelling', 'hard-link'])
+    def test_output_that_aliases_a_protected_file_is_a_problem(self, tmp_path: Path, alias: str):
+        protected = tmp_path / 'design.lvsdb.gz'
+        protected.write_bytes(b'LVS database')
+        output = {'same-path': protected,
+                  'other-spelling': tmp_path / 'sub' / '..' / protected.name,
+                  'hard-link': tmp_path / 'netlist.spice'}[alias]
+        if alias == 'hard-link':
+            os.link(protected, output)
+        assert output_alias_problems([('--out-netlist', output)], [(f'--lvsdb {protected}', protected)]) == \
+               [f'--out-netlist {output} would overwrite --lvsdb {protected}']
+
+    def test_outputs_that_alias_each_other_are_a_problem(self, tmp_path: Path):
+        # Neither exists yet: each would overwrite the other
+        first, second = tmp_path / 'run.json', tmp_path / 'sub' / '..' / 'run.json'
+        assert output_alias_problems([('--out-result', first), ('--out-netlist', second)], []) == \
+               [f'--out-netlist {second} would overwrite --out-result {first}']
+
+    def test_distinct_files_are_no_problem(self, tmp_path: Path):
+        # The same contents, of a copy, are another file
+        protected, copy = tmp_path / 'design.lvsdb.gz', tmp_path / 'copy.lvsdb.gz'
+        protected.write_bytes(b'LVS database')
+        copy.write_bytes(protected.read_bytes())
+        assert output_alias_problems([('--out-result', tmp_path / 'run.json'), ('--out-netlist', copy)],
+                                     [(f'--lvsdb {protected}', protected)]) == []
 
     def test_mixed_paths_report_all_failures_and_keep_working_files(self, tmp_path: Path):
         first = tmp_path / 'first.bin'

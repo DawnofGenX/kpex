@@ -34,6 +34,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 from typing import *
 from unittest import mock
@@ -909,6 +910,52 @@ def test_out_result_that_cannot_be_written_fails_before_the_run(tmp_path):
     assert code == ExitCode.USAGE, output
     assert f"Can't write the result file to: {out_result_path}: " in output
     assert not (tmp_path / 'out').exists()  # NOTE: before the run, which writes its logs into --out-dir
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+def test_outputs_that_alias_each_other_are_a_usage_error(tmp_path):
+    # NOTE: --out-result is written first, and then at each stage, over the netlist
+    out_result_path = tmp_path / 'run.json'
+    netlist_path = tmp_path / 'sub' / '..' / 'run.json'
+    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D',
+                                            '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
+                                            '--out-dir', str(tmp_path / 'out'), '--out-result', str(out_result_path),
+                                            '--out-netlist', str(netlist_path)])
+    assert code == ExitCode.USAGE, output
+    assert f"--out-netlist {netlist_path} would overwrite --out-result {out_result_path}" in ' '.join(output.split())
+    assert not out_result_path.exists() and not (tmp_path / 'out').exists()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "FasterCap")
+def test_output_that_aliases_the_fastercap_result_is_rejected(tmp_path):
+    # NOTE: rejected before FasterCap runs, which needs no executable then (#804)
+    destination = tmp_path / 'nfet_li1__nfet_li1' / 'nfet_li1_FasterCap_Result.pb.json'
+    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--fastercap',
+                                            '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
+                                            '--out-dir', str(tmp_path), '--pex-result-format', 'json',
+                                            '--out-netlist', str(destination)])
+    assert code == 1, output
+    assert (f"--out-netlist {destination} would overwrite the FasterCap result {destination} of the run"
+            in ' '.join(output.split()))
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "PEX25D")
+@pytest.mark.parametrize('option', ['--out-file', '--out-scene'])
+def test_pex25d_output_that_aliases_its_lvs_database_is_a_usage_error(option: str, tmp_path):
+    # A hard link to a copy of the LVS database, which pex25d would overwrite otherwise
+    lvs_database = tmp_path / 'nfet_li1.lvsdb.gz'
+    shutil.copyfile(lvsdb_fixture_path('sky130A', NFET_GDS_PATH), lvs_database)
+    destination = tmp_path / ('nfet_li1.pex25d' if option == '--out-file' else 'nfet_li1.pex25d.scene.pb')
+    os.link(lvs_database, destination)
+    original = lvs_database.read_bytes()
+    code, output = run_cli(KpexCLI().main, ['kpex', 'pex25d', '--pdk', 'sky130A', '--lvsdb', str(lvs_database),
+                                            '--out-dir', str(tmp_path / 'out'), option, str(destination)])
+    assert code == ExitCode.USAGE, output
+    assert f"{option} {destination} would overwrite --lvsdb {lvs_database}" in ' '.join(output.split())
+    assert lvs_database.read_bytes() == original
 
 
 @allure.parent_suite("Unit Tests")

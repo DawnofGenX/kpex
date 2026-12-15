@@ -40,7 +40,7 @@ from google.protobuf.internal.containers import RepeatedCompositeFieldContainer
 import pytest
 
 from kpex.common.artifacts import ArtifactError, ProtobufEncoding
-from kpex.common.pex_result import read_pex_result
+from kpex.common.pex_result import input_artifact_paths, read_pex_result
 from kpex.rcx25.extraction_result import FEMTOFARADS_PER_FARAD, node_name_of, node_names_by_network, \
     rcx25_result_summary
 from kpex.rcx25.extraction_results import NetCoupleKey
@@ -265,6 +265,23 @@ def test_missing_lvs_database_is_rejected(saved: SavedRCX25Result):
     saved.lvs_database.unlink()
     with pytest.raises(ArtifactError, match='missing or is not a regular file'):
         read_pex_result(saved.path)
+
+
+# NOTE: a run looks them up to protect them before it reads the result (#804): a changed or missing one too,
+#       which reading it rejects then
+@pytest.mark.parametrize('change', ['none', 'changed', 'missing'])
+def test_input_artifacts_are_found_before_reading_the_result(saved: SavedRCX25Result, change: str):
+    if change == 'changed':
+        saved.lvs_database.write_bytes(b'LVS database of another run')
+    elif change == 'missing':
+        saved.lvs_database.unlink()
+    assert input_artifact_paths(saved.path) == [saved.lvs_database]
+
+
+def test_input_artifact_outside_the_directory_of_the_result_is_rejected(saved: SavedRCX25Result):
+    rewrite_result(saved.path, lambda result: setattr(result.inputs.lvs_database_artifact, 'path', '../x.lvsdb.gz'))
+    with pytest.raises(ArtifactError, match="Invalid relative artifact path '../x.lvsdb.gz'"):
+        input_artifact_paths(saved.path)
 
 
 @pytest.mark.skipif(os.name == 'nt', reason='creating symlinks needs a privilege on Windows')
