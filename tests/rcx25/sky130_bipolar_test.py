@@ -48,7 +48,7 @@ from kpex.pdk_config import PDK
 from tests.common.lvsdb_fixtures import lvsdb_fixture_path
 from tests.common.ngspice import ngspice_operating_point, requires_ngspice
 from tests.common.pdk_test_config import PDKName, PDKTestConfig
-from tests.rcx25.rcx25_test_helpers import RCX25Extraction, effective_resistance, netlist_path_of
+from tests.rcx25.rcx25_test_helpers import RCX25Extraction, effective_resistance, netlist_path_of, resistances_of
 
 PDK_CONFIG = PDKTestConfig(PDKName.SKY130A)
 MODELS = ('npn_05v5_W1p00L1p00', 'npn_05v5_W1p00L2p00', 'npn_11v0_W1p00L1p00',
@@ -152,16 +152,6 @@ def extract_netlist(cell_name: str, mode: PEXMode) -> Tuple[Path, SpiceSubcircui
     path = Path(netlist_path_of(cli))
     circuit, = SpiceReader().read(path).subcircuits
     return path, circuit
-
-
-def resistances_of(circuit: SpiceSubcircuit) -> Dict[FrozenSet[str], float]:
-    conductances: Dict[FrozenSet[str], float] = {}
-    for element in circuit.elements:
-        if element.kind == 'R':
-            assert isinstance(element.value, float)
-            nodes = frozenset(element.nodes)
-            conductances[nodes] = conductances.get(nodes, 0.0) + 1.0 / element.value
-    return {nodes: 1.0 / value for nodes, value in conductances.items()}
 
 
 @pytest.mark.parametrize('cell_name', CELLS)
