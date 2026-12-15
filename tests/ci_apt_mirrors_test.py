@@ -22,8 +22,16 @@
 # --------------------------------------------------------------------------------
 #
 
+from functools import partial
+import hashlib
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import os
 from pathlib import Path
 import runpy
+import shutil
+import socket
+import subprocess
+import threading
 
 import pytest
 
@@ -116,7 +124,7 @@ def test_missing_mirror_list_fails_without_configuration(apt_dir: Path):
 def test_downloads_are_bounded_and_update_errors_fail(apt_dir: Path):
     configure_apt(apt_dir)
     config = (apt_dir / "apt.conf.d/zzz-kpex-network").read_text(encoding="utf-8")
-    assert 'Acquire::Retries "2";' in config
+    assert 'Acquire::Retries "0";' in config
     assert 'Acquire::http::Timeout "20";' in config
     assert 'Acquire::https::Timeout "20";' in config
     assert 'APT::Update::Error-Mode "any";' in config
@@ -269,7 +277,7 @@ def test_native_apt_accepts_generated_sources_and_effective_limits(apt_dir: Path
     env = {**os.environ, "APT_CONFIG": str(bootstrap)}
     configuration = subprocess.run(["apt-config", "dump"], env=env, capture_output=True, text=True, encoding="utf-8")
     assert configuration.returncode == 0, configuration.stderr
-    for expected in ['Acquire::Retries "2";', 'Acquire::http::Timeout "20";',
+    for expected in ['Acquire::Retries "0";', 'Acquire::http::Timeout "20";',
                      'Acquire::https::Timeout "20";', 'APT::Update::Error-Mode "any";']:
         assert expected in configuration.stdout
     result = subprocess.run(["apt-get", "--print-uris", "update"], env=env,
@@ -278,3 +286,104 @@ def test_native_apt_accepts_generated_sources_and_effective_limits(apt_dir: Path
     assert "mirror+file:" in result.stdout
     assert "noble/InRelease" in result.stdout
     assert "noble-security/InRelease" in result.stdout
+
+
+class _QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, format: str, *args):
+        pass
+
+
+def _signed_archive(archive: Path, gnupg: Path) -> Path:
+    """
+    Writes an archive, which a mirror serves, signed by a new key, as APT requires: two suites with two components,
+    each with a package index and its translations, by hash, as the Ubuntu archive has them
+
+    :param gnupg: the home directory of the key, whose agent the caller ends
+    :return: the keyring that verifies the archive
+    """
+    gnupg.mkdir(mode=0o700)
+    gpg = ["gpg", "--batch", "--homedir", str(gnupg), "--pinentry-mode", "loopback", "--passphrase", ""]
+
+    def run_gpg(*arguments: str):
+        signing = subprocess.run([*gpg, *arguments], capture_output=True, text=True, encoding="utf-8",
+                                 errors="replace")
+        assert signing.returncode == 0, signing.stderr
+
+    run_gpg("--quick-gen-key", "KPEX test archive", "ed25519", "sign", "never")
+    for suite in ("noble", "noble-updates"):
+        dists = archive / "dists" / suite
+        listed = []
+        for component in ("main", "universe"):
+            for index, contents in ((f"{component}/binary-amd64/Packages",
+                                     f"Package: kpex-{component}\nVersion: 1.0\nArchitecture: amd64\n"
+                                     f"Filename: pool/kpex-{component}.deb\nSize: 1\nSHA256: {'0' * 64}\n"
+                                     f"Description: test\n"),
+                                    (f"{component}/i18n/Translation-en",
+                                     f"Package: kpex-{component}\nDescription-en: test\n")):
+                data = contents.encode("utf-8")
+                digest = hashlib.sha256(data).hexdigest()
+                path = dists / index
+                (path.parent / "by-hash/SHA256").mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+                (path.parent / "by-hash/SHA256" / digest).write_bytes(data)
+                listed.append(f" {digest} {len(data)} {index}\n")
+        (dists / "Release").write_text(f"Suite: {suite}\nCodename: noble\nArchitectures: amd64\n"
+                                       "Components: main universe\nAcquire-By-Hash: yes\nSHA256:\n" + "".join(listed),
+                                       encoding="utf-8")
+        run_gpg("--clearsign", "--output", str(dists / "InRelease"), str(dists / "Release"))
+    keyring = gnupg.parent / "archive-keyring.gpg"
+    run_gpg("--output", str(keyring), "--export")
+    return keyring
+
+
+def _refusing_mirror() -> str:
+    """
+    :return: a mirror that refuses connections, as one that is down does: on another host than the mirror that
+             works, as APT doesn't connect again to a host that refused a connection
+    """
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.2", 0))
+        return f"http://127.0.0.2:{probe.getsockname()[1]}/ubuntu/"
+
+
+def test_update_moves_on_from_a_mirror_that_cannot_be_reached(apt_dir: Path, tmp_path: Path):
+    # NOTE: with the network settings that configure_apt writes, a mirror that refuses connections before one that
+    #       serves the files: APT's retries kept the mirror transport from moving on, and apt-get waited (#808)
+    if not shutil.which("apt-get") or not shutil.which("gpg"):
+        pytest.skip("APT and GnuPG are available on Linux runners")
+    configure_apt(apt_dir)
+    gnupg = tmp_path / "gnupg"
+    server = None
+    try:
+        keyring = _signed_archive(tmp_path / "archive", gnupg)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), partial(_QuietHandler, directory=str(tmp_path / "archive")))
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        (apt_dir / "apt-mirrors.txt").write_text(
+            f"{_refusing_mirror()}\tpriority:0\n"
+            f"http://127.0.0.1:{server.server_address[1]}/\tpriority:0\n", encoding="utf-8")
+        (apt_dir / "sources.list.d/ubuntu.sources").write_text(
+            f"Types: deb\nURIs: mirror+file:{apt_dir}/apt-mirrors.txt\nSuites: noble noble-updates\n"
+            f"Components: main universe\nArchitectures: amd64\nSigned-By: {keyring}\n", encoding="utf-8")
+        # NOTE: as root, APT downloads as its own user, which can't write to this test's directory
+        bootstrap = apt_dir / "bootstrap.conf"
+        bootstrap.write_text(f'Dir::Etc "{apt_dir}";\nDir::State "{apt_dir}/state";\n'
+                             f'Dir::State::status "/dev/null";\nDir::Cache "{apt_dir}/cache";\n'
+                             'Debug::NoLocking "true";\nAcquire::Languages "en";\nAPT::Sandbox::User "root";\n',
+                             encoding="utf-8")
+        (apt_dir / "state/lists/partial").mkdir(parents=True)
+        try:
+            result = subprocess.run(["apt-get", "update"], env={**os.environ, "APT_CONFIG": str(bootstrap)},
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
+        except subprocess.TimeoutExpired as exc:
+            output = b"".join(part for part in (exc.stdout, exc.stderr) if isinstance(part, bytes))
+            pytest.fail(f"apt-get update did not end within {exc.timeout} s:\n"
+                        f"{output.decode('utf-8', errors='replace')}")
+    finally:
+        if server is not None:
+            server.shutdown()
+            server.server_close()
+        if shutil.which("gpgconf"):
+            subprocess.run(["gpgconf", "--homedir", str(gnupg), "--kill", "gpg-agent"], capture_output=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    indexes = [path.name for path in (apt_dir / "state/lists").iterdir() if path.name.endswith("_Packages")]
+    assert len(indexes) == 4, result.stdout + result.stderr

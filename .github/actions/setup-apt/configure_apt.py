@@ -38,7 +38,10 @@ INDEPENDENT_MIRRORS = (
     "https://mirrors.mit.edu/ubuntu/",
 )
 APT_CONFIG_NAME = "zzz-kpex-network"
-APT_CONFIG = """Acquire::Retries "2";
+# No retries: after a retry of a download from a mirror that can't be reached, the mirror
+# transport doesn't move on to the next mirror, and apt-get waits until it is killed (#808).
+# The other mirrors take the place of the retries, but sources without mirrors (PPAs) lose them.
+APT_CONFIG = """Acquire::Retries "0";
 Acquire::http::Timeout "20";
 Acquire::https::Timeout "20";
 APT::Update::Error-Mode "any";

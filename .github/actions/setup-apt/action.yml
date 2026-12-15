@@ -23,7 +23,7 @@
 #
 
 name: Configure Ubuntu package downloads
-description: Add independent mirrors and bound APT network retries
+description: Add independent mirrors and bound APT network timeouts
 runs:
   using: composite
   steps:
