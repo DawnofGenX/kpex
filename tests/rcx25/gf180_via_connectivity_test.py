@@ -41,6 +41,9 @@ from tests.rcx25.rcx25_test_helpers import RCX25Extraction, effective_resistance
     # The same lead crosses FuseTop before its Via4, or reaches T on Metal5 without an ordinary Via4.
     ('tm11k_lead_over_mim', 'tm11k', 'B', True),
     ('tm11k_to_mim_top', 'tm11k', 'T', True),
+    # On a five-metal stack, Via2 lies below both MIM plates. Via3 reaches the Metal4 bottom plate.
+    ('r_rm3_via2_under_mim', 'rm3', 'B', False),
+    ('r_rm3_via3_under_mim', 'rm3', 'B', False),
 ])
 def test_metal_resistor_via_connects_to_pin(cell: str, model: str, pin: str, has_bottom_pin: bool, mode: PEXMode):
     extraction = RCX25Extraction(PDKTestConfig(PDKName.GF180MCUD), mode, blackbox=False)
