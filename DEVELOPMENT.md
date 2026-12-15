@@ -759,8 +759,8 @@ thus applies to saved results too. The extraction computes capacitances in femto
 a saved capacitance differs from them by at most one unit in the last place.
 A rerun removes the result of an earlier run in either encoding.
 
-The node IDs of the resistor networks are those of the extraction, which differ from run to run:
-two extractions of the same inputs give the same netlists, but not the same result bytes.
+Two extractions of the same inputs save the same connectivity snapshot and the same result,
+with the same node IDs, but for resistances, which can differ in the last place.
 
 `kpex extract --2.5D --from-result PATH` writes the netlists of a result again (see the README).
 Before it reads the layout, it compares the result with the run:
