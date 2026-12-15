@@ -125,7 +125,9 @@ def _run(root: Path, env: Dict[str, str], *args: str, success: bool = True) -> s
 
 
 @HOST
-def test_dispatch_pilot_parallel_lanes_and_return_archive(tmp_path: Path, host: Dict[str, str]):
+@pytest.mark.parametrize('version', ['1', '2'])
+def test_dispatch_pilot_parallel_lanes_and_return_archive(tmp_path: Path, host: Dict[str, str], version: str):
+    host['VERSION'] = version
     _run(tmp_path, host, 'build')
     _run(tmp_path, host, 'run', '--workers', '2')
     commands = (tmp_path / 'docker.log').read_text(encoding='utf-8').splitlines()
@@ -133,7 +135,11 @@ def test_dispatch_pilot_parallel_lanes_and_return_archive(tmp_path: Path, host: 
     assert commands[0].endswith(' preflight')
     assert commands[1].endswith(' solve c0001-r02')
     assert commands[-1].endswith(' analyze')
-    assert all('--memory 5g --memory-swap 5g --memory-swappiness 0' in line for line in commands)
+    # Check Docker options before the image for every guarded stage, including the pilot.
+    options = [line.partition(' sha256:')[0] for line in commands]
+    assert all('--cgroupns=private' in flags.split() for flags in options)
+    assert all('--memory 5g --memory-swap 5g' in flags for flags in options)
+    assert all(('--memory-swappiness 0' in flags) == (version == '1') for flags in options)
     # Sibling hardware threads 0 and 1 belong to the same core.
     assert sorted((line.split('--cpuset-cpus ')[1][0], line.split()[-1]) for line in commands[2:4]) == [
         ('0', 'c0001-r01'), ('2', 'c0002-r02')]

@@ -44,6 +44,13 @@ in parallel, starting each geometry with its coarsest mesh. Each task has a
 network-disabled container with one CPU, `jobs=1` and `threads_per_job=1`.
 Fewer geometries than workers leave some cores idle.
 
+The launcher requests `--cgroupns=private` for every guarded worker. This
+makes the worker's own cgroup appear as `/` in `/proc/<pid>/cgroup`.
+On `cgroup v1`, [Linux 4.18](https://github.com/torvalds/linux/blob/v4.18/kernel/cgroup/cgroup.c#L5127-L5147)
+reports `/` for an exiting process. With the host namespace that can look
+like a change of membership during shutdown. The supervisor still stops
+the worker on a mismatch.
+
 Each container has a 5 GiB hard memory limit. Workflows specifying a smaller
 maximum are refused. The supervisor samples process-tree RSS and the cgroup
 working set every 200 ms, with stops above 4 GiB and 4.5 GiB respectively.
