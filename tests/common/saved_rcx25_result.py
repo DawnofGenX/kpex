@@ -118,8 +118,8 @@ def save_rcx25_result(directory: Path, *,
     directory.mkdir(parents=True)
     lvs_database = directory / f'{CELL_NAME}.lvsdb.gz'
     lvs_database.write_bytes(b'LVS database of the run')
-    snapshot = write_connectivity_snapshot(directory / f'{CELL_NAME}_k25d_pex_connectivity{encoding.suffix}',
-                                           connectivity_snapshot())
+    snapshot = directory / write_connectivity_snapshot(
+        directory / f'{CELL_NAME}_k25d_pex_connectivity{encoding.suffix}', directory, connectivity_snapshot()).path
     path = write_message(directory / f'{CELL_NAME}_k25d_pex_result{encoding.suffix}',
                          rcx25_result(directory, lvs_database, snapshot, mode), encoding=encoding)
     return SavedRCX25Result(path=path, encoding=encoding, lvs_database=lvs_database, connectivity_snapshot=snapshot)

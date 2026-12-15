@@ -45,6 +45,8 @@ from google.protobuf.descriptor import FieldDescriptor
 import klayout.pex as klp
 import pytest
 
+from kpex.common.artifacts import ProtobufEncoding, serialize_message
+from kpex.common.connectivity_snapshot import read_connectivity_snapshot, write_connectivity_snapshot
 from kpex.common.pex_result import read_pex_result
 from kpex.klayout.lvsdb_extractor import KLayoutExtractionContext
 from kpex.klayout.rex_core import extract_resistor_network
@@ -52,7 +54,9 @@ from kpex.kpex_cli import KpexCLI
 from kpex.pex25d.diagnostics import ExitCode
 from kpex.run_result import NETLIST_KINDS, FileKind
 from kpex.util.disjoint_sets import DisjointSets
+from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
 from kpex_protobuf.kpex.r.r_network_pb2 import RNetwork, RNode
+from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
 from kpex_protobuf.kpex.result.pex_result_pb2 import PEXResult, RCX25ExtractionSettings
 from tests.common.cli_runner import run_cli
 from tests.common.klayout_resistor_networks import Resistor, ResistorNetwork
@@ -190,28 +194,59 @@ def test_replay_rechecks_the_supplied_database_before_writing_the_netlists(tmp_p
     assert not run.written()
 
 
-@pytest.mark.parametrize('when', ['before', 'during'])
+def changed_transistor_length(snapshot: ConnectivitySnapshot) -> ConnectivitySnapshot:
+    """
+    :return: a copy of the snapshot of NFET, valid, but with a transistor length that its netlist would show
+    """
+    changed = ConnectivitySnapshot()
+    changed.CopyFrom(snapshot)
+    top = next(circuit for circuit in changed.circuits if circuit.id == changed.top_circuit_id)
+    transistor, = top.devices
+    device_class = next(c for c in changed.device_classes if c.id == transistor.device_class_id)
+    length = [p.name for p in device_class.parameter_definitions].index('L')
+    transistor.parameter_values[length] *= 2
+    return changed
+
+
+# NOTE: the netlists derive from the snapshot, so one that changed is not used. The snapshot can change before
+#       the result is read, and after the check of its digest before it is parsed: a valid snapshot of the same
+#       cell then, with another transistor length, which only the digest of the bytes parsed tells apart
+@pytest.mark.parametrize('when', ['before', 'before-parsing'])
 def test_changed_connectivity_snapshot_writes_no_netlist(tmp_path: Path, nfet_result: Path, when: str):
-    # The netlists derive from the snapshot: one that changed, also after the result was read, is not used
     copy = saved_copy(tmp_path, nfet_result, lambda result: None)
     snapshot = copy.parent / 'nfet_li1_k25d_pex_connectivity.pb'
-    changed = snapshot.read_bytes().replace(b'nfet_li1', b'nfet_li2')
+    changed = serialize_message(changed_transistor_length(read_connectivity_snapshot(snapshot)),
+                                ProtobufEncoding.BINARY)
     if when == 'before':
         snapshot.write_bytes(changed)
         output = rejected(tmp_path, copy, '--mode', 'RC')
     else:
-        rewrite = KpexCLI.rewrite_kpex_2_5d_netlists
-
-        def replace_before_write(*args, **kwargs):
+        def replace_before_parsing(path: Path, **keywords) -> ConnectivitySnapshot:
             snapshot.write_bytes(changed)
-            return rewrite(*args, **kwargs)
+            return read_connectivity_snapshot(path, **keywords)
 
-        with mock.patch.object(KpexCLI, 'rewrite_kpex_2_5d_netlists', replace_before_write):
+        with mock.patch('kpex.kpex_cli.read_connectivity_snapshot', replace_before_parsing):
             run = extract_again(tmp_path / 'again', NFET, copy, '--mode', 'RC')
         assert run.code == ExitCode.DIAGNOSTIC_ERRORS, run.output
         assert not run.written(), run.output
         output = ' '.join(run.output.split())
-    assert f"Artifact '{snapshot.name}' has changed" in output, output
+    assert f"{snapshot.name}' has changed (SHA256 mismatch)" in output, output
+
+
+def test_connectivity_snapshot_replaced_after_writing_is_not_published(tmp_path: Path):
+    # NOTE: the netlists of the extraction derive from the snapshot as written: its result must not record
+    #       the digest of a valid snapshot that replaced it, from which the netlists of the result would differ
+    def replace_after_writing(path: Path, root: Path, snapshot: ConnectivitySnapshot) -> ArtifactReference:
+        reference = write_connectivity_snapshot(path, root, snapshot)
+        write_connectivity_snapshot(path, root, changed_transistor_length(snapshot))
+        return reference
+
+    with mock.patch('kpex.kpex_cli.write_connectivity_snapshot', replace_after_writing):
+        run = extract(tmp_path, NFET, '--mode', 'RC')
+    assert run.code == ExitCode.DIAGNOSTIC_ERRORS, run.output
+    assert not run.written(), run.output
+    assert not any(f.kind == FileKind.PEX_RESULT for f in run.cli.run_result.files), run.output
+    assert "nfet_li1_k25d_pex_connectivity.pb' has changed (SHA256 mismatch)" in ' '.join(run.output.split())
 
 
 def text_without_date(path: str) -> str:

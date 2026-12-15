@@ -75,10 +75,18 @@ def device(changed: ConnectivitySnapshot) -> Circuit.Device:
     return changed.circuits[0].devices[0]
 
 
+def written(tmp_path: Path, changed: ConnectivitySnapshot) -> Path:
+    """
+    :return: the path of the snapshot written to tmp_path, in binary protobuf
+    """
+    return tmp_path / write_connectivity_snapshot(tmp_path / 'connectivity.pb', tmp_path, changed).path
+
+
 @pytest.mark.parametrize('encoding', list(ProtobufEncoding))
 def test_snapshot_reads_back_unchanged(tmp_path: Path, encoding: ProtobufEncoding):
-    path = write_connectivity_snapshot(tmp_path / f'connectivity{encoding.suffix}', snapshot())
-    assert read_connectivity_snapshot(path) == snapshot()
+    reference = write_connectivity_snapshot(tmp_path / f'connectivity{encoding.suffix}', tmp_path, snapshot())
+    assert reference.path == f'connectivity{encoding.suffix}'
+    assert read_connectivity_snapshot(tmp_path / reference.path, sha256=reference.sha256) == snapshot()
 
 
 def clear_substrate(changed: ConnectivitySnapshot):
@@ -150,7 +158,7 @@ def test_invalid_snapshot_is_rejected(tmp_path: Path, change: Callable[[Connecti
     change(changed)
     path = tmp_path / 'connectivity.pb'
     with pytest.raises(ArtifactError, match='Invalid connectivity snapshot') as written:
-        write_connectivity_snapshot(path, changed)
+        write_connectivity_snapshot(path, tmp_path, changed)
     assert message in str(written.value)
     assert not path.exists()
     # NOTE: as another producer could write it
@@ -180,8 +188,7 @@ def test_invalid_snapshot_is_rejected(tmp_path: Path, change: Callable[[Connecti
 def test_valid_snapshot_is_accepted(tmp_path: Path, change: Callable[[ConnectivitySnapshot], None]):
     changed = snapshot()
     change(changed)
-    path = write_connectivity_snapshot(tmp_path / 'connectivity.pb', changed)
-    assert read_connectivity_snapshot(path) == changed
+    assert read_connectivity_snapshot(written(tmp_path, changed)) == changed
 
 
 @pytest.mark.parametrize('encoding,message', [
@@ -196,7 +203,7 @@ def test_empty_file_is_rejected(tmp_path: Path, encoding: ProtobufEncoding, mess
 
 
 def test_reader_imports_no_klayout(tmp_path: Path):
-    path = write_connectivity_snapshot(tmp_path / 'connectivity.pb', snapshot())
+    path = written(tmp_path, snapshot())
     script = f'''
 import importlib.abc
 import sys

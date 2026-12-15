@@ -91,8 +91,8 @@ def test_prepared_netlist_round_trips(tmp_path: Path, pdk: PDKName, design: Tupl
         assert context.schematic_names.device_names, 'the design tests the schematic names'
 
     for encoding in ProtobufEncoding:
-        path = write_connectivity_snapshot(tmp_path / f'connectivity{encoding.suffix}', snapshot)
-        assert read_connectivity_snapshot(path) == snapshot, encoding
+        reference = write_connectivity_snapshot(tmp_path / f'connectivity{encoding.suffix}', tmp_path, snapshot)
+        assert read_connectivity_snapshot(tmp_path / reference.path, sha256=reference.sha256) == snapshot, encoding
     rebuilt = connectivity_netlist(read_connectivity_snapshot(tmp_path / 'connectivity.pb'))
 
     original = context.lvsdb.netlist()

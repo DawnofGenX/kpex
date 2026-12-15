@@ -1897,11 +1897,12 @@ class KpexCLI:
                                                 schematic_device_names=pex_context.schematic_names.device_names,
                                                 kpex_version=__version__)
         path = Path(self.connectivity_snapshot_stem(args) + args.pex_result_format.suffix)
-        write_connectivity_snapshot(path, snapshot)
+        # NOTE: the digest of the bytes written, as the netlists derive from these: verify_rcx25_inputs rejects
+        #       a file replaced after writing
+        reference = write_connectivity_snapshot(path.absolute(), Path(args.output_dir_path).absolute(), snapshot)
         info(f"Wrote connectivity snapshot to: {path}")
         self.run_result.add_file(FileKind.CONNECTIVITY_SNAPSHOT, str(path), engine=ExtractionEngine.K25D)
-        args.rcx25_inputs.connectivity_snapshot.CopyFrom(
-            artifact_reference(path.absolute(), Path(args.output_dir_path).absolute()))
+        args.rcx25_inputs.connectivity_snapshot.CopyFrom(reference)
         return connectivity_netlist(snapshot)
 
     @staticmethod
@@ -2095,9 +2096,11 @@ class KpexCLI:
         result: PEXResult = args.saved_result
         result_dir = Path(args.from_result_path).parent
         self.verify_rcx25_inputs(args, result.inputs, result_dir)
-        snapshot_path = artifact_path(result_dir, result.inputs.connectivity_snapshot.path)
+        reference = result.inputs.connectivity_snapshot
+        snapshot_path = artifact_path(result_dir, reference.path)
         info(f"Reading the connectivity snapshot of the saved result, without the LVS database: {snapshot_path}")
-        connectivity = connectivity_netlist(read_connectivity_snapshot(snapshot_path))
+        # NOTE: verified again as read, as the file can be replaced after the check above
+        connectivity = connectivity_netlist(read_connectivity_snapshot(snapshot_path, sha256=reference.sha256))
         extraction = result.top_cell_extraction_result.rcx25_extraction
         removed_device_ids = set(extraction.exclusion_outcome.removed_device_ids)
         self.run_result.devices = self.device_counts(connectivity.top_circuit, tech_info.device_models,

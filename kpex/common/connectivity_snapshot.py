@@ -30,15 +30,16 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Collection, Dict, Final, List, Set, TYPE_CHECKING
+from typing import Collection, Dict, Final, List, Optional, Set, TYPE_CHECKING
 
-from .artifacts import ArtifactError, ProtobufEncoding, read_message, write_message
+from .artifacts import ArtifactError, ProtobufEncoding, read_message, write_message_artifact
 from .pex_result import pex_result_max_bytes
 
 if TYPE_CHECKING:
     from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import (
         Circuit, ConnectivitySnapshot, DeviceClass,
     )
+    from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
 
 CONNECTIVITY_SNAPSHOT_SCHEMA_VERSION: Final[int] = 1
 
@@ -63,9 +64,11 @@ def fixed_terminal_count(device_type: DeviceClass.Type) -> int:
             raise NotImplementedError(f"Terminal count of device class type {device_type!r}")
 
 
-def write_connectivity_snapshot(path: Path, snapshot: ConnectivitySnapshot) -> Path:
+def write_connectivity_snapshot(path: Path, root: Path, snapshot: ConnectivitySnapshot) -> ArtifactReference:
     """
-    :param path: of the snapshot, whose suffix names its encoding; an earlier snapshot there is replaced
+    :param path: of the snapshot, below the directory root of the result that refers to it,
+                 whose suffix names its encoding; an earlier snapshot there is replaced
+    :return: the reference to the snapshot, for its result, with the digest of the bytes written
     :raise ArtifactError: for a snapshot that read_connectivity_snapshot rejects, which is not written
     """
     try:
@@ -73,17 +76,20 @@ def write_connectivity_snapshot(path: Path, snapshot: ConnectivitySnapshot) -> P
     except ValueError as exc:
         raise ArtifactError(f"Invalid connectivity snapshot for '{path}': {exc}") from exc
     encoding = ProtobufEncoding.of_path(path)
-    return write_message(path, snapshot, replace=True, encoding=encoding, max_bytes=pex_result_max_bytes(encoding))
+    return write_message_artifact(path, root, snapshot, replace=True, encoding=encoding,
+                                  max_bytes=pex_result_max_bytes(encoding))
 
 
-def read_connectivity_snapshot(path: Path) -> ConnectivitySnapshot:
+def read_connectivity_snapshot(path: Path, *, sha256: Optional[str] = None) -> ConnectivitySnapshot:
     """
     :param path: of the snapshot, whose suffix names its encoding
-    :raise ArtifactError: for a snapshot that is unreadable or violates its contract
+    :param sha256: the digest that its result records, which the bytes read must have
+    :raise ArtifactError: for a snapshot that is unreadable, differs from its digest or violates its contract
     """
     from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
     encoding = ProtobufEncoding.of_path(path)
-    snapshot = read_message(path, ConnectivitySnapshot(), max_bytes=pex_result_max_bytes(encoding), encoding=encoding)
+    snapshot = read_message(path, ConnectivitySnapshot(), max_bytes=pex_result_max_bytes(encoding), encoding=encoding,
+                            sha256=sha256)
     try:
         validate_connectivity_snapshot(snapshot)
     except ValueError as exc:

@@ -93,11 +93,14 @@ class ProtobufEncoding(StrEnum):
 
 def read_message(path: Path, message: MessageType, *,
                  max_bytes: int = MAX_MESSAGE_BYTES,
-                 encoding: ProtobufEncoding = ProtobufEncoding.JSON) -> MessageType:
+                 encoding: ProtobufEncoding = ProtobufEncoding.JSON,
+                 sha256: Optional[str] = None) -> MessageType:
     """
     :param max_bytes: the largest file accepted, which bounds the memory of parsing it
     :param encoding: either rejects fields that the schema doesn't know;
                      binary protobuf not within the payloads of google.protobuf.Any
+    :param sha256: the digest recorded for the artifact, which the bytes parsed must have:
+                   a check of the file before reading it doesn't cover a file replaced in between
     """
     try:
         if path.is_symlink():
@@ -107,6 +110,8 @@ def read_message(path: Path, message: MessageType, *,
             data = stream.read(min(os.fstat(stream.fileno()).st_size, max_bytes) + 1)
         if len(data) > max_bytes:
             raise ArtifactError(f"Artifact '{path}' exceeds {max_bytes} bytes")
+        if sha256 is not None and hashlib.sha256(data).hexdigest() != sha256:
+            raise ArtifactError(f"Artifact '{path}' has changed (SHA256 mismatch)")
         match encoding:
             case ProtobufEncoding.JSON:
                 return parse_protobuf_json(data.decode('utf-8'), message,
@@ -151,9 +156,35 @@ def write_message(path: Path, message: Message, *,
     :param max_bytes: the largest file that its reader accepts, if limited (see read_message):
                       a larger message is not written
     """
+    return _write_data(path, _serialized(path, message, encoding, max_bytes), replace)
+
+
+def write_message_artifact(path: Path, root: Path, message: Message, *,
+                           replace: bool = False,
+                           encoding: ProtobufEncoding = ProtobufEncoding.JSON,
+                           max_bytes: Optional[int] = None) -> ArtifactReference:
+    """
+    Writes a message that a result in root refers to, as write_message
+
+    :param path: below root
+    :return: the reference with the digest of the bytes written, which a file read back after writing
+             needn't have, if it was replaced in between
+    """
+    relative = _relative_artifact_path(path, root)
+    data = _serialized(path, message, encoding, max_bytes)
+    _write_data(path, data, replace)
+    from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
+    return ArtifactReference(path=relative, sha256=hashlib.sha256(data).hexdigest())
+
+
+def _serialized(path: Path, message: Message, encoding: ProtobufEncoding, max_bytes: Optional[int]) -> bytes:
     data = serialize_message(message, encoding)
     if max_bytes is not None and len(data) > max_bytes:
         raise ArtifactError(f"Artifact '{path}' would have {len(data)} bytes, its reader accepts {max_bytes}")
+    return data
+
+
+def _write_data(path: Path, data: bytes, replace: bool) -> Path:
     temporary = path.with_name(path.name + '.' + uuid4().hex + '.tmp')
     try:
         _write_exclusive(temporary, data)
@@ -204,11 +235,14 @@ def artifact_reference(path: Path, root: Path) -> ArtifactReference:
     :param path: of a file below root
     """
     from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
+    return ArtifactReference(path=_relative_artifact_path(path, root), sha256=sha256_file(path))
+
+
+def _relative_artifact_path(path: Path, root: Path) -> str:
     try:
-        relative = path.relative_to(root)
+        return path.relative_to(root).as_posix()
     except ValueError as exc:
         raise ArtifactError(f"Artifact '{path}' is not below '{root}'") from exc
-    return ArtifactReference(path=relative.as_posix(), sha256=sha256_file(path))
 
 
 def artifact_path(directory: Path, name: str, *, required: bool = True) -> Path:
