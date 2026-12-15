@@ -39,9 +39,52 @@ class FileValidationResult:
     failures: List[Failure] = field(default_factory=list)
 
 
+def ignores_case(directory: Path) -> bool:
+    """
+    :param directory: an existing, resolved one
+    :return: whether its file system takes names that differ only in case for one file, as by default on macOS
+             and Windows, unlike Linux. Probed with the name of the directory, or of its nearest parent that has
+             a case, in the other case, without writing: so the file system of the directory that contains it.
+             Assumed if no name has a case
+    """
+    for existing in (directory, *directory.parents):
+        other_case = existing.name.swapcase()
+        if other_case != existing.name:
+            other = existing.with_name(other_case)
+            return other.exists() and other.samefile(existing)
+    return True
+
+
+def _nearest_existing(path: Path) -> Tuple[Path, Tuple[str, ...]]:
+    """
+    :param path: a resolved one
+    :return: its nearest existing ancestor, or itself, and the names below that
+    """
+    names: List[str] = []
+    while not path.exists():
+        names.insert(0, path.name)
+        path = path.parent
+    return path, tuple(names)
+
+
 def same_file(first: Path, second: Path) -> bool:
-    """Compare destinations even before creation, and recognize existing hard links."""
-    return first.resolve() == second.resolve() or (first.exists() and second.exists() and first.samefile(second))
+    """
+    :return: whether the paths name one file: an existing one by any name, e.g. as a hard link, and one to be
+             created by the names that its file system doesn't tell apart, e.g. in another case on macOS (#804)
+    """
+    # NOTE: resolved, as a directory that doesn't exist yet, created by the writer, is no symbolic link
+    first, second = first.resolve(), second.resolve()
+    if first == second:
+        return True
+    if first.exists() and second.exists():
+        return first.samefile(second)
+    (first_directory, first_names), (second_directory, second_names) = _nearest_existing(first), \
+        _nearest_existing(second)
+    if len(first_names) != len(second_names) or not first_directory.samefile(second_directory):
+        return False
+    if ignores_case(first_directory):
+        return [name.casefold() for name in first_names] == [name.casefold() for name in second_names]
+    return first_names == second_names
 
 
 def output_alias_problems(outputs: Sequence[Tuple[str, Path]], protected: Sequence[Tuple[str, Path]]) -> List[str]:

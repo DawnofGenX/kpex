@@ -58,6 +58,7 @@ from kpex.rcx25.r.r_extractor import RExtractionTechError
 from kpex.run_result import RESULT_FILE_NAME
 from kpex.tech_info import TechDefError, TechInfo
 from kpex.version import __version__
+from tests.common.file_system import file_system_ignores_case
 from kpex_protobuf.kpex.result.pex_result_pb2 import PEXResult
 import kpex_protobuf.kpex.tech.tech_pb2 as tech_pb2
 from tests.common.cli_runner import run_cli, run_cli_process
@@ -951,6 +952,27 @@ def test_outputs_that_alias_each_other_are_a_usage_error(tmp_path):
     assert code == ExitCode.USAGE, output
     assert f"--out-netlist {netlist_path} would overwrite --out-result {out_result_path}" in ' '.join(output.split())
     assert not out_result_path.exists() and not (tmp_path / 'out').exists()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+def test_first_run_output_in_other_case_of_its_result(tmp_path):
+    # NOTE: neither exists yet: the file system of the run directory decides whether they are one file (#804)
+    out_dir = tmp_path / 'out'
+    netlist_path = out_dir / 'nfet_li1__nfet_li1' / 'NFET_LI1_K25D_PEX_RESULT.PB'
+    result_path = out_dir / 'nfet_li1__nfet_li1' / 'nfet_li1_k25d_pex_result.pb'
+    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'CC',
+                                            '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
+                                            '--out-dir', str(out_dir), '--out-netlist', str(netlist_path)])
+    if file_system_ignores_case(tmp_path):
+        assert code == 1, output
+        assert (f"--out-netlist {netlist_path} would overwrite the 2.5D extraction result {result_path} of the run"
+                in ' '.join(output.split()))
+        assert not result_path.exists()
+    else:
+        assert code == 0, output
+        read_pex_result(result_path)
+        assert netlist_path.is_file()
 
 
 @allure.parent_suite("Unit Tests")
