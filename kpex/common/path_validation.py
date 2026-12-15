@@ -46,15 +46,14 @@ def same_file(first: Path, second: Path) -> bool:
 
 def output_alias_problems(outputs: Sequence[Tuple[str, Path]], protected: Sequence[Tuple[str, Path]]) -> List[str]:
     """
-    :param outputs: the files that a run writes, each by the option that names it, and its path
+    :param outputs: the files that a run writes, each by a description that names it, and its path
     :param protected: the files that it must not overwrite, each by a description that names it, and its path
     :return: a problem for each output that is one of these, or an output before it, by any name (see same_file)
     """
     problems = []
-    for index, (option, path) in enumerate(outputs):
-        others = [*protected, *((f'{other_option} {other}', other) for other_option, other in outputs[:index])]
-        problems.extend(f'{option} {path} would overwrite {description}'
-                        for description, other in others if same_file(path, other))
+    for index, (description, path) in enumerate(outputs):
+        problems.extend(f'{description} would overwrite {other_description}'
+                        for other_description, other in (*protected, *outputs[:index]) if same_file(path, other))
     return problems
 
 

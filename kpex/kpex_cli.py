@@ -57,9 +57,7 @@ import klayout.rdb as rdb
 
 from .klayout import capacitance_matrix_interpreter
 from .common.artifacts import ArtifactError, ProtobufEncoding, artifact_reference, sha256_file, verify_artifacts
-from .common.pex_result import (
-    input_artifact_paths, input_artifacts, read_pex_result, remove_pex_result, write_pex_result,
-)
+from .common.pex_result import input_artifacts, read_pex_result, remove_pex_result, write_pex_result
 from .common.path_validation import FileValidationResult, output_alias_problems, same_file, validate_files
 from .env import EnvVar, Env
 from .extraction_engine import ExtractionEngine
@@ -108,7 +106,7 @@ from .netlist.spice_hierarchy import SpiceEvaluationError
 from .netlist.spice_netlist import SpiceNetlist
 from .netlist.spice_reader import SpiceReader, SpiceReaderError
 from .netlist.spice_syntax import read_subcircuit_ports
-from .netlist.vacask_writer import VacaskWriterError
+from .netlist.vacask_writer import VacaskWriterError, vacask_output_paths
 from .pex25d.artifact import (
     CANONICAL_SUFFIX,
     STDIO_PATH,
@@ -211,6 +209,10 @@ from .version import __version__
 # ------------------------------------------------------------------------------------
 
 PROGRAM_NAME = "kpex"
+
+# The options of 'kpex pex25d' that name the files of its artifacts, '-' for standard output, and their attributes
+PEX25D_OUTPUT_OPTIONS: Final[Tuple[Tuple[str, str], ...]] = (('--out-file', 'pex25d_file_path'),
+                                                             ('--out-scene', 'pex25d_scene_path'))
 
 
 class ArgumentValidationError(Exception):
@@ -854,12 +856,15 @@ class KpexCLI:
             parser.error("--port-labels top needs --gds, also with --lvsdb, "
                          "as the LVS database has flattened its labels")
         # NOTE: before the first write, to --out-result, also of a run that fails (see main);
-        #       the results of the run are checked once validate_args knows them (#804)
-        problems = output_alias_problems(KpexCLI.output_options(args),
-                                         [*KpexCLI.input_files(args), *KpexCLI.early_result_artifacts(args)])
+        #       the files of the run are checked once validate_args knows them (#804)
+        problems = output_alias_problems(KpexCLI.output_files(args), KpexCLI.input_files(args))
+        standard_output = KpexCLI.standard_output_options(args)
+        if len(standard_output) > 1:
+            problems.append(f"{' and '.join(standard_output)} would both write to standard output")
         if problems:
             parser = parser_extract if args.command == 'extract' else parser_pex25d
             parser.error('\n'.join(problems))
+        args.out_result_checked = not KpexCLI.out_result_may_alias_run_files(args)
 
         # The engine switches only exist on 'extract'. Defaulting them here keeps
         # the shared validation and logging paths free of subcommand checks.
@@ -1238,9 +1243,11 @@ class KpexCLI:
                     (args.command != 'extract' or
                      (args.run_fastcap or args.run_fastercap or args.run_2_5D) and args.from_result_path is None)
 
-        if args.command == 'extract' and hasattr(args, 'output_dir_path'):
-            for problem in output_alias_problems(KpexCLI.output_options(args),
-                                                 KpexCLI.result_files(args, needs_lvs)):
+        if hasattr(args, 'output_dir_path'):
+            result_files = KpexCLI.result_files(args, needs_lvs)
+            if not args.out_result_checked:
+                args.out_result_checked = not output_alias_problems(KpexCLI.out_result_file(args), result_files)
+            for problem in output_alias_problems(KpexCLI.output_files(args), result_files):
                 error(problem)
                 found_errors = True
 
@@ -1874,19 +1881,44 @@ class KpexCLI:
         return os.path.join(args.output_dir_path, f"{args.effective_cell_name}_FasterCap_Result")
 
     @staticmethod
-    def output_options(args: argparse.Namespace) -> List[Tuple[str, Path]]:
+    def out_result_file(args: argparse.Namespace) -> List[Tuple[str, Path]]:
         """
-        :return: the files that options name for the run to write, but standard output, each by its option
+        :return: the result file that --out-result names, if any, described by the option
         """
+        path = args.out_result_path
+        return [] if path is None else [(f'--out-result {path}', Path(path))]
+
+    @staticmethod
+    def output_files(args: argparse.Namespace) -> List[Tuple[str, Path]]:
+        """
+        :return: the files that options name for the run to write, each described, but standard output
+                 (see standard_output_options)
+        """
+        files = KpexCLI.out_result_file(args)
         # NOTE: --out_spice is the former name of --out-netlist, which validate_args sets to it
         #       (and rejects both, before the netlists are written)
         spice_path = getattr(args, 'output_spice_path', None)
-        netlist_path = getattr(args, 'output_netlist_path', None)
-        outputs = (('--out-result', args.out_result_path),
-                   ('--out_spice', spice_path) if spice_path else ('--out-netlist', netlist_path),
-                   ('--out-file', getattr(args, 'pex25d_file_path', None)),
-                   ('--out-scene', getattr(args, 'pex25d_scene_path', None)))
-        return [(option, Path(path)) for option, path in outputs if path and path != STDIO_PATH]
+        option, netlist_path = ('--out_spice', spice_path) if spice_path else \
+            ('--out-netlist', getattr(args, 'output_netlist_path', None))
+        if netlist_path:
+            files.append((f'{option} {netlist_path}', Path(netlist_path)))
+            if getattr(args, 'netlist_format', None) == NetlistFormat.VACASK:
+                _, options_path = vacask_output_paths(netlist_path)
+                files.append((f'the VACASK options file {options_path} of {option} {netlist_path}',
+                              Path(options_path)))
+        for option, attribute in PEX25D_OUTPUT_OPTIONS:
+            path = getattr(args, attribute, None)
+            if path is not None and path != STDIO_PATH:
+                files.append((f'{option} {path}', Path(path)))
+        return files
+
+    @staticmethod
+    def standard_output_options(args: argparse.Namespace) -> List[str]:
+        """
+        :return: the options that write to standard output, each with its value
+        """
+        return [f'{option} {STDIO_PATH}' for option, attribute in PEX25D_OUTPUT_OPTIONS
+                if getattr(args, attribute, None) == STDIO_PATH]
 
     @staticmethod
     def input_files(args: argparse.Namespace) -> List[Tuple[str, Path]]:
@@ -1901,25 +1933,21 @@ class KpexCLI:
         return [(f'{option} {path}', Path(path)) for option, path in inputs if path]
 
     @staticmethod
-    def early_result_artifacts(args: argparse.Namespace) -> List[Tuple[str, Path]]:
+    def out_result_may_alias_run_files(args: argparse.Namespace) -> bool:
         """
-        :return: the artifacts of the result of --from-result, each described, if --out-result could replace one
-                 before validate_args reads the result: a write of --out-result replaces the file of its name
-                 (see RunResult.write), so only an existing file below the directory of the result can be one
+        :return: whether --out-result could name a file that validate_args knows only, as it lies below --out-dir,
+                 where the run directory and its results are, or the directory of --from-result, where the
+                 artifacts of that result are
         """
+        if args.out_result_path is None:
+            return False
+        directories = [Path(args.output_dir_base_path)]
         from_result_path = getattr(args, 'from_result_path', None)
-        if from_result_path is None or args.out_result_path is None:
-            return []
-        out_result, result_path = Path(args.out_result_path).absolute(), Path(from_result_path).absolute()
-        result_dir = result_path.parent
-        if not out_result.is_file() or not any(same_file(parent, result_dir) for parent in out_result.parents):
-            return []
-        try:
-            paths = input_artifact_paths(result_path)
-        except ArtifactError:
-            return []  # NOTE: validate_args rejects the result, before the run writes another file
-        return [(f'the artifact {path.relative_to(result_dir).as_posix()} of --from-result {from_result_path}',
-                 path) for path in paths]
+        if from_result_path is not None:
+            directories.append(Path(from_result_path).absolute().parent)
+        # NOTE: same_file, also for another spelling of an existing directory, e.g. its case on macOS
+        return any(same_file(parent, directory)
+                   for parent in Path(args.out_result_path).resolve().parents for directory in directories)
 
     @classmethod
     def result_files(cls, args: argparse.Namespace, needs_lvs: bool) -> List[Tuple[str, Path]]:
@@ -1928,7 +1956,7 @@ class KpexCLI:
         :return: the results of the run and the files they refer to, each described: with --from-result,
                  the artifacts of that result, which the run reads; else the results that the run writes
         """
-        if args.saved_result is not None:
+        if getattr(args, 'saved_result', None) is not None:
             result_dir = Path(args.from_result_path).parent
             return [(f'the artifact {artifact.path} of --from-result {args.from_result_path}',
                      result_dir / artifact.path) for artifact in input_artifacts(args.saved_result)]
@@ -2620,7 +2648,8 @@ class KpexCLI:
             result.technology_selection = tech_info.selection.to_json()
         run_dir = getattr(args, 'output_dir_path', None)
         result.run_dir = os.path.abspath(run_dir) if run_dir is not None else None
-        result.out_result_path = args.out_result_path
+        # NOTE: not before validate_args checked it, if it could be a file of the run (see parse_args)
+        result.out_result_path = args.out_result_path if args.out_result_checked else None
 
     def main(self, argv: List[str]):
         env = Env.from_os_environ()
@@ -2653,6 +2682,7 @@ class KpexCLI:
                 return
             self.identify_run(argv, args)
             # NOTE: to --out-result, which so fails before the run, not after it
+            written_early = args.out_result_checked
             if not self.run_result.write(announce=False):
                 sys.exit(ExitCode.USAGE)
 
@@ -2661,6 +2691,8 @@ class KpexCLI:
                 self.setup_logging(args, stack)
             finally:
                 self.identify_run(argv, args)  # NOTE: with the cell and the run directory, as far as they are known
+            if not written_early and not self.run_result.write(announce=False):
+                sys.exit(ExitCode.USAGE)
             warn_deprecated_options(args)
             tech_info: TechInfo = args.tech_info  # NOTE: loaded by validate_args
 

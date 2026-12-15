@@ -58,22 +58,22 @@ class TestFileValidation:
                   'hard-link': tmp_path / 'netlist.spice'}[alias]
         if alias == 'hard-link':
             os.link(protected, output)
-        assert output_alias_problems([('--out-netlist', output)], [(f'--lvsdb {protected}', protected)]) == \
-               [f'--out-netlist {output} would overwrite --lvsdb {protected}']
+        assert output_alias_problems([(f'--out-netlist {output}', output)], [(f'--lvsdb {protected}', protected)]) \
+               == [f'--out-netlist {output} would overwrite --lvsdb {protected}']
 
     def test_outputs_that_alias_each_other_are_a_problem(self, tmp_path: Path):
         # Neither exists yet: each would overwrite the other
         first, second = tmp_path / 'run.json', tmp_path / 'sub' / '..' / 'run.json'
-        assert output_alias_problems([('--out-result', first), ('--out-netlist', second)], []) == \
-               [f'--out-netlist {second} would overwrite --out-result {first}']
+        assert output_alias_problems([(f'--out-result {first}', first), (f'--out-netlist {second}', second)], []) \
+               == [f'--out-netlist {second} would overwrite --out-result {first}']
 
     def test_distinct_files_are_no_problem(self, tmp_path: Path):
         # The same contents, of a copy, are another file
         protected, copy = tmp_path / 'design.lvsdb.gz', tmp_path / 'copy.lvsdb.gz'
         protected.write_bytes(b'LVS database')
         copy.write_bytes(protected.read_bytes())
-        assert output_alias_problems([('--out-result', tmp_path / 'run.json'), ('--out-netlist', copy)],
-                                     [(f'--lvsdb {protected}', protected)]) == []
+        assert output_alias_problems([('--out-result run.json', tmp_path / 'run.json'),
+                                      (f'--out-netlist {copy}', copy)], [(f'--lvsdb {protected}', protected)]) == []
 
     def test_mixed_paths_report_all_failures_and_keep_working_files(self, tmp_path: Path):
         first = tmp_path / 'first.bin'

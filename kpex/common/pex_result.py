@@ -33,9 +33,7 @@ import math
 from pathlib import Path
 from typing import Collection, Dict, Final, Iterable, List, Optional, Set, TYPE_CHECKING
 
-from .artifacts import (
-    ArtifactError, ProtobufEncoding, artifact_path, is_sha256_digest, read_message, verify_artifacts, write_message,
-)
+from .artifacts import ArtifactError, ProtobufEncoding, is_sha256_digest, read_message, verify_artifacts, write_message
 
 if TYPE_CHECKING:
     from kpex_protobuf.kpex.r.r_network_pb2 import RNetwork
@@ -283,23 +281,6 @@ def _validate_analytical_capacitances(capacitances: AnalyticalCapacitanceResult,
         if not (math.isfinite(capacitance.capacitance) and capacitance.capacitance >= 0.0):
             raise ValueError(f"the capacitance between the nodes {ends[0]} and {ends[1]} is "
                              f"{capacitance.capacitance} F, not a finite value ≥ 0")
-
-
-def input_artifact_paths(path: Path) -> List[Path]:
-    """
-    :param path: of a result of the 2.5D engine
-    :return: the artifacts among its inputs (see input_artifacts), without verifying them or the rest of the result,
-             e.g. to keep a run from overwriting them before it reads the result
-    :raise ArtifactError: for a result that is unreadable or whose inputs are invalid
-    """
-    from kpex_protobuf.kpex.result.pex_result_pb2 import PEXResult
-    encoding = ProtobufEncoding.of_path(path)
-    result = read_message(path, PEXResult(), max_bytes=pex_result_max_bytes(encoding), encoding=encoding)
-    try:
-        artifacts = input_artifacts(result)
-    except ValueError as exc:
-        raise ArtifactError(f"Invalid extraction result '{path}': {exc}") from exc
-    return [artifact_path(path.parent, artifact.path, required=False) for artifact in artifacts]
 
 
 def input_artifacts(result: PEXResult) -> List[ArtifactReference]:

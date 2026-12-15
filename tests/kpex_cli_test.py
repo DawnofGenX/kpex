@@ -60,7 +60,7 @@ from kpex.tech_info import TechDefError, TechInfo
 from kpex.version import __version__
 from kpex_protobuf.kpex.result.pex_result_pb2 import PEXResult
 import kpex_protobuf.kpex.tech.tech_pb2 as tech_pb2
-from tests.common.cli_runner import run_cli
+from tests.common.cli_runner import run_cli, run_cli_process
 from tests.common.device_model_mappings import NMOS, device_models
 from tests.common.lvsdb_fixtures import lvsdb_fixture_path
 from tests.common.pdk_test_config import PDKName, PDKTestConfig
@@ -901,15 +901,41 @@ def test_result_file_of_a_failed_check_has_its_problems(tmp_path):
 
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File")
-def test_out_result_that_cannot_be_written_fails_before_the_run(tmp_path):
+@pytest.mark.parametrize('out_dir', ['out', '.'], ids=['outside', 'below'])
+def test_out_result_that_cannot_be_written_fails_before_the_run(tmp_path, out_dir: str):
+    # NOTE: below --out-dir, once the checks of the arguments have found it to be no file of the run (#804)
     (tmp_path / 'file').write_text('', encoding='utf-8')
     out_result_path = tmp_path / 'file' / 'result.json'
-    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D',
-                                            '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
-                                            '--out-dir', str(tmp_path / 'out'), '--out-result', str(out_result_path)])
+    with mock.patch.object(KpexCLI, 'run_kpex_2_5d_engine', side_effect=AssertionError('runs')):
+        code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D',
+                                                '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
+                                                '--out-dir', str(tmp_path / out_dir),
+                                                '--out-result', str(out_result_path)])
     assert code == ExitCode.USAGE, output
     assert f"Can't write the result file to: {out_result_path}: " in output
-    assert not (tmp_path / 'out').exists()  # NOTE: before the run, which writes its logs into --out-dir
+    if out_dir == 'out':
+        assert not (tmp_path / 'out').exists()  # NOTE: before the run, which writes its logs into --out-dir
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('out_dir', ['out', '.'], ids=['outside', 'below'])
+def test_out_result_of_arguments_that_name_no_run_directory(tmp_path, out_dir: str):
+    # NOTE: below --out-dir, --out-result could be a file of a run directory that the arguments don't name:
+    #       a missing layout, of which the run doesn't know the cell (#804)
+    out_result_path = tmp_path / 'run.json'
+    gds_path = tmp_path / 'missing.gds'
+    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--gds', str(gds_path),
+                                            '--out-dir', str(tmp_path / out_dir),
+                                            '--out-result', str(out_result_path)])
+    assert code == 1, output
+    if out_dir == 'out':
+        with open(out_result_path, encoding='utf-8') as f:
+            result = json.load(f)
+        assert result['exit_code'] == 1
+        assert f"Can't read GDS file (LVS input) at path {gds_path}" in result['errors']
+    else:
+        assert not out_result_path.exists()
 
 
 @allure.parent_suite("Unit Tests")
@@ -956,6 +982,51 @@ def test_pex25d_output_that_aliases_its_lvs_database_is_a_usage_error(option: st
     assert code == ExitCode.USAGE, output
     assert f"{option} {destination} would overwrite --lvsdb {lvs_database}" in ' '.join(output.split())
     assert lvs_database.read_bytes() == original
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "VACASK")
+@pytest.mark.parametrize('alias', [True, False], ids=['hard-link', 'distinct'])
+def test_vacask_options_file_that_aliases_an_input_is_a_usage_error(tmp_path, alias: bool):
+    # NOTE: --out-netlist names the circuit, and beside it its options file, which a hard link can make an input
+    lvs_database = tmp_path / 'nfet_li1.lvsdb.gz'
+    shutil.copyfile(lvsdb_fixture_path('sky130A', NFET_GDS_PATH), lvs_database)
+    circuit_path, options_path = tmp_path / 'circuit.inc', tmp_path / 'circuit.options.inc'
+    if alias:
+        os.link(lvs_database, options_path)
+    original = lvs_database.read_bytes()
+    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'CC',
+                                            '--lvsdb', str(lvs_database), '--out-dir', str(tmp_path / 'out'),
+                                            '--netlist-format', 'vacask', '--out-netlist', str(circuit_path)])
+    assert lvs_database.read_bytes() == original
+    if alias:
+        assert code == ExitCode.USAGE, output
+        assert (f"the VACASK options file {options_path} of --out-netlist {circuit_path} would overwrite "
+                f"--lvsdb {lvs_database}") in ' '.join(output.split())
+        assert not circuit_path.exists()
+    else:
+        assert code == 0, output
+        assert circuit_path.is_file() and options_path.is_file()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "PEX25D")
+@pytest.mark.parametrize('scene', ['-', 'nfet_li1.pex25d.scene.pb'], ids=['standard-output', 'file'])
+def test_pex25d_standard_output_takes_one_artifact(tmp_path, scene: str):
+    # NOTE: '-' for --out-file and --out-scene: the second would follow the first, which no reader takes apart
+    scene_path = scene if scene == '-' else str(tmp_path / scene)
+    run = run_cli_process('kpex', ['pex25d', '--pdk', 'sky130A',
+                                   '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
+                                   '--out-dir', str(tmp_path / 'out'), '--out-file', '-', '--out-scene', scene_path],
+                          env={'COLUMNS': '300'})
+    if scene == '-':
+        assert run.returncode == ExitCode.USAGE, run.stderr
+        assert '--out-file - and --out-scene - would both write to standard output' in run.stderr, run.stderr
+        assert run.stdout == ''
+    else:
+        assert run.returncode == 0, run.stderr
+        assert read_pex25d_text(run.stdout.encode('utf-8'), '<stdout>').conductors, run.stderr
+        assert Path(scene_path).is_file()
 
 
 @allure.parent_suite("Unit Tests")

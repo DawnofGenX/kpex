@@ -32,6 +32,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
+import json
 import math
 import os
 from pathlib import Path
@@ -377,7 +378,7 @@ def extract_with_its_lvs(out_dir: Path, *arguments: str) -> Run:
     next to it: a copy of that of the design, without the KLayout executable (as in CI)
     """
     executable = out_dir.with_name(out_dir.name + '-tools') / 'klayout'
-    executable.parent.mkdir()
+    executable.parent.mkdir(exist_ok=True)
     executable.touch()
     cli = KpexCLI()
 
@@ -486,15 +487,16 @@ def result_of_its_lvs(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return run.result_path
 
 
-# NOTE: the artifacts of the result are known once it is read, after --out-result was written first. That write
-#       replaces the file of its name, which can be an artifact only in the directory of the result, where kpex
-#       finds them before. A hard link elsewhere, which it replaces, keeps the artifact, as the netlist doesn't
+# NOTE: the artifacts of the result are known once it is read, and --out-result is written before only outside
+#       the directory of the result. That write replaces the file of its name, so a hard link elsewhere keeps
+#       the artifact, as the netlist doesn't. A file beside the artifacts, which is none, is written
 @pytest.mark.parametrize('option,alias,code', [
     ('--out-netlist', 'same-path', 1),
     ('--out-netlist', 'hard-link', 1),
-    ('--out-result', 'same-path', ExitCode.USAGE),
-    ('--out-result', 'relative-path', ExitCode.USAGE),
+    ('--out-result', 'same-path', 1),
+    ('--out-result', 'relative-path', 1),
     ('--out-result', 'hard-link', 0),
+    ('--out-result', 'beside', 0),
 ])
 def test_replay_preserves_artifact_of_the_result_when_output_aliases_it(tmp_path: Path, result_of_its_lvs: Path,
                                                                         monkeypatch: pytest.MonkeyPatch,
@@ -506,7 +508,7 @@ def test_replay_preserves_artifact_of_the_result_when_output_aliases_it(tmp_path
         result = result.relative_to(tmp_path)
     artifact = result.parent / 'nfet_li1.lvsdb.gz'
     original = artifact.read_bytes()
-    destination = tmp_path / 'other' if alias == 'hard-link' else artifact
+    destination = {'hard-link': tmp_path / 'other', 'beside': result.parent / 'run.json'}.get(alias, artifact)
     if alias == 'hard-link':
         os.link(artifact, destination)
     run = extract_again_with_its_lvs(tmp_path / 'output', result, option, str(destination))
@@ -514,28 +516,44 @@ def test_replay_preserves_artifact_of_the_result_when_output_aliases_it(tmp_path
     rejection = f'{option} {destination} would overwrite the artifact nfet_li1.lvsdb.gz of --from-result {result}'
     assert (rejection in ' '.join(run.output.split())) == (code != 0), run.output
     assert artifact.read_bytes() == original
+    if option == '--out-result' and code == 0:
+        assert json.loads(destination.read_text(encoding='utf-8'))['exit_code'] == 0
     again = extract_again_with_its_lvs(tmp_path / 'again', result)
     assert again.code == 0, again.output
 
 
-# NOTE: the result that the run saves, and in the GDS mode the LVS database that it refers to (#804).
-#       Neither is known before the run directory, so --out-result was written before
+# NOTE: a retry in the run directory of an earlier run (#804): its result, in either encoding, and in the GDS mode
+#       the LVS database that it refers to, which a rejected retry must keep, also from --out-result,
+#       which it writes before it knows the run directory, if that couldn't be in it
 @pytest.mark.parametrize('option', ['--out-result', '--out-netlist'])
-@pytest.mark.parametrize('saved', ['result', 'lvs-database'])
-def test_extraction_rejects_output_that_aliases_its_result(tmp_path: Path, option: str, saved: str):
-    run_dir = tmp_path / 'output' / 'nfet_li1__nfet_li1'
-    if saved == 'result':
-        destination = run_dir / 'nfet_li1_k25d_pex_result.pb.json'
-        description = f'the 2.5D extraction result {destination} of the run'
-        run = extract(tmp_path / 'output', NFET, '--mode', 'RC', '--pex-result-format', 'json',
-                      option, str(destination))
+@pytest.mark.parametrize('saved', ['result-json', 'result-pb', 'lvs-database'])
+def test_retry_preserves_result_when_output_aliases_it(tmp_path: Path, option: str, saved: str):
+    out_dir = tmp_path / 'output'
+    if saved == 'lvs-database':
+        def run(*arguments: str) -> Run:
+            return extract_with_its_lvs(out_dir, *arguments)
     else:
-        destination = run_dir / 'nfet_li1.lvsdb.gz'
-        description = f'the LVS database {destination} of the run'
-        run = extract_with_its_lvs(tmp_path / 'output', option, str(destination))
-    assert run.code == 1, run.output
-    assert f'{option} {destination} would overwrite {description}' in ' '.join(run.output.split()), run.output
-    assert not run.written() and not any(f.kind == FileKind.PEX_RESULT for f in run.cli.run_result.files), run.output
+        result_format = saved.removeprefix('result-')
+
+        def run(*arguments: str) -> Run:
+            return extract(out_dir, NFET, '--mode', 'RC', '--pex-result-format', result_format, *arguments)
+    first = run()
+    assert first.code == 0, first.output
+    destination = first.result_path.parent / 'nfet_li1.lvsdb.gz' if saved == 'lvs-database' else first.result_path
+    description = 'the LVS database' if saved == 'lvs-database' else 'the 2.5D extraction result'
+    saved_files = {path: path.read_bytes() for path in {first.result_path, destination}}
+
+    retry = run(option, str(destination))
+    assert retry.code == 1, retry.output
+    assert (f'{option} {destination} would overwrite {description} {destination} of the run'
+            in ' '.join(retry.output.split())), retry.output
+    assert not retry.written() and not any(f.kind == FileKind.PEX_RESULT for f in retry.cli.run_result.files)
+    assert {path: path.read_bytes() for path in saved_files} == saved_files
+    if saved == 'lvs-database':
+        again = extract_again_with_its_lvs(tmp_path / 'again', first.result_path)
+    else:
+        again = extract_again(tmp_path / 'again', NFET, first.result_path, '--mode', 'RC')
+    assert again.code == 0, again.output
 
 
 def test_other_arguments_are_checked_before_the_result_is_read(tmp_path: Path):
