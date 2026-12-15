@@ -1,5 +1,9 @@
 # Repeat a finite-length calibration study
 
+For independent solves on a Linux server or a Mac with Docker Desktop, use
+the [batch launcher](../../../scripts/calibration_batch/README.md) with the
+same workflow specification.
+
 Generate an editable workflow without preparing geometry or running solvers:
 
 ```sh
