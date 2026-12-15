@@ -46,12 +46,16 @@ from kpex.tech_info import TechInfo
 from kpex_protobuf.kpex.klayout.r_extractor_tech_pb2 import RExtractorTech
 import kpex_protobuf.kpex.layout.location_pb2 as location_pb2
 import kpex_protobuf.kpex.r.r_network_pb2 as r_network_pb2
+import kpex_protobuf.kpex.result.pex_result_pb2 as pex_result_pb2
 import kpex_protobuf.kpex.tech.tech_pb2 as tech_pb2
 from tests.common.klayout_resistor_networks import Node, Resistor, ResistorNetwork
+from tests.common.lvsdb_fixtures import lvsdb_fixture_path
+from tests.common.pdk_test_config import PDKName, PDKTestConfig
 from tests.klayout.rex_core_test import request_for_regions
 
 
 REPO_DIR = os.path.realpath(os.path.join(__file__, '..', '..', '..'))
+LVS_DIR = os.path.join(REPO_DIR, 'testdata', 'klayout', 'lvs')
 
 
 def ihp_sg13g2_tech() -> tech_pb2.Technology:
@@ -64,10 +68,10 @@ def sky130a_tech() -> tech_pb2.Technology:
 
 def r_extractor(tech: tech_pb2.Technology,
                 top_cell: str = 'rfnmos_w1u_l0u72',
-                lvsdb_file_name: str = 'rfnmos_w1u_l0u72.lvsdb.gz',
+                lvsdb_path: str = os.path.join(LVS_DIR, 'rfnmos_w1u_l0u72.lvsdb.gz'),
                 skip_simplify: bool = False) -> RExtractor:
     lvsdb = kdb.LayoutVsSchematic()
-    lvsdb.read(os.path.join(REPO_DIR, 'testdata', 'klayout', 'lvs', lvsdb_file_name))
+    lvsdb.read(lvsdb_path)
     pex_context = KLayoutExtractionContext.prepare_extraction(top_cell=top_cell,
                                                               lvsdb=lvsdb,
                                                               tech=TechInfo(tech=tech, dielectric_filter=None),
@@ -207,7 +211,7 @@ class RExtractorTechTest(unittest.TestCase):
         # IND.pin marks the ports of the inductors and joins them to their leads, a pin layer like Metal1.pin,
         # rather than an LVS layer the tech info doesn't know (#350)
         cell_name = 'inductor2_w2u_d15u48_1_turn'
-        r_extractor(ihp_sg13g2_tech(), top_cell=cell_name, lvsdb_file_name=f"{cell_name}.lvsdb.gz") \
+        r_extractor(ihp_sg13g2_tech(), top_cell=cell_name, lvsdb_path=os.path.join(LVS_DIR, f"{cell_name}.lvsdb.gz")) \
             .prepare_r_extractor_tech_pb(RExtractorTech())
 
 
@@ -395,7 +399,7 @@ class RExtractorNodesAtPolygonsTest(unittest.TestCase):
 def nfet_li1_redux_networks() -> Dict[str, r_network_pb2.RNetwork]:
     rex = r_extractor(sky130a_tech(),
                       top_cell='nfet_li1_redux',
-                      lvsdb_file_name='nfet_li1_redux_reordered_lvs_layers.lvsdb.gz',
+                      lvsdb_path=os.path.join(LVS_DIR, 'nfet_li1_redux_reordered_lvs_layers.lvsdb.gz'),
                       skip_simplify=True)  # like kpex
     result = rex.extract(rex.prepare_request())
     return {network.net_name: network for network in result.networks}
@@ -454,3 +458,40 @@ class RExtractorNodeNameTest(unittest.TestCase):
                           'sky130_gnd': []},
                          {net_name: sorted(n.node_name for n in network.nodes)
                           for net_name, network in nfet_li1_redux_networks().items()})
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("R", "Node Locations")
+def test_polygon_port_is_at_its_polygon_wherever_klayout_locates_its_node():
+    # KLayout joins the internal nodes of a short to the first of its ports, extending that port's location by theirs,
+    # and which port comes first can differ from run to run (KLayout 0.30.14). So the device terminal $11.P0.Metal4
+    # of this layout, the box (48665,-840;48770,-640), shorted to the via on it, came back at that box or at
+    # (48665,-840;48770,-630), and the capacitances near the port went to other nodes (#799).
+    # With the locations of the ports extended like that, the extraction saves the same locations
+    cell_name = 'cap_cmomi_w3u_l2u_m4_m5_orientations'
+    gds_path = PDKTestConfig(PDKName.IHP_SG13G2).gds_path('test_patterns', f"{cell_name}.gds.gz")
+    rex = r_extractor(ihp_sg13g2_tech(), top_cell=cell_name,
+                      lvsdb_path=lvsdb_fixture_path(PDKName.IHP_SG13G2, gds_path),
+                      skip_simplify=True)  # like kpex
+    request = rex.prepare_request()
+
+    klayout_location = klp.RNode.location
+    joined_location_height = 10 * rex.pex_context.dbu  # the 10 DBU between the port and its short's internal nodes
+
+    def location_extended_by_joined_nodes(node: klp.RNode) -> kdb.DBox:
+        box = klayout_location(node)
+        if node.type() != klp.RNodeType.PolygonPort:
+            return box
+        return box + kdb.DBox(box.left, box.top, box.right, box.top + joined_location_height)
+
+    def node_locations(result: pex_result_pb2.RExtractionResult) -> Dict[Tuple[str, str], location_pb2.Location]:
+        return {(network.net_name, node.node_name): node.location
+                for network in result.networks for node in network.nodes}
+
+    locations = node_locations(rex.extract(request))
+    with mock.patch.object(klp.RNode, 'location', location_extended_by_joined_nodes):
+        locations_extended_by_klayout = node_locations(rex.extract(request))
+
+    assert locations_extended_by_klayout == locations
+    box = locations[('$11', 'P0.Metal4')].box
+    assert (box.lower_left.x, box.lower_left.y, box.upper_right.x, box.upper_right.y) == (48665, -840, 48770, -640)
