@@ -32,6 +32,7 @@ from unittest import mock
 import allure
 import klayout.db as kdb
 import klayout.pex as klp
+import pytest
 
 from kpex.klayout.lvsdb_extractor import KLayoutExtractionContext
 from kpex.rcx25.r.r_extractor import (
@@ -47,6 +48,7 @@ import kpex_protobuf.kpex.layout.location_pb2 as location_pb2
 import kpex_protobuf.kpex.r.r_network_pb2 as r_network_pb2
 import kpex_protobuf.kpex.tech.tech_pb2 as tech_pb2
 from tests.common.klayout_resistor_networks import Node, Resistor, ResistorNetwork
+from tests.klayout.rex_core_test import request_for_regions
 
 
 REPO_DIR = os.path.realpath(os.path.join(__file__, '..', '..', '..'))
@@ -260,35 +262,50 @@ def test_open_resistor_keeps_its_nodes_in_separate_network_pieces():
     assert pieces == {frozenset((pin.object_id(), junction.object_id())), frozenset((floating.object_id(),))}
 
 
-def ordered_node_ids(resistor_at_node_id: int) -> List[int]:
+# NOTE: X and Y are at the same location, C lies between A and B in the order of the locations
+A = Node(1, kdb.DBox(0, 0, 1, 1))
+B = Node(2, kdb.DBox(4, 0, 5, 1))
+C = Node(3, kdb.DBox(2, 4, 3, 5))
+X = Node(4, kdb.DBox(2, 0, 3, 1))
+Y = Node(5, X.box)
+
+
+def saved_network(nodes: List[Node], resistors: List[Resistor]) -> r_network_pb2.RNetwork:
     """
-    The order of nodes 4 and 5 at the same location, 4 with a resistor to the shorted nodes 1 and 2,
-    at the given one of them, and 5 with a resistor to node 3, which lies between them in the order of the locations
+    The resistor network that the R extractor saves of KLayout's, given by its nodes and resistors
+    in the order KLayout creates them in
     """
-    shorted = [Node(1, kdb.DBox(0, 0, 1, 1)), Node(2, kdb.DBox(4, 0, 5, 1))]
-    between = Node(3, kdb.DBox(2, 4, 3, 5))
-    coincident = [Node(4, kdb.DBox(2, 0, 3, 1)), Node(5, kdb.DBox(2, 0, 3, 1))]
-    network = ResistorNetwork(nodes=[*shorted, between, *coincident],
-                              resistors=[Resistor(shorted[0], shorted[1], 0.0),
-                                         Resistor(coincident[0], shorted[resistor_at_node_id - 1], 1.0),
-                                         Resistor(coincident[1], between, 1.0)])
-    rex = RExtractor(pex_context=mock.Mock(dbu=0.001),
-                     substrate_algorithm=RExtractorTech.Algorithm.ALGORITHM_TESSELATION,
-                     wire_algorithm=RExtractorTech.Algorithm.ALGORITHM_SQUARE_COUNTING,
-                     delaunay_b=0.5,
-                     delaunay_amax=0.0,
-                     via_merge_distance=0.0,
-                     skip_simplify=True)
-    return [node.object_id() for node in rex.ordered_nodes(network, {0: 'met1'}, rex.shorted_nodes(network))]
+    rex, request = request_for_regions(RExtractorTech.Algorithm.ALGORITHM_SQUARE_COUNTING, {}, [])
+    request.net_extraction_requests[0].net_name = 'N'
+    with mock.patch('kpex.rcx25.r.r_extractor.extract_resistor_network',
+                    return_value=ResistorNetwork(nodes, resistors)):
+        return rex.extract(request).networks[0]
 
 
 @allure.parent_suite("Unit Tests")
 @allure.tag("R", "Node Names")
-def test_nodes_at_the_same_location_are_in_the_same_order_whichever_shorted_node_their_resistor_is_at():
-    # NOTE: KLayout attaches each resistor at nodes that it shorts to one of them, which can differ from run to run
-    #       (#792), and the nodes at the same location are in the order of their resistors (#286)
-    assert ordered_node_ids(resistor_at_node_id=1) == [1, 4, 5, 3, 2]
-    assert ordered_node_ids(resistor_at_node_id=2) == [1, 4, 5, 3, 2]
+@pytest.mark.parametrize('resistors_of_x', [
+    pytest.param([Resistor(X, B, 1.0)], id='at_the_other_shorted_node'),
+    pytest.param([Resistor(X, A, 2.0), Resistor(X, B, 2.0)], id='in_parallel_at_both'),
+])
+def test_nodes_at_the_same_location_are_saved_alike_whichever_shorted_nodes_their_resistors_are_at(
+        resistors_of_x: List[Resistor]):
+    # NOTE: KLayout attaches a resistor at nodes that it shorts to any of them, which can differ from run to run
+    #       (#792), and the nodes at the same location are in the order of what they connect to (#286).
+    #       X's resistance is Y's, so X and Y swapped places when in the order of the node at X's resistor
+    #       (C lies between A and B), or of the resistors in parallel rather than their equivalent
+    shorted = [Resistor(A, B, 0.0), Resistor(Y, C, 1.0)]
+    expected = saved_network([A, B, C, X, Y], [*shorted, Resistor(X, A, 1.0)])
+    assert saved_network([A, B, C, X, Y], [*shorted, *resistors_of_x]) == expected
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("R", "Node Names")
+def test_nodes_at_the_same_location_shorted_to_different_nodes_are_saved_alike_in_either_creation_order():
+    # NOTE: X and Y have equal resistors to the same node, so only the nodes they are shorted to tell them apart
+    nodes = [A, B, C, X, Y]
+    resistors = [Resistor(A, X, 0.0), Resistor(B, Y, 0.0), Resistor(X, C, 1.0), Resistor(Y, C, 1.0)]
+    assert saved_network(nodes[::-1], resistors[::-1]) == saved_network(nodes, resistors)
 
 
 def network_of_metal_and_well(joined_by_via: bool, with_metal: bool = True) -> klp.RNetwork:
