@@ -173,13 +173,10 @@ def replay_fit(fit_path: Path, study_path: Path, qualification_path: Path, proto
     _require_completed_fit(replayed)
     if not _matches_replayed_fit(saved, replayed):
         raise CalibrationError(f'{label} differs from the replayed fit')
-    # Overlap is also a fixed input to the fringe integral. Once replay
-    # verifies it, both the refit and the exported row must use the exact
-    # same recorded area term, even if a different platform rounded it differently.
-    if isinstance(saved, CalibrationOverlapFitReport) and saved.fit.status == saved.fit.ACCEPTED:
-        replayed.fit.area_coupling_f_per_um2 = saved.fit.area_coupling_f_per_um2
-    verified = VerifiedFit(replayed, evidence, fit_digest, study_path,
-                           ((fit_path, fit_digest), (study_path, replayed.study_sha256),
+    # Replay verifies the whole report. Use the same recorded values for
+    # downstream fits and table rows even when local arithmetic rounds differently.
+    verified = VerifiedFit(saved, evidence, fit_digest, study_path,
+                           ((fit_path, fit_digest), (study_path, saved.study_sha256),
                             (qualification_path, qualification_digest)))
     verified.verify_unchanged()
     return verified
@@ -243,6 +240,10 @@ def _align_length_parameters(saved: Union[CalibrationSidewallFitReport, Calibrat
     elif isinstance(fit, CalibrationFringeFitReport):
         parameters = ('edge_to_receiver_coefficient_f_per_um', 'receiver_to_edge_coefficient_f_per_um')
         sections, saved_sections = fit.fit.cross_sections, saved.fit.cross_sections
+        # The arctangent integral can round differently across platforms.
+        # The fixed area coefficient and overlap width still compare exactly.
+        for section, supplied in zip(sections, saved_sections):
+            _accept_roundoff(section, supplied, ('edge_to_receiver_weight', 'receiver_to_edge_weight'))
     else:
         raise NotImplementedError(f'Length fit replay comparison for {type(fit).__name__}')
     _accept_roundoff(fit.fit, saved.fit, (*parameters, 'condition_number'))

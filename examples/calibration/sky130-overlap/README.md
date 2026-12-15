@@ -243,7 +243,10 @@ later overlap entry before a dependent fringe fit.
 
 Each fit's case membership, roles, numerical eligibility decisions and results
 must agree with replay. The comparison allows floating-point roundoff on
-computed results. Keep the study's referenced collections, the preparations and scenes,
+computed results. After verification, the exporter uses the coefficients
+recorded in each accepted fit report.
+
+Keep the study's referenced collections, the preparations and scenes,
 run manifests, checkpoints and native outputs covered by their artifact
 records. A current solver backend and its protobuf schemas are needed to
 read those files. Supply archives from a source you trust. Replay checks
@@ -328,10 +331,11 @@ qualification and study digests. The exporter requires all three to match
 and checks the ordered layer and process-profile bindings. A numerically
 equal value from different evidence cannot replace that dependency.
 
-Replay allows numerical roundoff in recomputing the accepted overlap area
-coefficient. The dependent fit and the candidate table both use the verified
-value recorded in the overlap report, converted to aF/µm². The fixed area
-term and both directional weights must match exactly during fringe replay.
+The dependent fit and the candidate table use the same recorded overlap
+coefficient, converted to aF/µm². Fringe replay requires the fixed coefficient
+and geometry, including the overlap width, to match exactly. Both directional
+weights are computed from the arctangent integral and can differ by roundoff
+across platforms.
 
 Fringe acceptance is conditional on the fixed overlap. The fringe
 residuals and refinement comparisons do not quantify uncertainty in
