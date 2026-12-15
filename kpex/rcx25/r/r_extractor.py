@@ -1138,7 +1138,7 @@ class RExtractor:
             if computed_layer_info and computed_layer_info.layer_info.purpose in (LP.PURPOSE_NWELL, LP.PURPOSE_PWELL):
                 well_layer_ids.add(c.layer.id)
 
-        nets_with_point_contacts: Set[NetName] = set()
+        point_contact_layers_by_net: Dict[NetName, Set[LayerName]] = defaultdict(set)
         nets_with_isolated_wells: List[NetName] = []
         nets_with_cuts_along_conductors: List[NetName] = []
 
@@ -1344,8 +1344,12 @@ class RExtractor:
 
             retained = [piece for piece in pieces if piece[0].object_id() not in isolated_well_node_ids]
             if len(retained) > 1:
-                if self.point_contact_between_pieces(retained, regions, wire_layer_ids, self.pex_context.dbu):
-                    nets_with_point_contacts.add(result_network.net_name)
+                point_contact_layer_ids = self.point_contact_layer_ids(retained, regions, wire_layer_ids,
+                                                                       self.pex_context.dbu)
+                if point_contact_layer_ids:
+                    # NOTE: by name, as an ideal layer has the one of its conductor
+                    point_contact_layers_by_net[result_network.net_name].update(
+                        layer_names[layer_id] for layer_id in point_contact_layer_ids)
                 node_ids = self.substrate_joined_node_ids(result_network, regions, layer_names, well_layer_ids)
                 result_network.substrate_joined_node_ids.extend(sorted(node_ids))
 
@@ -1358,9 +1362,11 @@ class RExtractor:
                  "alone, with a short port for each model, as a port can't connect a model in parallel to it: " +
                  listed_names(sorted(nets_with_cuts_along_conductors)))
 
-        if nets_with_point_contacts:
-            warning("LVS joins conductor shapes that touch only at a point on " +
-                    ', '.join(f"'{name}'" for name in sorted(nets_with_point_contacts)) +
+        if point_contact_layers_by_net:
+            # NOTE: separated by semicolons, as a net name can have commas, e.g. of several labels
+            warning("LVS joins conductor shapes that touch only at a point: " +
+                    '; '.join(f"'{net_name}' on {', '.join(sorted(layers))}"
+                              for net_name, layers in sorted(point_contact_layers_by_net.items())) +
                     ". The extracted conductors provide no DC path between the pieces at those contacts. "
                     "Capacitances on a separate piece can be left floating.")
 
@@ -1553,14 +1559,21 @@ class RExtractor:
         return list(pieces.values())
 
     @staticmethod
-    def point_contact_between_pieces(pieces: List[List[klp.RNode]], regions: Dict[int, kdb.Region],
-                                     conductor_layers: Set[int], dbu: float) -> bool:
-        """Whether sheets belonging to different resistive components meet at a single point."""
+    def point_contact_layer_ids(pieces: List[List[klp.RNode]], regions: Dict[int, kdb.Region],
+                                conductor_layers: Set[int], dbu: float) -> Set[int]:
+        """
+        :return: the conductor layers on which sheets of different pieces of the network meet at a single point,
+                 also through a chain of such contacts, of sheets without nodes in between
+        """
         index = RegionIndex()
+        layer_ids: Set[int] = set()
         for layer in conductor_layers.intersection(regions):
             metal = regions[layer]
             sheets = metal.merged(True, 0)
-            if sheets.count() == metal.merged(False, 0).count():
+            # NOTE: of maximum coherence, so the sheets that touch at a point are one polygon,
+            #       which LVS joins to one net
+            joined_sheets = metal.merged(False, 0)
+            if sheets.count() == joined_sheets.count():
                 continue
 
             # Use nodes on the actual network: another layer can connect two
@@ -1575,16 +1588,17 @@ class RExtractor:
                         if len(candidates) == 1:
                             owners[candidates[0]].add(component)
 
-            by_component: Dict[int, kdb.Region] = defaultdict(kdb.Region)
+            # NOTE: per joined sheet, as a sheet without nodes is of no piece, but LVS still joins
+            #       the sheets it touches at a point, e.g. in the middle of a chain of them
+            components_by_joined_sheet: Dict[kdb.Polygon, Set[int]] = defaultdict(set)
             for sheet, components in owners.items():
                 if len(components) == 1:
-                    by_component[next(iter(components))].insert(sheet)
-            previous = kdb.Region()
-            for group in by_component.values():
-                if not group.interacting(previous).is_empty():
-                    return True
-                previous.insert(group)
-        return False
+                    for joined_sheet in index.near(joined_sheets, sheet.bbox()).each():
+                        if joined_sheet.touches(sheet):
+                            components_by_joined_sheet[joined_sheet].update(components)
+            if any(len(components) > 1 for components in components_by_joined_sheet.values()):
+                layer_ids.add(layer)
+        return layer_ids
 
     @staticmethod
     def isolated_well_node_ids(pieces: List[List[klp.RNode]],
