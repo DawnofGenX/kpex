@@ -1,0 +1,215 @@
+#
+# --------------------------------------------------------------------------------
+# SPDX-FileCopyrightText: 2024-2026 Martin Jan Köhler and Harald Pretl
+# Johannes Kepler University, Institute for Integrated Circuits.
+#
+# This file is part of KPEX
+# (see https://github.com/iic-jku/kpex).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <http://www.gnu.org/licenses/>.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# --------------------------------------------------------------------------------
+
+"""The connectivity snapshot: what its reader accepts and rejects, without KLayout."""
+
+import math
+from pathlib import Path
+import subprocess
+import sys
+from typing import Callable
+
+import allure
+import pytest
+
+from kpex.common.artifacts import ArtifactError, ProtobufEncoding
+from kpex.common.connectivity_snapshot import (
+    CONNECTIVITY_SNAPSHOT_SCHEMA_VERSION, read_connectivity_snapshot, write_connectivity_snapshot,
+)
+from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import Circuit, ConnectivitySnapshot, DeviceClass
+
+pytestmark = allure.parent_suite('Unit Tests')
+
+REPO_DIR = Path(__file__).resolve().parents[2]
+
+
+def snapshot() -> ConnectivitySnapshot:
+    """
+    A circuit TOP with a MOSFET on the nets S, G, D and B, which is the substrate, and an instance of SUB.
+    Each ID is the smallest valid one, 1, or the next.
+    """
+    result = ConnectivitySnapshot(schema_version=CONNECTIVITY_SNAPSHOT_SCHEMA_VERSION, kpex_version='0.0.0',
+                                  top_circuit_id=1, substrate_net_id=4)
+    mos = result.device_classes.add(id=1, name='nfet', type=DeviceClass.MOSFET_4,
+                                    terminal_names=['S', 'G', 'D', 'B'])
+    mos.parameter_definitions.add(name='W', is_primary=True, si_scaling=1e-6, geo_scaling_exponent=1.0)
+    mos.parameter_definitions.add(name='L', is_primary=True, si_scaling=1e-6, geo_scaling_exponent=1.0)
+    top = result.circuits.add(id=1, name='TOP')
+    for net_id, name in enumerate(('S', 'G', 'D', 'B'), start=1):
+        top.nets.add(id=net_id, name=name)
+        top.ports.add(id=net_id, name=name, net_id=net_id)
+    top.devices.add(id=1, name='M1', device_class_id=1, terminal_net_ids=[1, 2, 3, 4],
+                    parameter_values=[1.0, 0.15], schematic_name='M0')
+    sub = result.circuits.add(id=2, name='SUB')
+    sub.nets.add(id=1, name='X')
+    sub.ports.add(id=1, name='X', net_id=1)
+    top.subcircuit_instances.add(id=1, name='I1', circuit_id=2, port_net_ids=[2])
+    return result
+
+
+def top(changed: ConnectivitySnapshot) -> Circuit:
+    return changed.circuits[0]
+
+
+def device(changed: ConnectivitySnapshot) -> Circuit.Device:
+    return changed.circuits[0].devices[0]
+
+
+@pytest.mark.parametrize('encoding', list(ProtobufEncoding))
+def test_snapshot_reads_back_unchanged(tmp_path: Path, encoding: ProtobufEncoding):
+    path = write_connectivity_snapshot(tmp_path / f'connectivity{encoding.suffix}', snapshot())
+    assert read_connectivity_snapshot(path) == snapshot()
+
+
+def clear_substrate(changed: ConnectivitySnapshot):
+    changed.ClearField('substrate_net_id')
+
+
+def instantiate(changed: ConnectivitySnapshot, parent: int, child: int):
+    port_count = len(changed.circuits[child - 1].ports)
+    changed.circuits[parent - 1].subcircuit_instances.add(id=9, name='I9', circuit_id=child,
+                                                          port_net_ids=[0] * port_count)
+
+
+# NOTE: what the netlist writer would otherwise resolve wrongly or not at all: the IDs and references
+#       that attach parasitics to devices and nets, at the boundaries of their ranges and counts
+@pytest.mark.parametrize('change,message', [
+    (lambda s: setattr(s, 'schema_version', 0), 'unsupported schema version 0, supported: 1'),
+    (lambda s: setattr(s, 'schema_version', 2), 'unsupported schema version 2, supported: 1'),
+    (lambda s: setattr(s.device_classes[0], 'id', 0), 'a device class has ID 0, IDs are positive'),
+    (lambda s: s.device_classes.add().CopyFrom(s.device_classes[0]), 'a device class has the ID 1 of another'),
+    (lambda s: s.device_classes.add(id=2, name='nfet', type=DeviceClass.GENERIC),
+     "the device class name 'nfet' is not unique"),
+    (lambda s: setattr(s.device_classes[0], 'type', DeviceClass.TYPE_UNSPECIFIED),
+     "device class 'nfet' has unsupported type 0, supported: GENERIC, MOSFET_3"),
+    (lambda s: setattr(s.device_classes[0], 'type', 99), "device class 'nfet' has unsupported type 99"),
+    (lambda s: s.device_classes[0].terminal_names.pop(),
+     "device class 'nfet' of type MOSFET_4 has 3 terminals, not at least 4"),
+    (lambda s: s.device_classes[0].terminal_names.__setitem__(3, 'S'),
+     "device class 'nfet' has terminal names that are not unique"),
+    (lambda s: setattr(s.device_classes[0].parameter_definitions[1], 'name', ''),
+     "device class 'nfet' has a parameter without name"),
+    (lambda s: setattr(s.device_classes[0].parameter_definitions[0], 'si_scaling', math.nan),
+     "the SI scaling of parameter 'W' of device class 'nfet' is not finite"),
+    (lambda s: setattr(s.circuits[1], 'id', 0), 'a circuit has ID 0, IDs are positive'),
+    (lambda s: setattr(s.circuits[1], 'name', 'TOP'), "the circuit name 'TOP' is not unique"),
+    (lambda s: setattr(top(s).nets[3], 'id', 3), "a net of circuit 'TOP' has the ID 3 of another"),
+    (lambda s: setattr(top(s).nets[3], 'name', 'g'), "the net name 'g' of circuit 'TOP' is not unique regardless"),
+    (lambda s: setattr(top(s).nets[3], 'name', ''), "net 4 of circuit 'TOP' has no name"),
+    (lambda s: setattr(top(s).ports[0], 'net_id', 5), "port 'S' of circuit 'TOP' refers to net 5, which the"),
+    (lambda s: setattr(top(s).ports[1], 'id', 1), "a port of circuit 'TOP' has the ID 1 of another"),
+    (lambda s: setattr(device(s), 'id', 0), "a device of circuit 'TOP' has ID 0, IDs are positive"),
+    (lambda s: setattr(device(s), 'device_class_id', 2),
+     "device 1 of circuit 'TOP' refers to device class 2, which the snapshot lacks"),
+    (lambda s: device(s).terminal_net_ids.pop(),
+     "device 1 of circuit 'TOP' has 3 terminal nets, its class 'nfet' has 4 terminals"),
+    (lambda s: device(s).terminal_net_ids.append(1),
+     "device 1 of circuit 'TOP' has 5 terminal nets, its class 'nfet' has 4 terminals"),
+    (lambda s: device(s).terminal_net_ids.__setitem__(2, 5), "device 1 of circuit 'TOP' refers to net 5"),
+    (lambda s: device(s).parameter_values.pop(),
+     "device 1 of circuit 'TOP' has 1 parameter values, its class 'nfet' defines 2 parameters"),
+    (lambda s: device(s).parameter_values.__setitem__(1, math.inf),
+     "device 1 of circuit 'TOP' has a parameter L that is not finite: inf"),
+    (lambda s: device(s).parameter_values.__setitem__(0, math.nan),
+     "device 1 of circuit 'TOP' has a parameter W that is not finite: nan"),
+    (lambda s: setattr(top(s).subcircuit_instances[0], 'circuit_id', 3),
+     "subcircuit instance 1 of circuit 'TOP' refers to circuit 3, which the snapshot lacks"),
+    (lambda s: top(s).subcircuit_instances[0].port_net_ids.append(1),
+     "subcircuit instance 1 of circuit 'TOP' has 2 port nets, its circuit 'SUB' has 1 ports"),
+    (lambda s: instantiate(s, 2, 2), "circuit 'SUB' instantiates itself"),
+    (lambda s: instantiate(s, 2, 1), "instantiates itself"),
+    (lambda s: setattr(s, 'top_circuit_id', 3), 'the top circuit 3 is not a circuit of the snapshot'),
+    (clear_substrate, 'the substrate net is missing'),
+    (lambda s: setattr(s, 'substrate_net_id', 5), 'the substrate net 5 is not a net of the top circuit'),
+    (lambda s: setattr(s, 'new_substrate_net_name', ''), 'the new substrate net has no name'),
+    (lambda s: setattr(s, 'new_substrate_net_name', 'b'),
+     "the new substrate net 'b' is a net of the top circuit, refer to it by substrate_net_id"),
+])
+def test_invalid_snapshot_is_rejected(tmp_path: Path, change: Callable[[ConnectivitySnapshot], None], message: str):
+    changed = snapshot()
+    change(changed)
+    path = tmp_path / 'connectivity.pb'
+    with pytest.raises(ArtifactError, match='Invalid connectivity snapshot') as written:
+        write_connectivity_snapshot(path, changed)
+    assert message in str(written.value)
+    assert not path.exists()
+    # NOTE: as another producer could write it
+    path.write_bytes(changed.SerializeToString())
+    with pytest.raises(ArtifactError, match='Invalid connectivity snapshot') as read:
+        read_connectivity_snapshot(path)
+    assert message in str(read.value)
+
+
+@pytest.mark.parametrize('change', [
+    # unconnected terminals and ports
+    lambda s: device(s).terminal_net_ids.__setitem__(3, 0),
+    lambda s: setattr(top(s).ports[0], 'net_id', 0),
+    lambda s: top(s).subcircuit_instances[0].port_net_ids.__setitem__(0, 0),
+    # terminals that a rule deck adds to those of the type (e.g. a bulk of a resistor)
+    lambda s: (s.device_classes[0].terminal_names.append('W'), device(s).terminal_net_ids.append(4)),
+    # a substrate net that the netlist lacks, and names that differ from each other in case only elsewhere
+    lambda s: setattr(s, 'new_substrate_net_name', 'VSUBS'),
+    lambda s: setattr(s.circuits[1].nets[0], 'name', 's'),
+    # a circuit instantiated twice, without a cycle
+    lambda s: instantiate(s, 1, 2),
+    # the largest IDs
+    lambda s: (setattr(device(s), 'id', 2 ** 64 - 1), setattr(s.circuits[1], 'id', 2 ** 64 - 1),
+               setattr(top(s).subcircuit_instances[0], 'circuit_id', 2 ** 64 - 1)),
+], ids=['terminal', 'port', 'subcircuit-port', 'added-terminal', 'new-substrate', 'case-in-other-circuit',
+        'instantiated-twice', 'largest-ids'])
+def test_valid_snapshot_is_accepted(tmp_path: Path, change: Callable[[ConnectivitySnapshot], None]):
+    changed = snapshot()
+    change(changed)
+    path = write_connectivity_snapshot(tmp_path / 'connectivity.pb', changed)
+    assert read_connectivity_snapshot(path) == changed
+
+
+@pytest.mark.parametrize('encoding,message', [
+    (ProtobufEncoding.BINARY, 'unsupported schema version 0'),
+    (ProtobufEncoding.JSON, 'Cannot read protobuf artifact'),
+])
+def test_empty_file_is_rejected(tmp_path: Path, encoding: ProtobufEncoding, message: str):
+    path = tmp_path / f'connectivity{encoding.suffix}'
+    path.write_bytes(b'')
+    with pytest.raises(ArtifactError, match=message):
+        read_connectivity_snapshot(path)
+
+
+def test_reader_imports_no_klayout(tmp_path: Path):
+    path = write_connectivity_snapshot(tmp_path / 'connectivity.pb', snapshot())
+    script = f'''
+import importlib.abc
+import sys
+class Forbidden(importlib.abc.MetaPathFinder):
+    def find_spec(self, fullname, path=None, target=None):
+        if fullname.split('.')[0] == 'klayout':
+            raise AssertionError('imports ' + fullname)
+sys.meta_path.insert(0, Forbidden())
+from pathlib import Path
+from kpex.common.connectivity_snapshot import read_connectivity_snapshot
+print(read_connectivity_snapshot(Path({str(path)!r})).circuits[0].name)
+'''
+    result = subprocess.run([sys.executable, '-c', script], capture_output=True, text=True, encoding='utf-8',
+                            cwd=REPO_DIR)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == 'TOP', result.stderr

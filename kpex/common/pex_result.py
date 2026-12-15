@@ -62,7 +62,8 @@ def pex_result_max_bytes(encoding: ProtobufEncoding) -> int:
 
 def remove_pex_result(stem: str):
     """
-    Removes the result of an earlier run in either encoding, so that a failed rerun leaves none.
+    Removes the result of an earlier run, or an artifact of it, in either encoding, so that a failed rerun
+    leaves none.
     Like os.unlink, it never follows a symlink.
 
     :param stem: the path of the result without the suffix of its encoding
@@ -285,7 +286,8 @@ def _validate_analytical_capacitances(capacitances: AnalyticalCapacitanceResult,
 
 def _validated_input_artifacts(result: PEXResult) -> List[ArtifactReference]:
     """
-    :return: the artifacts among the inputs: the LVS database, if the extraction run wrote it
+    :return: the artifacts among the inputs: the connectivity snapshot,
+             and the LVS database, if the extraction run wrote it
     """
     if not result.HasField('inputs'):
         raise ValueError('the inputs it derives from are missing')
@@ -295,7 +297,9 @@ def _validated_input_artifacts(result: PEXResult) -> List[ArtifactReference]:
     fingerprints = [(name, getattr(inputs, field)) for name, field in (('layout', 'layout'),
                                                                       ('schematic', 'schematic'))
                     if inputs.HasField(field)]
-    artifacts = []
+    if not inputs.HasField('connectivity_snapshot'):
+        raise ValueError('the connectivity snapshot it refers to is missing')
+    artifacts = [inputs.connectivity_snapshot]
     if inputs.HasField('lvs_database_artifact'):
         artifacts.append(inputs.lvs_database_artifact)
     elif inputs.HasField('lvs_database_input'):

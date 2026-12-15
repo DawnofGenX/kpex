@@ -1,0 +1,123 @@
+// --------------------------------------------------------------------------------
+// SPDX-FileCopyrightText: 2024-2026 Martin Jan Köhler and Harald Pretl
+// Johannes Kepler University, Institute for Integrated Circuits.
+//
+// This file is part of KPEX
+// (see https://github.com/iic-jku/kpex).
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <http://www.gnu.org/licenses/>.
+// SPDX-License-Identifier: GPL-3.0-or-later
+// --------------------------------------------------------------------------------
+syntax = "proto3";
+
+package kpex.connectivity;
+
+// The logical circuit that an extraction is of: circuits, nets, ports, devices and subcircuit instances,
+// as the frontend prepared them (e.g. from an LVS database), independent of the frontend's objects,
+// in binary protobuf (.pb) or protobuf JSON (.pb.json).
+//
+// IDs are positive and assigned by the producer. Those of device classes and circuits are unique within
+// the snapshot, those of nets, ports, devices and subcircuit instances within their circuit.
+// References are IDs, 0 refers to nothing (e.g. an unconnected terminal).
+// Names are for display, except net names: unique within their circuit regardless of case,
+// as SPICE reads them, as extraction results refer to nets by name.
+message ConnectivitySnapshot {
+    uint32 schema_version = 1; // Currently 1; other versions are rejected.
+    string kpex_version = 2;   // of the producer
+
+    repeated DeviceClass device_classes = 10;
+    repeated Circuit circuits = 20;
+    uint64 top_circuit_id = 30;
+
+    // The net that the capacitances to the substrate are on
+    oneof substrate {
+        uint64 substrate_net_id = 40;       // a net of the top circuit
+        string new_substrate_net_name = 41; // a net the netlist lacks, created where a capacitance needs it
+    }
+}
+
+message DeviceClass {
+    // Fixes the meaning of the leading terminals by their position, whatever their names
+    // (e.g. the interchangeable source and drain of a MOSFET), as LVS rule decks rename them,
+    // and may add further terminals (e.g. a bulk terminal of a resistor)
+    enum Type {
+        TYPE_UNSPECIFIED = 0;
+        GENERIC = 1;              // none of the following, whose terminals mean what they are named
+        MOSFET_3 = 2;             // source, gate, drain
+        MOSFET_4 = 3;             // source, gate, drain, bulk
+        BJT_3 = 4;                // collector, base, emitter
+        BJT_4 = 5;                // collector, base, emitter, substrate
+        DIODE = 6;                // anode, cathode
+        RESISTOR = 7;             // two terminals
+        RESISTOR_WITH_BULK = 8;   // two terminals, bulk
+        CAPACITOR = 9;            // two terminals
+        CAPACITOR_WITH_BULK = 10; // two terminals, bulk
+        INDUCTOR = 11;            // two terminals
+    }
+
+    message ParameterDefinition {
+        string name = 1;
+        string description = 2;
+        double default_value = 3;
+        bool is_primary = 4;           // compared by LVS, and written into netlists
+        double si_scaling = 5;         // of the value to SI units, e.g. 1e-6 for µm
+        double geo_scaling_exponent = 6; // of the layout scaling factor, e.g. 1 for a length, 2 for an area
+    }
+
+    uint64 id = 1;
+    string name = 2;          // as LVS names it, e.g. sky130_fd_pr__nfet_01v8, by which device models map it
+    Type type = 3;
+    string description = 4;
+    repeated string terminal_names = 10;                     // in terminal order
+    // in parameter order, as LVS defines them (rule decks replace those of the type, e.g. w, l and m of resistors)
+    repeated ParameterDefinition parameter_definitions = 11;
+}
+
+message Circuit {
+    message Net {
+        uint64 id = 1;
+        string name = 2;
+    }
+
+    message Port {
+        uint64 id = 1;
+        string name = 2;
+        uint64 net_id = 3;
+    }
+
+    message Device {
+        uint64 id = 1;
+        string name = 2;
+        uint64 device_class_id = 3;
+        repeated uint64 terminal_net_ids = 10; // one per terminal of its class, in order
+        repeated double parameter_values = 11; // one per parameter definition of its class, in order, finite
+        // of the schematic device that corresponds unambiguously, without SPICE designator (e.g. N0 of XN0),
+        // empty if none does
+        string schematic_name = 20;
+    }
+
+    message SubcircuitInstance {
+        uint64 id = 1;
+        string name = 2;
+        uint64 circuit_id = 3;
+        repeated uint64 port_net_ids = 10; // one per port of its circuit, in order
+    }
+
+    uint64 id = 1;
+    string name = 2;
+    repeated Net nets = 10;
+    repeated Port ports = 20; // in order
+    repeated Device devices = 30;
+    repeated SubcircuitInstance subcircuit_instances = 40;
+}

@@ -30,7 +30,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from kpex.common.artifacts import ProtobufEncoding, artifact_reference, write_message
+from kpex.common.connectivity_snapshot import CONNECTIVITY_SNAPSHOT_SCHEMA_VERSION, write_connectivity_snapshot
 from kpex.common.pex_result import PEX_RESULT_SCHEMA_VERSION
+from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
 from kpex_protobuf.kpex.r.r_network_pb2 import RNode, RNodeRef
 from kpex_protobuf.kpex.result.pex_result_pb2 import NodeReference, PEXResult, RCX25ExtractionSettings as Settings
 
@@ -44,20 +46,37 @@ class SavedRCX25Result:
     path: Path
     encoding: ProtobufEncoding
     lvs_database: Path
+    connectivity_snapshot: Path
 
 
-def rcx25_result(root: Path, lvs_database: Path, mode: Settings.Mode = Settings.MODE_RC) -> PEXResult:
+def connectivity_snapshot() -> ConnectivitySnapshot:
+    """
+    The circuit of rcx25_result: the nets A and B, without devices, and the substrate net, which it lacks
+    """
+    snapshot = ConnectivitySnapshot(schema_version=CONNECTIVITY_SNAPSHOT_SCHEMA_VERSION, kpex_version='0.0.0',
+                                    top_circuit_id=1, new_substrate_net_name=SUBSTRATE_NET_NAME)
+    circuit = snapshot.circuits.add(id=1, name=CELL_NAME)
+    for net_id, net_name in enumerate(('A', 'B'), start=1):
+        circuit.nets.add(id=net_id, name=net_name)
+        circuit.ports.add(id=net_id, name=net_name, net_id=net_id)
+    return snapshot
+
+
+def rcx25_result(root: Path, lvs_database: Path, snapshot: Path,
+                 mode: Settings.Mode = Settings.MODE_RC) -> PEXResult:
     """
     A result of the nets A and B, each with a resistor network of two nodes, A of IDs 1 and 2, B of 5 and 6,
     coupled to each other and to the substrate
 
     :param root: the result's directory
     :param lvs_database: in the result's directory, the LVS database that the run's LVS wrote
+    :param snapshot: in the result's directory, the connectivity snapshot of the run (see connectivity_snapshot)
     :param mode: R leaves out the capacitances, C and CC the resistor networks
     """
     result = PEXResult(schema_version=PEX_RESULT_SCHEMA_VERSION, kpex_version='0.0.0')
     result.inputs.technology.resolved_technology_sha256 = TECHNOLOGY_SHA256
     result.inputs.lvs_database_artifact.CopyFrom(artifact_reference(lvs_database, root))
+    result.inputs.connectivity_snapshot.CopyFrom(artifact_reference(snapshot, root))
     cell = result.top_cell_extraction_result
     cell.cell_name = CELL_NAME
     extraction = cell.rcx25_extraction
@@ -94,11 +113,13 @@ def save_rcx25_result(directory: Path, *,
                       mode: Settings.Mode = Settings.MODE_RC,
                       encoding: ProtobufEncoding = ProtobufEncoding.BINARY) -> SavedRCX25Result:
     """
-    The result of rcx25_result, saved with the LVS database it derives from
+    The result of rcx25_result, saved with the LVS database and the connectivity snapshot it derives from
     """
     directory.mkdir(parents=True)
     lvs_database = directory / f'{CELL_NAME}.lvsdb.gz'
     lvs_database.write_bytes(b'LVS database of the run')
+    snapshot = write_connectivity_snapshot(directory / f'{CELL_NAME}_k25d_pex_connectivity{encoding.suffix}',
+                                           connectivity_snapshot())
     path = write_message(directory / f'{CELL_NAME}_k25d_pex_result{encoding.suffix}',
-                         rcx25_result(directory, lvs_database, mode), encoding=encoding)
-    return SavedRCX25Result(path=path, encoding=encoding, lvs_database=lvs_database)
+                         rcx25_result(directory, lvs_database, snapshot, mode), encoding=encoding)
+    return SavedRCX25Result(path=path, encoding=encoding, lvs_database=lvs_database, connectivity_snapshot=snapshot)

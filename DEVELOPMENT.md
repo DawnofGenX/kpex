@@ -721,7 +721,8 @@ Keys (`format_version` 1, which goes up when a key is removed or changes its mea
   of the run, e.g. its log), the netlists also with `format` (`spice`, `vacask` or `dspf`), `reduced` and
   `ports`, as the `.SUBCKT` line of the cell has them (`null` for VACASK, which names them differently)
   - kinds: `netlist`, `out_netlist` (`--out-netlist`), `netlist_csv`, `capacitance_matrix`, `report`,
-    `lvsdb`, `log`, `pex25d_file`, `pex25d_scene` and `pex_result` (the saved electrical result)
+    `lvsdb`, `log`, `pex25d_file`, `pex25d_scene`, `pex_result` (the saved electrical result)
+    and `connectivity_snapshot` (the circuit that a saved result refers to)
   - not the intermediate files, e.g. the layout dumps and the solver input
 - `warnings`, `errors`: as logged (`--log-level error` leaves out the warnings)
 - the keys of what a run didn't get to, e.g. `devices` before LVS, or `halo_um` of MAGIC, are `null`
@@ -743,6 +744,7 @@ as saved. It has:
   `--gds` and `--schematic` files
 - the LVS database: the one the run's LVS wrote, as an artifact of the result's directory, or the
   `--lvsdb` file, by its SHA256
+- the connectivity snapshot of the run (see below), as an artifact of the result's directory
 
 A capacitance is between two node references, one per netlist node: a net with the ID of a node
 of its resistor network, or a net alone where no node of its network carries the name of the net.
@@ -761,17 +763,17 @@ The node IDs of the resistor networks are those of the extraction, which differ 
 two extractions of the same inputs give the same netlists, but not the same result bytes.
 
 `kpex extract --2.5D --from-result PATH` writes the netlists of a result again (see the README).
-Before it reads the layout or the LVS database, it compares the result with the run:
+Before it reads the layout, it compares the result with the run:
 - the SHA256 of the resolved technology
 - each extraction setting, by its option
 - the SHA256 of `--lvsdb`, `--gds` and `--schematic`, and that the run has the same inputs as the result
 - the cell, once the inputs name it
 
-It reads the LVS database of `--lvsdb`, or else the result's artifact, and prepares the LVS netlist again.
-A result is stale if this LVS netlist lacks a net of its resistor networks or capacitances, a device or
-device terminal of its nodes, or a device that the exclusions removed, or has another substrate net.
-Then it writes no netlist. It skips the layer dumps, the exclusions, the extraction and the report,
-and keeps the result.
+It writes the netlists from the result's connectivity snapshot, without reading or preparing the
+LVS database, whose SHA256 it checks. A result is inconsistent with its snapshot if the snapshot is
+of another cell or substrate net, or lacks a net of its resistor networks or capacitances, a device or
+device terminal of its nodes, or a device that the exclusions removed. Then it writes no netlist.
+It skips the layer dumps, the exclusions, the extraction and the report, and keeps the result.
 
 `read_pex_result` rejects a result of the 2.5D engine:
 - with an unknown mode, port-label policy or exclusion marker mode
@@ -782,8 +784,44 @@ and keeps the result.
   lacks, or a resistance that is not finite and ≥ 0
 - with a capacitance on a node that the network of its net lacks, between a node and itself,
   twice between the same nodes, or not finite and ≥ 0
-- without its inputs, or a SHA256 of the technology, LVS database, layout or schematic
-- whose LVS database artifact is missing, a symlink, outside the result's directory or changed
+- without its inputs, its connectivity snapshot, or a SHA256 of the technology, LVS database, layout
+  or schematic
+- whose connectivity snapshot or LVS database artifact is missing, a symlink, outside the result's
+  directory or changed
+
+### Connectivity snapshot
+
+Before it extracts, the 2.5D engine saves the circuit of the extraction as
+`<cell>_k25d_pex_connectivity.pb`, or `.pb.json` with `--pex-result-format json`, a
+`kpex.connectivity.ConnectivitySnapshot` with `schema_version` 1, listed as `connectivity_snapshot`.
+It is the LVS netlist as prepared for the extraction: nets named uniquely, after labels and the
+schematic, and the pins of the port labels. Its netlists derive from it, also with `--from-result`.
+It has, independent of KLayout's objects:
+- the device classes: their names, as the device model mappings name them, their terminals and
+  parameter definitions, and their type, which fixes the meaning of the leading terminals
+  (e.g. the interchangeable source and drain of a MOSFET), whatever an LVS rule deck names them
+- the circuits: their nets, ports in order, devices with the net of each terminal and the value of each
+  parameter, and subcircuit instances with the net of each port
+- the schematic names of the devices of the top circuit that correspond unambiguously
+- the substrate net: a net of the top circuit, or a name the netlist lacks, which the RC netlist
+  creates where a capacitance needs it
+
+Objects are referred to by IDs, which saved results use for devices. Net names are unique within their
+circuit regardless of case, as SPICE reads them; saved results refer to nets by name.
+It has neither geometry nor technology data yet: the extraction itself still reads the LVS database.
+
+`kpex.common.connectivity_snapshot.read_connectivity_snapshot`, which needs no KLayout, rejects:
+- another schema version, or a file that is not a valid message of its encoding
+- an ID that is 0 or not unique, or a reference to a device class, net or circuit that the snapshot lacks
+- a device class without name, of an unspecified type, with fewer terminals than its type fixes,
+  or with names of terminals or parameters that are empty or not unique
+- a device whose terminal nets or parameter values do not match its class in number,
+  or a parameter that is not finite
+- a subcircuit instance whose port nets do not match its circuit in number, or a circuit that
+  instantiates itself, also through others
+- net names that are not unique regardless of case, or a missing or ambiguous substrate net
+
+The extraction rejects a snapshot that its reader would reject, and writes none.
 
 ### Top-level port order
 

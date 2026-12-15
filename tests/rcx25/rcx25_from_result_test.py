@@ -43,6 +43,7 @@ from google.protobuf.descriptor import FieldDescriptor
 import pytest
 
 from kpex.common.pex_result import read_pex_result
+from kpex.klayout.lvsdb_extractor import KLayoutExtractionContext
 from kpex.kpex_cli import KpexCLI
 from kpex.pex25d.diagnostics import ExitCode
 from kpex.rcx25.extraction_result import rcx25_result_summary
@@ -113,10 +114,12 @@ def extract(out_dir: Path, design: Design, *arguments: str, lvsdb_path: Optional
 def extract_again(out_dir: Path, design: Design, result_path: Path, *arguments: str,
                   lvsdb_path: Optional[str] = None) -> Run:
     """
-    Writes the netlists of a saved result, failing if it extracts
+    Writes the netlists of a saved result, failing if it extracts, or reads or prepares an LVS database
     """
     with mock.patch('kpex.kpex_cli.RCX25Extractor', side_effect=AssertionError('extracts')), \
-            mock.patch.object(KpexCLI, 'create_lvsdb', side_effect=AssertionError('runs LVS')):
+            mock.patch('klayout.db.LayoutVsSchematic', side_effect=AssertionError('reads an LVS database')), \
+            mock.patch.object(KLayoutExtractionContext, 'prepare_extraction',
+                              side_effect=AssertionError('prepares an LVS database')):
         return extract(out_dir, design, *arguments, '--from-result', str(result_path), lvsdb_path=lvsdb_path)
 
 
@@ -165,7 +168,7 @@ def test_changed_companion_database_cannot_be_attributed_to_extracted_values(tmp
     assert not Run(cli, code, output).written() and not any(f.kind == FileKind.PEX_RESULT for f in cli.run_result.files)
 
 
-def test_replay_rechecks_the_supplied_database_after_preparing_the_netlist(tmp_path: Path, nfet_result: Path):
+def test_replay_rechecks_the_supplied_database_before_writing_the_netlists(tmp_path: Path, nfet_result: Path):
     relocated = tmp_path / 'relocated.lvsdb.gz'
     shutil.copyfile(NFET.lvsdb_path, relocated)
     rewrite = KpexCLI.rewrite_kpex_2_5d_netlists
@@ -179,6 +182,30 @@ def test_replay_rechecks_the_supplied_database_after_preparing_the_netlist(tmp_p
     assert run.code == ExitCode.DIAGNOSTIC_ERRORS, run.output
     assert relocated.name in run.output and 'changed' in run.output, run.output
     assert not run.written()
+
+
+@pytest.mark.parametrize('when', ['before', 'during'])
+def test_changed_connectivity_snapshot_writes_no_netlist(tmp_path: Path, nfet_result: Path, when: str):
+    # The netlists derive from the snapshot: one that changed, also after the result was read, is not used
+    copy = saved_copy(tmp_path, nfet_result, lambda result: None)
+    snapshot = copy.parent / 'nfet_li1_k25d_pex_connectivity.pb'
+    changed = snapshot.read_bytes().replace(b'nfet_li1', b'nfet_li2')
+    if when == 'before':
+        snapshot.write_bytes(changed)
+        output = rejected(tmp_path, copy, '--mode', 'RC')
+    else:
+        rewrite = KpexCLI.rewrite_kpex_2_5d_netlists
+
+        def replace_before_write(*args, **kwargs):
+            snapshot.write_bytes(changed)
+            return rewrite(*args, **kwargs)
+
+        with mock.patch.object(KpexCLI, 'rewrite_kpex_2_5d_netlists', replace_before_write):
+            run = extract_again(tmp_path / 'again', NFET, copy, '--mode', 'RC')
+        assert run.code == ExitCode.DIAGNOSTIC_ERRORS, run.output
+        assert not run.written(), run.output
+        output = ' '.join(run.output.split())
+    assert f"Artifact '{snapshot.name}' has changed" in output, output
 
 
 def text_without_date(path: str) -> str:
@@ -256,13 +283,16 @@ def test_result_as_json_writes_the_same_netlists(tmp_path: Path, plain_extractio
     plain = plain_extraction(NFET, '--mode', 'RC')
     direct = extract(tmp_path / 'direct', NFET, '--mode', 'RC', '--pex-result-format', 'json')
     assert direct.result_path.name == 'nfet_li1_k25d_pex_result.pb.json'
+    assert read_pex_result(direct.result_path).inputs.connectivity_snapshot.path == \
+        'nfet_li1_k25d_pex_connectivity.pb.json'
     again = extract_again(tmp_path / 'again', NFET, direct.result_path, '--mode', 'RC')
     assert_same_netlists(plain, again)
 
 
-def test_result_of_the_lvs_of_its_run_reads_its_lvs_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    # The GDS mode: the result refers to the LVS database that the LVS of its run wrote, next to it.
-    # Written again into the run directory, the result and that database stay as they are.
+def test_result_of_the_lvs_of_its_run_checks_its_lvs_database(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # The GDS mode: the result refers to the LVS database that the LVS of its run wrote, next to it,
+    # whose SHA256 is checked, but not read, as the connectivity snapshot next to it replaces it.
+    # Written again into the run directory, the result, the snapshot and that database stay as they are.
     # Without LVS, the netlists are written again without the KLayout executable (as in CI)
     executable = tmp_path / 'tools' / 'klayout'
     executable.parent.mkdir()
@@ -280,18 +310,20 @@ def test_result_of_the_lvs_of_its_run_reads_its_lvs_database(tmp_path: Path, mon
     direct = Run(cli, code, output)
     assert code == 0, output
     lvs_database = direct.result_path.parent / 'nfet_li1.lvsdb.gz'
-    saved = direct.result_path.read_bytes(), lvs_database.read_bytes()
+    snapshot = direct.result_path.parent / 'nfet_li1_k25d_pex_connectivity.pb'
+    saved = direct.result_path.read_bytes(), lvs_database.read_bytes(), snapshot.read_bytes()
     written = {key: text_without_date(path) for key, path in direct.written().items()}
 
     monkeypatch.setenv('KPEX_KLAYOUT_EXE', '/nonexistent')
     again_cli = KpexCLI()
     with mock.patch('kpex.kpex_cli.RCX25Extractor', side_effect=AssertionError('extracts')), \
-            mock.patch.object(KpexCLI, 'create_lvsdb', side_effect=AssertionError('runs LVS')):
+            mock.patch.object(KpexCLI, 'create_lvsdb', side_effect=AssertionError('runs LVS')), \
+            mock.patch('klayout.db.LayoutVsSchematic', side_effect=AssertionError('reads an LVS database')):
         code, output = run_cli(again_cli.main, [*arguments, '--from-result', str(direct.result_path)])
     again = Run(again_cli, code, output)
     assert code == 0, output
     assert {key: text_without_date(path) for key, path in again.written().items()} == written
-    assert (direct.result_path.read_bytes(), lvs_database.read_bytes()) == saved
+    assert (direct.result_path.read_bytes(), lvs_database.read_bytes(), snapshot.read_bytes()) == saved
     assert again_cli.run_result.inputs['pex_result'] == str(direct.result_path)
 
     # Its LVS database is an artifact of the result, not an input: --lvsdb, even with that database, is another run
@@ -462,16 +494,19 @@ def test_each_saved_setting_names_its_option(field: FieldDescriptor):
 
 
 # -------------------------------------------------------------------------------------------------------------------
-# Rejected after the LVS netlist is prepared again, which the result is of: a stale result
+# Rejected as inconsistent with its connectivity snapshot
 
 
 def saved_copy(tmp_path: Path, result_path: Path, change: Callable[[PEXResult], None]) -> Path:
     """
-    :return: a copy of the result, changed, without its LVS database (the run gives it with --lvsdb)
+    :return: a copy of the result, changed, with its connectivity snapshot,
+             without its LVS database (the run gives it with --lvsdb)
     """
     copy = tmp_path / 'saved' / result_path.name
     copy.parent.mkdir()
     shutil.copyfile(result_path, copy)
+    snapshot = read_pex_result(result_path).inputs.connectivity_snapshot.path
+    shutil.copyfile(result_path.parent / snapshot, copy.parent / snapshot)
     rewrite_result(copy, change)
     return copy
 
@@ -519,30 +554,33 @@ def test_invalid_terminal_cannot_bypass_extracted_resistance(tmp_path: Path, nfe
 
 
 @pytest.mark.parametrize('change,message', [
-    (lambda result: _renamed_net(result, 'D', 'GHOST'), 'the LVS netlist has no net GHOST of a resistor network'),
-    (lambda result: _capacitance_on_net(result, 'GHOST'), 'the LVS netlist has no net GHOST of a capacitance'),
+    (lambda result: _renamed_net(result, 'D', 'GHOST'), 'the connectivity snapshot has no net GHOST of a resistor network'),
+    (lambda result: _capacitance_on_net(result, 'GHOST'), 'the connectivity snapshot has no net GHOST of a capacitance'),
     (lambda result: setattr(_terminal_node(result).device_terminal, 'device_id', 99),
-     'the device 99 of the LVS netlist has no terminal'),
+     'the device 99 of the connectivity snapshot has no terminal'),
     (lambda result: setattr(_terminal_node(result).device_terminal, 'terminal_id', 1),
-     'of the LVS netlist has no terminal'),
+     'of the connectivity snapshot has no terminal'),
     (lambda result: result.top_cell_extraction_result.rcx25_extraction.exclusion_outcome.removed_device_ids
-     .append(99), 'the LVS netlist has no device 99 that the exclusions removed'),
+     .append(99), 'the connectivity snapshot has no device 99 that the exclusions removed'),
     (lambda result: setattr(result.top_cell_extraction_result.c_result.analytical_result, 'substrate_net_name',
                             'VSUBS'), 'the result has its capacitances to VSUBS'),
 ])
-def test_stale_result_writes_no_netlist(tmp_path: Path, nfet_result: Path, change: Callable[[PEXResult], None],
-                                        message: str):
+def test_result_inconsistent_with_its_snapshot_writes_no_netlist(tmp_path: Path, nfet_result: Path,
+                                                                  change: Callable[[PEXResult], None], message: str):
     copy = saved_copy(tmp_path, nfet_result, change)
     run = extract_again(tmp_path / 'again', NFET, copy, '--mode', 'RC')
     output = ' '.join(run.output.split())
     assert run.code == ExitCode.DIAGNOSTIC_ERRORS, output
-    assert message in output and 'the result is stale' in output, output
+    assert message in output and 'the result is inconsistent with its connectivity snapshot' in output, output
     assert not run.written(), output
 
 
 def test_result_of_another_cell_is_rejected(tmp_path: Path, nfet_result: Path):
+    # The LVS database is not read: the cell of the result is compared with its connectivity snapshot
     copy = saved_copy(tmp_path, nfet_result,
                       lambda result: setattr(result.top_cell_extraction_result, 'cell_name', 'other'))
     run = extract_again(tmp_path / 'again', NFET, copy, '--mode', 'RC')
-    assert run.code == 1, run.output
-    assert 'the result is of the cell other, not of nfet_li1' in ' '.join(run.output.split()), run.output
+    output = ' '.join(run.output.split())
+    assert run.code == 1, output
+    assert not run.written(), output
+    assert 'the result is of the cell other, the connectivity snapshot of the cell nfet_li1' in output, output

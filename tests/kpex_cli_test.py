@@ -808,6 +808,7 @@ def test_result_file_names_the_outputs_and_ports_of_the_run(mode: str, tmp_path)
     assert [(written['kind'], written['engine'], os.path.basename(written['path']))
             for written in result['files']] == [
         ('log', None, 'kpex_plain.log'), ('log', None, 'kpex.log'),
+        ('connectivity_snapshot', 'KPEX/2.5D', 'nfet_li1_k25d_pex_connectivity.pb'),
         ('report', 'KPEX/2.5D', 'nfet_li1_k25d_pex_report.rdb.gz'),
         ('pex_result', 'KPEX/2.5D', 'nfet_li1_k25d_pex_result.pb'),
         ('netlist_csv', 'KPEX/2.5D', 'nfet_li1_k25d_pex_netlist.csv'),
