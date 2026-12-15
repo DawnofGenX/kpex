@@ -29,7 +29,7 @@ from unittest.mock import patch
 import allure
 import pytest
 
-from kpex.common.path_validation import output_alias_problems, same_file, validate_files
+from kpex.common.path_validation import output_alias_problems, same_file, validate_files, write_destination
 from tests.common.file_system import file_system_ignores_case
 
 
@@ -55,6 +55,14 @@ class TestFileValidation:
             first.write_bytes(b'result')
         assert same_file(first, second) == same_file(second, first) == file_system_ignores_case(tmp_path)
         assert not same_file(first, second.with_name('NFET_K25D_PEX_RESULT.PB.JSON'))
+
+    def test_write_destination_follows_symbolic_link_before_parent_reference(self, tmp_path: Path):
+        # NOTE: as the OS does, unlike os.path.abspath, which drops `link/..`; a link itself is replaced (#804)
+        (tmp_path / 'dir' / 'child').mkdir(parents=True)
+        link = tmp_path / 'link'
+        link.symlink_to(tmp_path / 'dir' / 'child', target_is_directory=True)
+        assert write_destination(link / '..' / 'run.json') == (tmp_path / 'dir' / 'run.json').resolve()
+        assert write_destination(link) == link.parent.resolve() / 'link'
 
     def test_identical_contents_in_distinct_files_are_distinct_destinations(self, tmp_path: Path):
         saved = tmp_path / 'saved.pb'

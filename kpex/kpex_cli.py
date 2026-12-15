@@ -58,7 +58,9 @@ import klayout.rdb as rdb
 from .klayout import capacitance_matrix_interpreter
 from .common.artifacts import ArtifactError, ProtobufEncoding, artifact_reference, sha256_file, verify_artifacts
 from .common.pex_result import input_artifacts, read_pex_result, remove_pex_result, write_pex_result
-from .common.path_validation import FileValidationResult, output_alias_problems, same_file, validate_files
+from .common.path_validation import (
+    FileValidationResult, output_alias_problems, same_file, validate_files, write_destination
+)
 from .env import EnvVar, Env
 from .extraction_engine import ExtractionEngine
 from .fastercap.fastercap_input_builder import FasterCapInputBuilder
@@ -1888,7 +1890,7 @@ class KpexCLI:
         :return: the result file that --out-result names, if any, described by the option
         """
         path = args.out_result_path
-        return [] if path is None else [(f'--out-result {path}', Path(path))]
+        return [] if path is None else [(f'--out-result {path}', write_destination(path))]
 
     @staticmethod
     def output_files(args: argparse.Namespace) -> List[Tuple[str, Path]]:
@@ -1939,15 +1941,18 @@ class KpexCLI:
         """
         :return: whether --out-result could name a file of the run that validate_args knows only: with
                  --from-result, any artifact that its result names, else a file of a run directory, which lies
-                 below --out-dir (#804)
+                 below --out-dir, but can be a symbolic link to elsewhere (#804)
         """
         if args.out_result_path is None:
             return False
         if getattr(args, 'from_result_path', None) is not None:
             return True
+        out_dir = Path(args.output_dir_base_path)
+        destination = write_destination(args.out_result_path)
         # NOTE: same_file, also for another spelling of an existing directory, e.g. its case on macOS
-        return any(same_file(parent, Path(args.output_dir_base_path))
-                   for parent in Path(args.out_result_path).resolve().parents)
+        return any(same_file(parent, out_dir) for parent in destination.parents) or \
+            out_dir.is_dir() and any(same_file(destination.parent, run_dir)
+                                     for run_dir in out_dir.iterdir() if run_dir.is_dir())
 
     @classmethod
     def result_files(cls, args: argparse.Namespace, needs_lvs: bool) -> Optional[List[Tuple[str, Path]]]:

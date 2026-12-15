@@ -976,6 +976,24 @@ def test_first_run_output_in_other_case_of_its_result(tmp_path):
 
 
 @allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+def test_out_result_through_symbolic_link_and_parent_reference(tmp_path):
+    # NOTE: the OS follows `link` before `..`, unlike os.path.abspath, so the result goes beside `child`,
+    #       where the checks find no input, and the LVS database beside `link` stays (#804)
+    lvs_database = tmp_path / 'nfet_li1.lvsdb.gz'
+    shutil.copyfile(lvsdb_fixture_path('sky130A', NFET_GDS_PATH), lvs_database)
+    original = lvs_database.read_bytes()
+    (tmp_path / 'dir' / 'child').mkdir(parents=True)
+    (tmp_path / 'link').symlink_to(tmp_path / 'dir' / 'child', target_is_directory=True)
+    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'CC',
+                                            '--lvsdb', str(lvs_database), '--out-dir', str(tmp_path / 'out'),
+                                            '--out-result', str(tmp_path / 'link' / '..' / lvs_database.name)])
+    assert code == 0, output
+    assert lvs_database.read_bytes() == original
+    assert json.loads((tmp_path / 'dir' / lvs_database.name).read_text(encoding='utf-8'))['exit_code'] == 0
+
+
+@allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "FasterCap")
 def test_output_that_aliases_the_fastercap_result_is_rejected(tmp_path):
     # NOTE: rejected before FasterCap runs, which needs no executable then (#804)

@@ -572,6 +572,27 @@ def test_replay_rejected_before_reading_its_result_keeps_its_artifacts(tmp_path:
     assert again.code == 0, again.output
 
 
+@pytest.mark.parametrize('spelling', ['run-directory', 'link-target'])
+def test_retry_preserves_result_in_linked_run_directory(tmp_path: Path, spelling: str):
+    # NOTE: the run directory is a symbolic link out of --out-dir, and --out-result names its result through it
+    #       or in the directory it links to: below --out-dir only by the link (#804)
+    out_dir = tmp_path / 'output'
+    out_dir.mkdir()
+    (tmp_path / 'linked').mkdir()
+    (out_dir / 'nfet_li1__nfet_li1').symlink_to(tmp_path / 'linked', target_is_directory=True)
+    first = extract(out_dir, NFET, '--mode', 'RC')
+    assert first.code == 0, first.output
+    destination = first.result_path if spelling == 'run-directory' else tmp_path / 'linked' / first.result_path.name
+    saved = first.result_path.read_bytes()
+    retry = extract(out_dir, NFET, '--mode', 'RC', '--out-result', str(destination))
+    assert retry.code == 1, retry.output
+    assert (f'--out-result {destination} would overwrite the 2.5D extraction result {first.result_path} of the run'
+            in ' '.join(retry.output.split())), retry.output
+    assert first.result_path.read_bytes() == saved
+    again = extract_again(tmp_path / 'again', NFET, first.result_path, '--mode', 'RC')
+    assert again.code == 0, again.output
+
+
 def test_other_arguments_are_checked_before_the_result_is_read(tmp_path: Path):
     # Reading the result and hashing the inputs takes long for a large layout: an error that the arguments
     # alone show comes first, and alone

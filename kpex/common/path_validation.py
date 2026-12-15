@@ -24,6 +24,7 @@
 #
 
 from dataclasses import dataclass, field
+import os
 from pathlib import Path
 from typing import *
 
@@ -85,6 +86,16 @@ def same_file(first: Path, second: Path) -> bool:
     if ignores_case(first_directory):
         return [name.casefold() for name in first_names] == [name.casefold() for name in second_names]
     return first_names == second_names
+
+
+def write_destination(path: str | Path) -> Path:
+    """
+    :return: the file that writing the path replaces: in its directory as the OS finds it, following a symbolic
+             link before '..', unlike os.path.abspath, and by its own name, as a replacement replaces a symbolic
+             link rather than its target (#804)
+    """
+    path = Path(path).absolute()
+    return Path(os.path.realpath(path.parent)) / path.name
 
 
 def output_alias_problems(outputs: Sequence[Tuple[str, Path]], protected: Sequence[Tuple[str, Path]]) -> List[str]:
