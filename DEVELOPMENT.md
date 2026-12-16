@@ -257,7 +257,8 @@ To quickly run a PEX example with the KPEX/2.5D and KPEX/FasterCap engines:
 The output options `--out-result`, `--out-netlist`, `--out-file` and `--out-scene` name files of
 their own, `--out-netlist` with `--netlist-format vacask` also the options file beside it. Before
 the run overwrites one, kpex rejects an option that names, also by another path, as a hard link, or
-by a name that the file system doesn't tell apart, e.g. in another case on macOS and Windows:
+by a name that the file system doesn't tell apart, e.g. in another case on macOS and Windows, or
+in another Unicode normalization on macOS:
 - a file that the run reads, e.g. `--lvsdb` or `--from-result`
 - another output option
 - a result that the run saves, or its LVS database

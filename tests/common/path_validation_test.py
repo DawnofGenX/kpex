@@ -25,6 +25,7 @@
 import os
 from pathlib import Path
 from typing import List
+import unicodedata
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -32,7 +33,7 @@ import allure
 import pytest
 
 from kpex.common.path_validation import output_alias_problems, same_file, validate_files, write_destination
-from tests.common.file_system import file_system_ignores_case
+from tests.common.file_system import file_system_identifies
 
 
 @allure.parent_suite('Unit Tests')
@@ -43,20 +44,29 @@ class TestFileValidation:
         assert same_file(destination, tmp_path / 'future' / '..' / destination.name)
         assert not same_file(destination, tmp_path / 'netlist.spice')
 
-    # NOTE: names that differ only in case are one file where the file system ignores case (macOS and Windows by
-    #       default), two on Linux: also before either exists, in a directory that exists or not yet (#804)
+    # NOTE: names in another case, Unicode normalization or with a trailing dot are one file where the file
+    #       system doesn't tell them apart (case on macOS and Windows by default, normalization on macOS, the dot
+    #       on Windows), else two, as on Linux: also before either exists, in a directory that exists or not yet
+    #       (#804)
+    @pytest.mark.parametrize('spelling', ['case', 'normalization', 'trailing-dot'])
     @pytest.mark.parametrize('directory', ['existing', 'new'])
     @pytest.mark.parametrize('first_exists', [False, True], ids=['new-file', 'existing-file'])
-    def test_names_that_differ_in_case_by_the_file_system(self, tmp_path: Path, directory: str, first_exists: bool):
-        first = tmp_path / 'run' / 'nfet_k25d_pex_result.pb' if directory == 'new' \
-            else tmp_path / 'nfet_k25d_pex_result.pb'
-        second = tmp_path / 'RUN' / 'NFET_K25D_PEX_RESULT.PB' if directory == 'new' \
-            else tmp_path / 'NFET_K25D_PEX_RESULT.PB'
+    def test_names_that_the_file_system_may_not_tell_apart(self, tmp_path: Path, spelling: str, directory: str,
+                                                          first_exists: bool):
+        other = {'case': str.upper,
+                 'normalization': lambda name: unicodedata.normalize('NFD', name),
+                 'trailing-dot': lambda name: name + '.'}[spelling]
+        names = ('r\u00e9sultat', 'caf\u00e9_k25d_pex_result.pb')
+        one_file = file_system_identifies(tmp_path, names[-1], other(names[-1]))
+        first = tmp_path.joinpath(*names) if directory == 'new' else tmp_path / names[-1]
+        second = tmp_path.joinpath(*map(other, names)) if directory == 'new' else tmp_path / other(names[-1])
         if first_exists:
             first.parent.mkdir(exist_ok=True)
             first.write_bytes(b'result')
-        assert same_file(first, second) == same_file(second, first) == file_system_ignores_case(tmp_path)
-        assert not same_file(first, second.with_name('NFET_K25D_PEX_RESULT.PB.JSON'))
+        before = sorted(tmp_path.rglob('*'))
+        assert same_file(first, second) == same_file(second, first) == one_file
+        assert not same_file(first, second.with_name(other('netlist.spice')))
+        assert sorted(tmp_path.rglob('*')) == before  # NOTE: also without a file left that asked the file system
 
     def test_write_destination_is_where_the_os_writes_through_link_and_parent_reference(self, tmp_path: Path):
         # NOTE: POSIX follows a symbolic link before `..`, which os.path.abspath drops, while Windows drops

@@ -58,7 +58,7 @@ from kpex.rcx25.r.r_extractor import RExtractionTechError
 from kpex.run_result import RESULT_FILE_NAME
 from kpex.tech_info import TechDefError, TechInfo
 from kpex.version import __version__
-from tests.common.file_system import file_system_ignores_case
+from tests.common.file_system import file_system_identifies
 from kpex_protobuf.kpex.result.pex_result_pb2 import PEXResult
 import kpex_protobuf.kpex.tech.tech_pb2 as tech_pb2
 from tests.common.cli_runner import run_cli, run_cli_process
@@ -964,7 +964,7 @@ def test_first_run_output_in_other_case_of_its_result(tmp_path):
     code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'CC',
                                             '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
                                             '--out-dir', str(out_dir), '--out-netlist', str(netlist_path)])
-    if file_system_ignores_case(tmp_path):
+    if file_system_identifies(tmp_path, result_path.name, netlist_path.name):
         assert code == 1, output
         assert (f"--out-netlist {netlist_path} would overwrite the 2.5D extraction result {result_path} of the run"
                 in ' '.join(output.split()))
@@ -973,6 +973,30 @@ def test_first_run_output_in_other_case_of_its_result(tmp_path):
         assert code == 0, output
         read_pex_result(result_path)
         assert netlist_path.is_file()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+def test_outputs_by_names_in_other_unicode_normalization(tmp_path):
+    # NOTE: neither exists yet: the file system decides whether the composed é and e with a combining accent are
+    #       one file, as on macOS, where the netlist would replace the result file, or two, as on Linux (#804)
+    out_dir = tmp_path / 'out'
+    out_dir.mkdir()
+    out_result_path, netlist_path = out_dir / 'caf\u00e9.txt', out_dir / 'cafe\u0301.txt'
+    one_file = file_system_identifies(out_dir, out_result_path.name, netlist_path.name)
+    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'CC',
+                                            '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
+                                            '--out-dir', str(out_dir), '--out-result', str(out_result_path),
+                                            '--out-netlist', str(netlist_path)])
+    if one_file:
+        assert code == ExitCode.USAGE, output
+        assert (f'--out-netlist {netlist_path} would overwrite --out-result {out_result_path}'
+                in ' '.join(output.split()))
+        assert not out_result_path.exists()
+    else:
+        assert code == 0, output
+        assert json.loads(out_result_path.read_text(encoding='utf-8'))['exit_code'] == 0
+        assert netlist_path.read_text(encoding='utf-8').startswith('*')
 
 
 @allure.parent_suite("Unit Tests")

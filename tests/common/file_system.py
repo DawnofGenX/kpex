@@ -26,15 +26,15 @@
 from pathlib import Path
 
 
-def file_system_ignores_case(directory: Path) -> bool:
+def file_system_identifies(directory: Path, first: str, second: str) -> bool:
     """
-    :param directory: an existing, writable one
-    :return: whether its file system takes names that differ only in case for one file, as by default on macOS
-             and Windows, unlike Linux: found by creating a file, independently of how the code under test probes
+    :param directory: an existing, writable one, without files by these names
+    :return: whether its file system takes the names for one file, e.g. in another case on macOS and Windows,
+             unlike Linux: found by creating a file by the first name and looking it up by the second
     """
-    probe = directory / 'case-probe'
+    probe = directory / first
     probe.touch()
     try:
-        return (directory / 'CASE-PROBE').exists()
+        return (directory / second).exists()
     finally:
         probe.unlink()

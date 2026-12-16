@@ -27,6 +27,8 @@ from dataclasses import dataclass, field
 import os
 from pathlib import Path
 from typing import *
+import unicodedata
+import uuid
 
 
 @dataclass
@@ -40,20 +42,40 @@ class FileValidationResult:
     failures: List[Failure] = field(default_factory=list)
 
 
-def ignores_case(directory: Path) -> bool:
+def _comparison_key(name: str) -> str:
     """
-    :param directory: an existing, resolved one
-    :return: whether its file system takes names that differ only in case for one file, as by default on macOS
-             and Windows, unlike Linux. Probed with the name of the directory, or of its nearest parent that has
-             a case, in the other case, without writing: so the file system of the directory that contains it.
-             Assumed if no name has a case
+    :return: the name as far as file systems tell names apart at most: in one case, also as Windows compares
+             it (ı as I), in one Unicode normalization, also of compatibility equivalence (ZFS with formKC),
+             and without the trailing dots and spaces that Windows drops
     """
-    for existing in (directory, *directory.parents):
-        other_case = existing.name.swapcase()
-        if other_case != existing.name:
-            other = existing.with_name(other_case)
-            return other.exists() and other.samefile(existing)
-    return True
+    folded = unicodedata.normalize('NFKD', name).upper().casefold()
+    return unicodedata.normalize('NFKD', folded).rstrip('. ')
+
+
+def _names_one_file(directory: Path, first: str, second: str) -> bool:
+    """
+    :param directory: an existing, resolved one, where files by these names are to be created
+    :return: whether its file system takes the names for one file, e.g. in another case on macOS and Windows,
+             or in another Unicode normalization on macOS, unlike Linux. Only for names that a file system may
+             take for one (see _comparison_key), it is asked by creating a file by the first name, under a
+             unique prefix, which leaves the rules for the name intact, and looking it up by the second.
+             Assumed if that file can't be created, as then neither can the run's
+    """
+    if first == second:
+        return True
+    if _comparison_key(first) != _comparison_key(second):
+        return False
+    prefix = f'.kpex-name-probe-{uuid.uuid4().hex}-'
+    probe = directory / (prefix + first)
+    try:
+        probe.touch(exist_ok=False)
+    except OSError:
+        return True
+    try:
+        other = directory / (prefix + second)
+        return other.exists() and other.samefile(probe)
+    finally:
+        probe.unlink(missing_ok=True)
 
 
 def _nearest_existing(path: Path) -> Optional[Tuple[Path, Tuple[str, ...]]]:
@@ -74,7 +96,8 @@ def _nearest_existing(path: Path) -> Optional[Tuple[Path, Tuple[str, ...]]]:
 def same_file(first: Path, second: Path) -> bool:
     """
     :return: whether the paths name one file: an existing one by any name, e.g. as a hard link, and one to be
-             created by the names that its file system doesn't tell apart, e.g. in another case on macOS (#804)
+             created by the names that its file system doesn't tell apart, e.g. in another case or Unicode
+             normalization on macOS (#804)
     """
     # NOTE: resolved, as a directory that doesn't exist yet, created by the writer, is no symbolic link
     first, second = first.resolve(), second.resolve()
@@ -88,9 +111,9 @@ def same_file(first: Path, second: Path) -> bool:
     (first_directory, first_names), (second_directory, second_names) = first_nearest, second_nearest
     if len(first_names) != len(second_names) or not first_directory.samefile(second_directory):
         return False
-    if ignores_case(first_directory):
-        return [name.casefold() for name in first_names] == [name.casefold() for name in second_names]
-    return first_names == second_names
+    # NOTE: the directories below the existing one are created on its file system
+    return all(_names_one_file(first_directory, first_name, second_name)
+               for first_name, second_name in zip(first_names, second_names))
 
 
 def write_destination(path: str | Path) -> Path:
