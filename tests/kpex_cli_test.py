@@ -1003,6 +1003,23 @@ def test_out_result_through_symbolic_link_and_parent_reference(tmp_path):
 
 
 @allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.skipif(os.name != 'nt', reason='a drive letter that names no drive exists only on Windows')
+def test_out_result_on_drive_that_is_not_available_is_a_usage_error(tmp_path):
+    # NOTE: the drive is its own parent and doesn't exist: the search for an existing directory ends there, and
+    #       the timeout fails a regression rather than hanging
+    letter = next(letter for letter in 'ZYXWVUTSRQPONMLKJIHGFED' if not Path(f'{letter}:/').exists())
+    out_result_path = Path(f'{letter}:/results/run.json')
+    process = run_cli_process('kpex', ['extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'CC',
+                                       '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
+                                       '--out-dir', str(tmp_path / 'out'), '--out-result', str(out_result_path)],
+                              timeout=300)
+    assert process.returncode == ExitCode.USAGE, process.stderr
+    assert (f'--out-result {out_result_path} lies on {letter}:\\, which is not available'
+            in ' '.join(process.stderr.split())), process.stderr
+
+
+@allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "FasterCap")
 def test_output_that_aliases_the_fastercap_result_is_rejected(tmp_path):
     # NOTE: rejected before FasterCap runs, which needs no executable then (#804)

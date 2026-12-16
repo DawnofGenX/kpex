@@ -56,13 +56,16 @@ def ignores_case(directory: Path) -> bool:
     return True
 
 
-def _nearest_existing(path: Path) -> Tuple[Path, Tuple[str, ...]]:
+def _nearest_existing(path: Path) -> Optional[Tuple[Path, Tuple[str, ...]]]:
     """
     :param path: a resolved one
-    :return: its nearest existing ancestor, or itself, and the names below that
+    :return: its nearest existing ancestor, or itself, and the names below that; None if not even its root
+             exists, e.g. a drive that is not available, which is its own parent
     """
     names: List[str] = []
     while not path.exists():
+        if path.parent == path:
+            return None
         names.insert(0, path.name)
         path = path.parent
     return path, tuple(names)
@@ -79,8 +82,10 @@ def same_file(first: Path, second: Path) -> bool:
         return True
     if first.exists() and second.exists():
         return first.samefile(second)
-    (first_directory, first_names), (second_directory, second_names) = _nearest_existing(first), \
-        _nearest_existing(second)
+    first_nearest, second_nearest = _nearest_existing(first), _nearest_existing(second)
+    if first_nearest is None or second_nearest is None:
+        return False  # NOTE: on a root that is not available, where nothing can be written (see output_alias_problems)
+    (first_directory, first_names), (second_directory, second_names) = first_nearest, second_nearest
     if len(first_names) != len(second_names) or not first_directory.samefile(second_directory):
         return False
     if ignores_case(first_directory):
@@ -98,14 +103,27 @@ def write_destination(path: str | Path) -> Path:
     return Path(os.path.realpath(path.parent)) / path.name
 
 
+def _unavailable_root(path: Path) -> Optional[Path]:
+    """
+    :return: the root of the path if it doesn't exist, e.g. a drive that is not available, else None
+    """
+    resolved = path.resolve()
+    return Path(resolved.anchor) if _nearest_existing(resolved) is None else None
+
+
 def output_alias_problems(outputs: Sequence[Tuple[str, Path]], protected: Sequence[Tuple[str, Path]]) -> List[str]:
     """
     :param outputs: the files that a run writes, each by a description that names it, and its path
     :param protected: the files that it must not overwrite, each by a description that names it, and its path
-    :return: a problem for each output that is one of these, or an output before it, by any name (see same_file)
+    :return: a problem for each output that is one of these, or an output before it, by any name (see same_file),
+             or that lies on a root that is not available, where it can be neither compared nor written
     """
     problems = []
     for index, (description, path) in enumerate(outputs):
+        root = _unavailable_root(path)
+        if root is not None:
+            problems.append(f'{description} lies on {root}, which is not available')
+            continue
         problems.extend(f'{description} would overwrite {other_description}'
                         for other_description, other in (*protected, *outputs[:index]) if same_file(path, other))
     return problems

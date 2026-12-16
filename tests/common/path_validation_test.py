@@ -24,7 +24,9 @@
 
 import os
 from pathlib import Path
+from typing import List
 from unittest.mock import patch
+from uuid import uuid4
 
 import allure
 import pytest
@@ -67,6 +69,31 @@ class TestFileValidation:
         path.write_bytes(b'result')
         assert destination.is_file() and destination.read_bytes() == b'result'
         assert write_destination(link) == link.parent.resolve() / 'link'
+
+    def test_output_on_root_that_is_not_available_is_a_problem(self, tmp_path: Path):
+        # NOTE: as a drive that is not available on Windows, which is its own parent: the search for an existing
+        #       directory ends at the root, here also after a bounded number of steps, so that a regression fails
+        #       rather than hangs
+        output = tmp_path / 'results' / 'run.json'
+        checked: List[Path] = []
+
+        def exists(path: Path, **kwargs) -> bool:
+            checked.append(path)
+            if len(checked) > 100:
+                raise AssertionError(f'searches beyond the root: {checked[-3:]}')
+            return False
+
+        with patch.object(Path, 'exists', autospec=True, side_effect=exists):
+            assert not same_file(output, tmp_path / 'other' / 'run.json')
+            problems = output_alias_problems([(f'--out-result {output}', output)], [])
+        assert problems == [f'--out-result {output} lies on {Path(output.anchor)}, which is not available']
+
+    def test_new_paths_below_existing_root(self, tmp_path: Path):
+        # NOTE: the search for an existing directory ends at the root, which exists
+        missing = Path(tmp_path.anchor) / f'kpex-missing-{uuid4().hex}'
+        assert same_file(missing / 'run' / 'run.json', missing / 'run' / 'sub' / '..' / 'run.json')
+        assert not same_file(missing / 'run' / 'run.json', missing / 'run' / 'netlist.spice')
+        assert output_alias_problems([(f'--out-result {missing}', missing / 'run' / 'run.json')], []) == []
 
     def test_identical_contents_in_distinct_files_are_distinct_destinations(self, tmp_path: Path):
         saved = tmp_path / 'saved.pb'
