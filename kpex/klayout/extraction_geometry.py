@@ -98,7 +98,9 @@ def export_extraction_geometry(pex_context: KLayoutExtractionContext,
         region.enable_properties()
         polygons_by_net: Dict[NetName, List[kdb.Polygon]] = {}
         for net_name, polygon in net_polygons(region):
-            polygons_by_net.setdefault(net_name, []).append(polygon)
+            pieces = simple_polygons(polygon)
+            if pieces:
+                polygons_by_net.setdefault(net_name, []).extend(pieces)
         if polygons_by_net:
             polygons_by_net_by_index[index] = polygons_by_net
 
@@ -110,7 +112,9 @@ def export_extraction_geometry(pex_context: KLayoutExtractionContext,
             polygons_by_index: Dict[int, List[kdb.Polygon]] = {}
             for reference in pex_context.terminal_refs[(device.id(), terminal.id())]:
                 for index, shapes in pex_context.shapes_of_terminal(device, reference).items():
-                    polygons_by_index.setdefault(index, []).extend(shapes.each())
+                    pieces = [piece for polygon in shapes.each() for piece in simple_polygons(polygon)]
+                    if pieces:
+                        polygons_by_index.setdefault(index, []).extend(pieces)
             if polygons_by_index:
                 polygons_by_index_by_terminal[(device.id(), terminal_index)] = polygons_by_index
 
@@ -156,6 +160,28 @@ def geometry_and_connectivity(pex_context: KLayoutExtractionContext,
     geometry = export_extraction_geometry(pex_context, snapshot, snapshot_sha256, __version__)
     validate_extraction_geometry(geometry, snapshot, snapshot_sha256)
     return ExtractionGeometryRegions(geometry, snapshot, tech), connectivity_netlist(snapshot)
+
+
+def simple_polygons(polygon: kdb.Polygon) -> List[kdb.Polygon]:
+    """
+    :param polygon: as the layout has it, e.g. with its holes as cutlines of its outer ring, which retrace them
+    :return: polygons of its area, of no other points, each with rings as Polygon2D requires them: simple,
+             with holes strictly inside the outer ring, which touch no other ring (see planar_shapes.proto)
+    """
+    if polygon.is_box():
+        return [polygon] if polygon.area() > 0 else []
+    pieces = []
+    # NOTE: with min_coherence, parts of the polygon that touch at a point become polygons of their own. A hole
+    #       that touches the outer ring, or another hole, at a point becomes one ring with it, which passes the point
+    #       twice: their triangles, of the points of the polygon, are simple
+    for merged in kdb.Region(polygon).merged(True, 0).each():
+        rings = [list(merged.each_point_hull()), *(list(merged.each_point_hole(hole))
+                                                   for hole in range(merged.holes()))]
+        if all(len(set(ring)) == len(ring) for ring in rings):
+            pieces.append(merged)
+        else:
+            pieces.extend(merged.delaunay().each())
+    return pieces
 
 
 def polygon_message(polygon: kdb.Polygon) -> Polygon2D:

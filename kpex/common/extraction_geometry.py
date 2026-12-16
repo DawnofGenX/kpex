@@ -187,3 +187,11 @@ def _check_polygons(polygons: Iterable[Polygon2D], what: str):
             if len(ring.points) < 3:
                 raise ValueError(f'a polygon of {what} has {ring_kind} of {len(ring.points)} points, '
                                  f'not at least 3')
+            # NOTE: which a simple ring never does, unlike one with a cutline to a hole (see planar_shapes.proto);
+            #       the exporter makes them simple, which a check of their edges would take quadratic time to tell
+            points = set()
+            for point in ring.points:
+                if (point.x, point.y) in points:
+                    raise ValueError(f'a polygon of {what} has {ring_kind} that passes the point '
+                                     f'({point.x}, {point.y}) twice, which a simple ring does not')
+                points.add((point.x, point.y))

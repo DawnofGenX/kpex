@@ -156,6 +156,16 @@ def diff(changed: ExtractionGeometry) -> ExtractionGeometry.Layer:
      "a polygon of net 1 on layer 'diff' has a hole of 2 points, not at least 3"),
     (lambda g: g.terminal_regions[0].polygons[0].outer.ClearField('points'),
      'a polygon of the region of terminal 1 of device 1 on layer 1 has an outer ring of 0 points'),
+    # NOTE: a hole as a cutline of the outer ring, which retraces it, as the layout can have it
+    (lambda g: g.layers[0].net_shapes[0].polygons[0].outer.CopyFrom(
+        ring(0, 0, 0, 90, 10, 90, 10, 10, 90, 10, 90, 90, 0, 90, 0, 100, 100, 100, 100, 0)),
+     "a polygon of net 2 on layer 'poly' has an outer ring that passes the point (0, 90) twice"),
+    # NOTE: a ring closed explicitly, whose last point is its first
+    (lambda g: diff(g).net_shapes[0].polygons[0].holes[0].points.add(x=10, y=10),
+     "a polygon of net 1 on layer 'diff' has a hole that passes the point (10, 10) twice"),
+    (lambda g: g.terminal_regions[1].polygons[0].outer.points.add(x=10, y=0),
+     'a polygon of the region of terminal 3 of device 1 on layer 2 has an outer ring that passes the point (10, 0) '
+     'twice'),
 ])
 def test_invalid_geometry_is_rejected(tmp_path: Path, change: Callable[[ExtractionGeometry], None], message: str):
     changed = geometry()

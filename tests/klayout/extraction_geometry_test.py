@@ -28,7 +28,7 @@ takes from it are those of the context
 from collections import defaultdict
 import hashlib
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 import allure
 import klayout.db as kdb
@@ -40,8 +40,10 @@ from kpex.common.extraction_geometry import read_extraction_geometry, write_extr
 from kpex.klayout.connectivity_snapshot import export_connectivity_snapshot
 from kpex.klayout.extraction_geometry import (
     KLAYOUT_COORDINATE_MAX, KLAYOUT_COORDINATE_MIN, ExtractionGeometryRegions, export_extraction_geometry,
+    simple_polygons,
 )
 from kpex.klayout.lvsdb_extractor import KLayoutExtractionContext
+from kpex.pex25d.validator import ring_is_simple, ring_strictly_inside, rings_meet
 from kpex.pdk_config import PDK
 from kpex.tech_info import TechInfo
 from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
@@ -80,6 +82,37 @@ def exported(context: KLayoutExtractionContext) -> Tuple[ConnectivitySnapshot, s
     validate_connectivity_snapshot(snapshot)
     snapshot_sha256 = hashlib.sha256(snapshot.SerializeToString(deterministic=True)).hexdigest()
     return snapshot, snapshot_sha256, export_extraction_geometry(context, snapshot, snapshot_sha256, '0.0.0')
+
+
+def ring_problems(outer: List[Tuple[int, int]], holes: List[List[Tuple[int, int]]]) -> List[str]:
+    """
+    :return: how the rings of a polygon fail what Polygon2D requires of them (see planar_shapes.proto), if they do
+    """
+    problems = [] if ring_is_simple(outer) else ['the outer ring is not simple']
+    problems += [f'hole {index} is not simple' for index, hole in enumerate(holes) if not ring_is_simple(hole)]
+    problems += [f'hole {index} is not strictly inside the outer ring'
+                 for index, hole in enumerate(holes) if not ring_strictly_inside(hole, outer)]
+    problems += [f'holes {first} and {second} meet' for first in range(len(holes))
+                 for second in range(first + 1, len(holes)) if rings_meet(holes[first], holes[second])]
+    return problems
+
+
+def assert_rings_are_simple(geometry: ExtractionGeometry):
+    """
+    Checks the saved polygons themselves, as merging them, as the comparison of the shapes does, would hide rings
+    that are not simple
+    """
+    def points(ring) -> List[Tuple[int, int]]:
+        return [(point.x, point.y) for point in ring.points]
+
+    shapes = [(f'net {net_shapes.net_id} on {layer.lvs_layer_name}', net_shapes.polygons)
+              for layer in geometry.layers for net_shapes in layer.net_shapes]
+    shapes += [(f'terminal {region.terminal_index} of device {region.device_id} on layer {region.layer_id}',
+                region.polygons) for region in geometry.terminal_regions]
+    for what, polygons in shapes:
+        for polygon in polygons:
+            problems = ring_problems(points(polygon.outer), [points(hole) for hole in polygon.holes])
+            assert not problems, f'{what}: {problems}: {polygon}'
 
 
 def merged_by_properties(region: Optional[kdb.Region]) -> Dict[Tuple, kdb.Region]:
@@ -125,11 +158,14 @@ def assert_same_shapes(expected: Optional[kdb.Region], actual: Optional[kdb.Regi
     (PDKName.IHP_SG13CMOS5L, ('inductor3_w2u_d25u85_2_turns', 'inductor3_w2u_d25u85_2_turns.gds.gz')),
     # a rotated cell
     (PDKName.IHP_SG13G2, ('test_patterns', 'cut_rotated_cell.gds.gz')),
+    # guard rings, whose polygons have their holes as cutlines (nbulay_drw, ntap1_tie, ntap1_well)
+    (PDKName.IHP_SG13G2, ('test_patterns', 'cap_svaricap_nwell_guard_ring.gds.gz')),
 ], ids=lambda value: value[-1] if isinstance(value, tuple) else None)
 def test_layer_regions_of_the_saved_geometry_are_those_of_the_context(tmp_path: Path, pdk: PDKName,
                                                                       design: Tuple[str, ...], blackbox: bool):
     context = prepared(pdk, design, blackbox)
     snapshot, snapshot_sha256, geometry = exported(context)
+    assert_rings_are_simple(geometry)
     for encoding in ProtobufEncoding:
         reference = write_extraction_geometry(tmp_path / f'geometry{encoding.suffix}', tmp_path, geometry, snapshot,
                                               snapshot_sha256)
@@ -169,6 +205,71 @@ def test_device_without_layout_geometry_has_no_terminal_regions():
     assert created.device_abstract is None
     terminal_devices = {region.device_id for region in geometry.terminal_regions}
     assert extracted.id() in terminal_devices and created.id() not in terminal_devices
+
+
+def klayout_polygon_of(*points: int) -> kdb.Polygon:
+    """
+    :return: the polygon of the points as given, also if its ring is not simple
+    """
+    return kdb.Polygon([kdb.Point(x, y) for x, y in zip(points[::2], points[1::2])], True)
+
+
+def with_holes(x0: int, y0: int, x1: int, y1: int, *holes: Tuple[int, ...]) -> kdb.Polygon:
+    """
+    :return: the box with the holes, as the layout can have it: with cutlines of its outer ring to them
+    """
+    result = kdb.Polygon(kdb.Box(x0, y0, x1, y1))
+    for hole in holes:
+        result.insert_hole([kdb.Point(x, y) for x, y in zip(hole[::2], hole[1::2])])
+    return kdb.Polygon(result.to_simple_polygon())
+
+
+# NOTE: the rings that Polygon2D has no form for: those that retrace a cutline, or touch or cross themselves, and the
+#       holes that touch the outer ring or each other, at a point or along an edge, each first with a corner and
+#       then with an edge of the other ring (in the middle of an edge, which merging splits, but no ring shares);
+#       also diagonal edges, whose triangles must not need other points, and an area of none
+@pytest.mark.parametrize('source,pieces,added', [
+    (kdb.Polygon(kdb.Box(0, 0, 10, 20)), 1, set()),
+    (kdb.Polygon(kdb.Box(0, 0, 0, 20)), 0, set()),
+    (klayout_polygon_of(0, 0, 10, 0, 20, 0), 0, set()),
+    (with_holes(0, 0, 100, 100, (10, 10, 90, 10, 90, 90, 10, 90)), 1, set()),
+    (klayout_polygon_of(0, 0, 0, 10, 10, 10, 10, 20, 20, 20, 20, 10, 10, 10, 10, 0), 2, set()),
+    (klayout_polygon_of(0, 0, 10, 10, 10, 0, 0, 10), 2, {(5, 5)}),
+    (with_holes(0, 0, 100, 100, (0, 0, 50, 0, 50, 50, 0, 50)), 1, set()),
+    (with_holes(0, 0, 100, 100, (10, 0, 50, 10, 10, 50)), None, set()),
+    (with_holes(0, 0, 100, 100, (50, 0, 60, 50, 40, 50)), None, set()),
+    (with_holes(0, 0, 101, 97, (33, 0, 71, 45, 12, 61)), None, set()),
+    (with_holes(0, 0, 100, 100, (10, 10, 50, 10, 50, 50, 10, 50), (50, 50, 90, 50, 90, 90, 50, 90)), None, set()),
+    (with_holes(0, 0, 100, 100, (10, 10, 50, 10, 50, 50, 10, 50), (30, 50, 70, 90, 20, 90)), None, set()),
+    (with_holes(0, 0, 100, 100, (10, 10, 50, 10, 50, 50, 10, 50), (50, 10, 90, 10, 90, 50, 50, 50)), 1, set()),
+], ids=['box', 'box without area', 'polygon without area', 'cutline to a hole', 'parts touching at a corner',
+        'crossing edges', 'hole along the outer ring', 'hole touching the outer ring at a corner',
+        'hole touching an edge of the outer ring', 'diagonal hole touching an edge of the outer ring',
+        'holes touching at a corner', 'hole touching an edge of another', 'holes along each other'])
+def test_simple_polygons_have_the_area_and_points_of_their_polygon(source: kdb.Polygon, pieces: Optional[int],
+                                                                   added: Set[Tuple[int, int]]):
+    """
+    :param pieces: the number of polygons, or None for triangles of the polygon
+    :param added: the points of the polygons that the source has not, where its edges cross
+    """
+    def points(polygon: kdb.Polygon) -> Set[Tuple[int, int]]:
+        return {(point.x, point.y) for point in polygon.each_point_hull()} | \
+            {(point.x, point.y) for hole in range(polygon.holes()) for point in polygon.each_point_hole(hole)}
+
+    result = simple_polygons(source)
+
+    # NOTE: by area, as an XOR with nothing is the other region as it is, also a polygon of no area
+    assert (kdb.Region(result) ^ kdb.Region(source)).area() == 0
+    if pieces is not None:
+        assert len(result) == pieces
+    else:
+        assert len(result) > 1 and all(polygon.num_points() == 3 and polygon.holes() == 0 for polygon in result)
+    assert set().union(*map(points, result)) - points(source) == added
+    for polygon in result:
+        problems = ring_problems([(point.x, point.y) for point in polygon.each_point_hull()],
+                                 [[(point.x, point.y) for point in polygon.each_point_hole(hole)]
+                                  for hole in range(polygon.holes())])
+        assert not problems, f'{polygon}: {problems}'
 
 
 def with_shapes(*polygons) -> ExtractionGeometry:

@@ -860,9 +860,14 @@ It has, flat, with integer coordinates in database units:
   top circuit, whose union is the net's area
 - for each device terminal on a net: its polygons on each LVS layer
 
-Holes are rings of their own. The geometry has no technology data: which LVS layers the extraction takes,
-how those of one drawing layer combine and whether they mark the plates of capacitor devices, the
-technology decides as the extraction reads them.
+Each ring is simple, and each hole lies strictly inside its outer ring, touching no other ring, unlike the
+cutlines to holes that layouts have. The exporter merges each polygon to that form on its own, which keeps
+how the frontend divides the area of a net. Where a hole touches another ring at a point, it divides the
+polygon into triangles of its points instead.
+
+The geometry has no technology data: which LVS layers the extraction takes, how those of one drawing
+layer combine and whether they mark the plates of capacitor devices, the technology decides as the
+extraction reads them.
 
 `kpex.common.extraction_geometry.read_extraction_geometry`, which needs no KLayout, rejects:
 - another schema version, or a file that is not a valid message of its encoding
@@ -872,10 +877,11 @@ technology decides as the extraction reads them.
 - a layer ID that is 0 or not unique, or an LVS layer name that is empty or not unique
 - a reference to a net, device, device terminal or layer that the snapshot or the geometry lacks
 - the shapes of a net, or the region of a device terminal, twice on one layer
-- a ring of fewer than 3 points
+- a ring of fewer than 3 points, or one that passes a point twice
 
-It checks polygons only as far as takes time linear in their points. KLayout normalizes them as the
-extraction reads them, which rejects coordinates beyond the 32 bits of KLayout.
+It checks polygons only as far as takes time linear in their points: not whether edges cross.
+KLayout normalizes them as the extraction reads them, which rejects coordinates beyond the 32 bits
+of KLayout.
 The extraction rejects a geometry that its reader would reject, and writes none.
 
 ### Top-level port order
