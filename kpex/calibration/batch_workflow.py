@@ -37,6 +37,7 @@ from typing import Dict, List, Tuple
 from ..common.artifacts import (ArtifactError, artifact_path, is_sha256_digest, read_message, serialize_message,
                                 sha256_file, write_message)
 from .backend import calibration_backend
+from .batch import BatchOperation, task_name, task_run
 from .make_workflow import bind_inputs
 from .makefile import fit_command, fit_coordinates, validate_workflow
 from .patterns import validate_patterns
@@ -86,7 +87,7 @@ def plan(workflow: CalibrationWorkflowSpecification) -> Tuple[CalibrationQualifi
     for case_number, case in enumerate(study.cases, 1):
         ids = {}
         for run_number, run in enumerate(workflow.runs, 1):
-            name = f'c{case_number:04d}-r{run_number:02d}'
+            name = task_name(case_number, run_number)
             task = Task(name, case.case_id, run)
             tasks[name] = task
             ids[run.id] = name
@@ -177,24 +178,26 @@ def _analyze(workflow: CalibrationWorkflowSpecification, study: CalibrationQuali
     return 0
 
 
-def execute(source: Path, evidence: Path, image: str, attempt: Path, operation: str, name: str) -> int:
+def execute(source: Path, evidence: Path, image: str, attempt: Path, operation: BatchOperation, name: str) -> int:
     if not image.startswith('sha256:') or not is_sha256_digest(image[7:]):
         raise CalibrationError('Expected immutable Docker image ID')
     workflow = read_message(source, CalibrationWorkflowSpecification())
     study, tasks = plan(workflow)
+    if operation == BatchOperation.SOLVE:
+        task_run(workflow, name)
+    elif name:
+        raise CalibrationError('Only solve accepts a task')
     check_memory_limit(maximum_bytes=workflow.memory_limit_bytes, monitor_swap=True)
     settings = [image, platform.machine(), platform.release()]
     bind_inputs(evidence, [source], settings)
     snapshot = evidence / 'inputs' / '0' / source.name
     if read_message(snapshot, CalibrationWorkflowSpecification()) != workflow:
         raise CalibrationError('Saved workflow differs from the requested workflow')
-    if operation == 'solve':
-        if name not in tasks:
-            raise CalibrationError(f'Unknown task {name}, run preflight to list valid tasks')
+    if operation == BatchOperation.SOLVE:
         _solve(workflow, tasks[name], attempt)
         return 0
     pending = _verify(evidence, study, tasks, workflow)
-    if operation == 'preflight':
+    if operation == BatchOperation.PREFLIGHT:
         backend = calibration_backend(workflow.solver)
         identity = backend.solver_identity(backend.default_executable())
         print(f'{image} {platform.machine()} {platform.release()}')
@@ -206,7 +209,7 @@ def execute(source: Path, evidence: Path, image: str, attempt: Path, operation: 
             if task in remaining:
                 print(f'Pending {task} {tasks[task].case_id} {tasks[task].run.id}')
         return 0
-    if operation == 'analyze':
+    if operation == BatchOperation.ANALYZE:
         if pending:
             raise CalibrationError(f'{len(pending)} tasks still pending')
         return _analyze(workflow, study, evidence, attempt)
@@ -217,6 +220,10 @@ if __name__ == '__main__':
     if os.getppid() != 1 or len(sys.argv) != 7:
         sys.exit('Run this worker through the batch supervisor')
     try:
-        sys.exit(execute(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4]), *sys.argv[5:]))
+        operation = BatchOperation(sys.argv[5])
+    except ValueError:
+        sys.exit(f'Unknown operation {sys.argv[5]!r}, expected one of {", ".join(BatchOperation)}')
+    try:
+        sys.exit(execute(Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], Path(sys.argv[4]), operation, sys.argv[6]))
     except (OSError, CalibrationError, ArtifactError) as exc:
         sys.exit(str(exc))

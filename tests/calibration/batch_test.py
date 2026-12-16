@@ -31,14 +31,18 @@ import subprocess
 import sys
 import tarfile
 from typing import Dict, List, Sequence
+from unittest.mock import Mock
 
 import pytest
 
 from kpex.calibration import batch
+from kpex.calibration.batch import BatchOperation
 from kpex.calibration.validation import CalibrationError
-from kpex.common.artifacts import sha256_file
+from kpex.common.artifacts import read_message, sha256_file, write_message
+from kpex_protobuf.kpex.calibration.workflow_pb2 import CalibrationWorkflowSpecification
 
 ROOT = Path(__file__).resolve().parents[2]
+EXAMPLE = ROOT / 'examples/calibration/length/workflow.pb.json'
 HOST = pytest.mark.skipif(sys.platform not in ('darwin', 'linux'), reason='Requires Bash and Docker host tools')
 
 
@@ -57,7 +61,7 @@ def test_only_publish_after_final_sample(tmp_path: Path, monkeypatch: pytest.Mon
         return int(len(attempts) == 1)
 
     monkeypatch.setattr(batch, 'run_guarded', supervise)
-    args = (tmp_path / 'input.pb.json', tmp_path, 'image', 'solve')
+    args = (EXAMPLE, tmp_path, 'image', BatchOperation.SOLVE)
     with pytest.raises(CalibrationError):
         batch.dispatch(*args, '../escape')
     assert batch.dispatch(*args, task) == 1
@@ -68,6 +72,60 @@ def test_only_publish_after_final_sample(tmp_path: Path, monkeypatch: pytest.Mon
     with pytest.raises(CalibrationError, match='already completed'):
         batch.dispatch(*args, task)
     assert len(attempts) == 2
+
+
+@pytest.mark.parametrize('timeout', [899.5, 900, 900.5, 1199.5, 1200, 1200.5, 1800])
+def test_solve_deadline_tracks_selected_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, timeout: float):
+    # Cross the former 1200 s cutoff both with and without the 300 s
+    # allowance. A different first run catches use of a workflow-wide timeout.
+    workflow = read_message(EXAMPLE, CalibrationWorkflowSpecification())
+    workflow.runs[0].options.solver_timeout_seconds = 2400
+    workflow.runs[-1].options.solver_timeout_seconds = timeout
+    source = write_message(tmp_path / 'workflow.pb.json', workflow)
+    guard = Mock(return_value=1)
+    monkeypatch.setattr(batch, 'run_guarded', guard)
+    assert batch.dispatch(source, tmp_path, 'image', BatchOperation.SOLVE, 'c0004-r07') == 1
+    assert guard.call_args.kwargs == {'maximum_bytes': 5 << 30, 'timeout_seconds': timeout + 300}
+
+
+@pytest.mark.parametrize('problem,diagnostic', [
+    ('missing workflow', 'workflow.pb.json'), ('unknown task', 'c0004-r07'),
+    ('zero timeout', 'solver_timeout_seconds'), ('unknown operation', 'preflight'),
+])
+def test_invalid_dispatch_exits_before_launch(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                             capsys: pytest.CaptureFixture[str], problem: str, diagnostic: str):
+    source = tmp_path / 'workflow.pb.json'
+    if problem != 'missing workflow':
+        workflow = read_message(EXAMPLE, CalibrationWorkflowSpecification())
+        if problem == 'zero timeout':
+            workflow.runs[0].options.solver_timeout_seconds = 0
+        write_message(source, workflow)
+    operation = 'invalid' if problem == 'unknown operation' else 'solve'
+    task = 'c0001-r08' if problem == 'unknown task' else 'c0001-r01'
+    output = tmp_path / 'output'
+    monkeypatch.setattr(sys, 'argv', ['batch', str(source), str(output), 'image', operation, task])
+    guard = Mock()
+    monkeypatch.setattr(batch, 'run_guarded', guard)
+    with pytest.raises(SystemExit) as exc:
+        batch.main()
+    assert exc.value.code == 2
+    assert diagnostic in capsys.readouterr().err
+    guard.assert_not_called()
+    assert not output.exists()
+
+
+@pytest.mark.parametrize('operation', [BatchOperation.PREFLIGHT, BatchOperation.ANALYZE])
+def test_non_solver_deadline_and_display_of_native_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                      capsys: pytest.CaptureFixture[str], operation: BatchOperation):
+    def supervise(command: Sequence[str], output: Path, maximum_bytes: int, timeout_seconds: float) -> int:
+        assert timeout_seconds == 1200
+        output.mkdir(parents=True)
+        (output / 'worker.log').write_bytes(b'Pending c0001-r01 a b\nsolver said \xb5m\n')
+        return 0
+
+    monkeypatch.setattr(batch, 'run_guarded', supervise)
+    assert batch.dispatch(EXAMPLE, tmp_path, 'image', operation, '') == 0
+    assert capsys.readouterr().out == 'Pending c0001-r01 a b\nsolver said \ufffdm\n'
 
 
 @pytest.fixture

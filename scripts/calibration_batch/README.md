@@ -51,12 +51,20 @@ reports `/` for an exiting process. With the host namespace that can look
 like a change of membership during shutdown. The supervisor still stops
 the worker on a mismatch.
 
-Each container has a 5 GiB hard memory limit. Workflows specifying a smaller
-maximum are refused. The supervisor samples process-tree RSS and the cgroup
-working set every 200 ms, with stops above 4 GiB and 4.5 GiB respectively.
-A 1,200 second wall deadline includes preparation and collection. The workflow's
-own solver deadline still applies. The output filesystem must have at least
-12 GiB free at startup and 10 GiB during work. On shared storage also check
+Each task container has a 5 GiB hard memory limit for its entire process tree.
+The workflow's `memory_limit_bytes` bounds that cap per container. A smaller
+maximum fails preflight. Eight concurrent containers can use up to 40 GiB
+in total. The supervisor samples process-tree RSS and the cgroup working set
+every 200 ms, with stops above 4 GiB and 4.5 GiB respectively.
+
+The solver keeps its declared `solver_timeout_seconds`. The supervisor gives
+the whole solve task another 300 seconds for preparation and collection.
+For example, the length workflow allows 1,800 seconds for the solver and
+2,100 seconds for the task. Preflight and analysis each have a separate
+1,200-second deadline. Each attempt records its deadline in `resources.txt`.
+
+The output filesystem must have at least 12 GiB free at startup and
+10 GiB during work. On shared storage also check
 your personal quota, which may be lower than the filesystem's free space.
 
 - On `cgroup v2`, `memory.swap.max` must be zero

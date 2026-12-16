@@ -37,8 +37,12 @@ message CalibrationWorkflowSpecification {
     // Collection IDs are the named run IDs. Paths and evidence hashes are generated.
     repeated CalibrationQualificationCaseStudy cases = 60;
     CalibrationWorkflowFit fit = 70;
-    // Solving requires a verified cgroup cap <= this value and zero swap.
-    // The limit applies to the whole workflow process tree, not each solver.
+    // Maximum hard memory cap for the entire process tree of one Makefile
+    // invocation or one batch task container. Concurrent containers have
+    // separate caps. Require memory.swap.max=0 on cgroup v2. On v1 require
+    // equal memory and memsw caps and zero swappiness. Only supervised batch
+    // tasks may run with host swap enabled on v1. They must report zero swap
+    // usage at startup, every sample and exit.
     uint64 memory_limit_bytes = 80;
 }
 

@@ -165,6 +165,11 @@ def main():
         else:
             raise NotImplementedError(args.command)
     except (CalibrationError, ArtifactError, OSError, ValueError) as exc:
+        if args.command == 'limits' and args.maximum_bytes > 0:
+            gib = 1024 ** 3
+            cap = f'{args.maximum_bytes // gib}g' if args.maximum_bytes % gib == 0 else str(args.maximum_bytes)
+            parser.exit(2, f'{exc}\nRun make in a Linux container with --memory={cap} --memory-swap={cap}. '
+                        'On cgroup v1 also set --memory-swappiness=0 and disable host swap.\n')
         parser.exit(2, f'{exc}\n')
 
 

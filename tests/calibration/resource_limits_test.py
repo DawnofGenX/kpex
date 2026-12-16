@@ -144,6 +144,18 @@ def test_makefile_limits_require_disabled_host_swap_on_v1(proc: Path, swaps: Opt
     assert 'swaps' in capsys.readouterr().err
 
 
+def test_limits_explains_how_to_enclose_make_when_proc_is_missing(
+        proc: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]):
+    monkeypatch.setattr(sys, 'argv', ['make_workflow', 'limits', '--maximum-bytes', str(3 << 30)])
+    with pytest.raises(SystemExit) as exc:
+        make_workflow.main()
+    assert exc.value.code == 2
+    diagnostic = capsys.readouterr().err
+    assert 'Cannot verify' in diagnostic
+    assert '--memory=3g --memory-swap=3g' in diagnostic
+    assert '--memory-swappiness=0' in diagnostic and 'host swap' in diagnostic
+
+
 @pytest.mark.parametrize('reading,error', [
     ('total_swap 4096', 'total_swap=4096 bytes'), ('swap 0', 'Missing total_swap'),
 ])

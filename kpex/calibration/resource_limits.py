@@ -34,6 +34,7 @@ from typing import Dict, Final, Literal, Optional, Tuple
 from .validation import CalibrationError
 
 
+DEFAULT_MEMORY_LIMIT_BYTES: Final[int] = 5 * 1024 ** 3
 _PROC: Final[Path] = Path('/proc')
 
 
@@ -153,7 +154,7 @@ class MemoryLimit:
         return counters['oom_kill']
 
 
-def check_memory_limit(directory: Optional[Path] = None, maximum_bytes: int = 5 * 1024 ** 3, *,
+def check_memory_limit(directory: Optional[Path] = None, maximum_bytes: int = DEFAULT_MEMORY_LIMIT_BYTES, *,
                        monitor_swap: bool = False) -> MemoryLimit:
     """Verify the current memory controller or an explicitly supplied directory.
 

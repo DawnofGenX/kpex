@@ -184,8 +184,14 @@
   that reasoning concise and specific to the failure modes. Do not add a generic checklist
   or irrelevant edge cases to every test.
 - For exploratory or large field-solver runs, reuse the existing resource guard.
-  Verify a hard memory limit and disabled swap for the entire process tree before
-  launching. If either limit cannot be verified, stop before solving.
+  Verify a hard memory limit for the entire process tree before launching. Require
+  disabled swap except for the monitored Docker batch workers described below.
+  Stop before solving if the required controls cannot be verified.
+- On `cgroup v1`, guarded Docker batch workers may run with host swap enabled.
+  Require equal memory and memory-plus-swap caps, zero swappiness and zero swap
+  usage at startup. Sample the whole cgroup every 200 ms and at exit. Stop on
+  any observed swap use or missing accounting. Unguarded `make` runs still
+  require host swap disabled on `cgroup v1`.
 - Start with a coarse mesh and run one solve at a time with `--jobs 1` and
   `--threads-per-job 1`. Keep sampled RSS and a wall-clock deadline as additional
   safeguards. Preserve the resource log and any result stopped by a limit.

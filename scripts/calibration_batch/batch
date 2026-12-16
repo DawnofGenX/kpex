@@ -58,7 +58,8 @@ case "$os/$arch" in
     linux/aarch64|linux/arm64) platform=linux/arm64 ;;
     *) die "Expected Linux amd64 or arm64 Docker daemon, got $os/$arch" ;;
 esac
-limits=(--memory 5g --memory-swap 5g)
+worker_gib=5
+limits=(--memory "${worker_gib}g" --memory-swap "${worker_gib}g")
 case "$version" in
     1) limits+=(--memory-swappiness 0) ;;
     2) ;;
@@ -108,7 +109,7 @@ disk=$(awk '$NF=="/" {print $4}' <<<"$probe")
 cpus=()
 while read -r cpu; do cpus+=("$cpu"); done < <(
     awk -F, '/^[0-9]+,/ && !used[$3,$2]++ {print $1}' <<<"$probe")
-capacity=$(( (mem / 1024 / 1024 - spare) / 5 ))
+capacity=$(( (mem / 1024 / 1024 - spare) / worker_gib ))
 if (( capacity > ${#cpus[@]} )); then capacity=${#cpus[@]}; fi
 if (( capacity > 8 )); then capacity=8; fi
 if [[ $host == Darwin && $capacity -gt 1 ]]; then capacity=1; fi

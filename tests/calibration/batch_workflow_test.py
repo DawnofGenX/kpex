@@ -30,6 +30,7 @@ from unittest.mock import Mock
 import pytest
 
 from kpex.calibration import batch_workflow
+from kpex.calibration.batch import BatchOperation, task_run
 from kpex.calibration.qualification_evidence import read_collection, read_measurement
 from kpex.calibration.validation import CalibrationError
 from kpex.common.artifacts import ArtifactError, read_message, sha256_file, write_message
@@ -64,10 +65,23 @@ def test_plan_preserves_case_roles_and_independent_refinement_series():
             assert {task.case_id for task in selected} == {case.case_id}
             assert [task.run.id for task in selected] == list(original.collection_ids)
     for task in tasks.values():
+        assert task_run(workflow, task.name) == task.run
         specification = task.patterns(workflow)
         assert list(specification.patterns) == [patterns[task.case_id]]
         assert specification.domain_margin_um == task.run.domain_margin_um
         assert specification.targets == workflow.patterns.targets
+
+
+@pytest.mark.parametrize('name', ['c0000-r01', 'c0005-r01', 'c0001-r00', 'c0001-r08', 'c1-r1'])
+def test_invalid_task_does_not_bind_evidence(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str):
+    # Invalid requests must leave no image or kernel binding for the next run.
+    check = Mock()
+    monkeypatch.setattr(batch_workflow, 'check_memory_limit', check)
+    evidence = tmp_path / 'evidence'
+    with pytest.raises(CalibrationError, match=rf'{name}.*c0001-r01.*c0004-r07'):
+        batch_workflow.execute(EXAMPLE, evidence, IMAGE, tmp_path, BatchOperation.SOLVE, name)
+    check.assert_not_called()
+    assert not evidence.exists()
 
 
 @pytest.fixture
@@ -85,7 +99,7 @@ def test_resume_verifies_one_completed_holdout_and_its_native_output(tmp_path: P
     evidence = tmp_path / 'evidence'
     attempt = tmp_path / 'attempt'
     attempt.mkdir()
-    assert batch_workflow.execute(EXAMPLE, evidence, IMAGE, attempt, 'preflight', '') == 0
+    assert batch_workflow.execute(EXAMPLE, evidence, IMAGE, attempt, BatchOperation.PREFLIGHT, '') == 0
     pending = [line for line in capsys.readouterr().out.splitlines() if line.startswith('Pending ')]
     # The reference is declared first and used by every axis. Schedule it
     # only once per geometry and start each geometry on its coarsest mesh.
@@ -98,7 +112,7 @@ def test_resume_verifies_one_completed_holdout_and_its_native_output(tmp_path: P
         assert first.endswith(' mesh-coarse')
     name, case_id = 'c0003-r04', 'met1_12um'
     native.assert_not_called()
-    assert batch_workflow.execute(EXAMPLE, evidence, IMAGE, attempt, 'solve', name) == 0
+    assert batch_workflow.execute(EXAMPLE, evidence, IMAGE, attempt, BatchOperation.SOLVE, name) == 0
     native.assert_called_once()
 
     # The supervisor publishes a successful attempt only after the last resource sample.
@@ -110,12 +124,12 @@ def test_resume_verifies_one_completed_holdout_and_its_native_output(tmp_path: P
     assert measurement.pattern.role == VALIDATION
     assert measurement.evaluation.measured_matrix.rows[0].values[1] == approx(-1e-15)
     assert not (completed / 'prepared').exists() and not (completed / 'run').exists()
-    assert batch_workflow.execute(EXAMPLE, evidence, IMAGE, tmp_path, 'preflight', '') == 0
+    assert batch_workflow.execute(EXAMPLE, evidence, IMAGE, tmp_path, BatchOperation.PREFLIGHT, '') == 0
     resumed = [line for line in capsys.readouterr().out.splitlines() if line.startswith('Pending ')]
     pending.remove(f'Pending {name} {case_id} mesh-coarse')
     assert resumed == pending
     with pytest.raises(CalibrationError, match='27 tasks still pending'):
-        batch_workflow.execute(EXAMPLE, evidence, IMAGE, tmp_path, 'analyze', '')
+        batch_workflow.execute(EXAMPLE, evidence, IMAGE, tmp_path, BatchOperation.ANALYZE, '')
     assert not (evidence / 'study.pb.json').exists()
 
     # A different physical domain can have identical case and solver options.
@@ -129,7 +143,7 @@ def test_resume_verifies_one_completed_holdout_and_its_native_output(tmp_path: P
     report, = [path for path in run.artifacts if path.endswith('/numerical-report.json')]
     (run.root / report).write_bytes(b'truncated')
     with pytest.raises(ArtifactError, match='SHA256 mismatch'):
-        batch_workflow.execute(EXAMPLE, evidence, IMAGE, tmp_path, 'preflight', '')
+        batch_workflow.execute(EXAMPLE, evidence, IMAGE, tmp_path, BatchOperation.PREFLIGHT, '')
     native.assert_called_once()
 
 
@@ -138,7 +152,7 @@ def test_resume_rejects_changed_inputs_before_solving(tmp_path: Path, native: Mo
     source = tmp_path / 'workflow.pb.json'
     source.write_bytes(EXAMPLE.read_bytes())
     evidence = tmp_path / 'evidence'
-    assert batch_workflow.execute(source, evidence, IMAGE, tmp_path, 'preflight', '') == 0
+    assert batch_workflow.execute(source, evidence, IMAGE, tmp_path, BatchOperation.PREFLIGHT, '') == 0
     image = IMAGE
     if change == 'image':
         image = 'sha256:' + 'b' * 64
@@ -148,7 +162,7 @@ def test_resume_rejects_changed_inputs_before_solving(tmp_path: Path, native: Mo
         workflow.runs[0].options.solver_timeout_seconds += 1
         write_message(path, workflow, replace=True)
     with pytest.raises(CalibrationError, match='changed|differs'):
-        batch_workflow.execute(source, evidence, image, tmp_path, 'solve', 'c0001-r04')
+        batch_workflow.execute(source, evidence, image, tmp_path, BatchOperation.SOLVE, 'c0001-r04')
     native.assert_not_called()
     assert not (tmp_path / 'prepared').exists()
 
