@@ -978,19 +978,28 @@ def test_first_run_output_in_other_case_of_its_result(tmp_path):
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File")
 def test_out_result_through_symbolic_link_and_parent_reference(tmp_path):
-    # NOTE: the OS follows `link` before `..`, unlike os.path.abspath, so the result goes beside `child`,
-    #       where the checks find no input, and the LVS database beside `link` stays (#804)
+    # NOTE: POSIX follows `link` before `..`, unlike os.path.abspath, so the result goes beside `child`, where the
+    #       checks find no input, while Windows drops `link\..` from the name first, so it would be the LVS
+    #       database beside `link`, which stays either way (#804)
     lvs_database = tmp_path / 'nfet_li1.lvsdb.gz'
     shutil.copyfile(lvsdb_fixture_path('sky130A', NFET_GDS_PATH), lvs_database)
     original = lvs_database.read_bytes()
     (tmp_path / 'dir' / 'child').mkdir(parents=True)
-    (tmp_path / 'link').symlink_to(tmp_path / 'dir' / 'child', target_is_directory=True)
+    link = tmp_path / 'link'
+    link.symlink_to(tmp_path / 'dir' / 'child', target_is_directory=True)
+    (link / '..' / 'probe').touch()
+    follows_link = (tmp_path / 'dir' / 'probe').exists()
+    out_result_path = link / '..' / lvs_database.name
     code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'CC',
                                             '--lvsdb', str(lvs_database), '--out-dir', str(tmp_path / 'out'),
-                                            '--out-result', str(tmp_path / 'link' / '..' / lvs_database.name)])
-    assert code == 0, output
+                                            '--out-result', str(out_result_path)])
     assert lvs_database.read_bytes() == original
-    assert json.loads((tmp_path / 'dir' / lvs_database.name).read_text(encoding='utf-8'))['exit_code'] == 0
+    if follows_link:
+        assert code == 0, output
+        assert json.loads((tmp_path / 'dir' / lvs_database.name).read_text(encoding='utf-8'))['exit_code'] == 0
+    else:
+        assert code == ExitCode.USAGE, output
+        assert f'--out-result {out_result_path} would overwrite --lvsdb {lvs_database}' in ' '.join(output.split())
 
 
 @allure.parent_suite("Unit Tests")
