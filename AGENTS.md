@@ -156,9 +156,20 @@
 
 ## Tests
 
-- Run tests in the poetry venv: `poetry run pytest -m "not slow and not smoke"` (or
-  `poetry run pytest tests/<area> -q`) before calling work done; report failures with their
-  output. `./run_unit_tests.sh` exits with the status of `open`, not of pytest.
+- Run local builds and tests in the existing `IIC-OSIC-TOOLS` Docker container.
+  Reuse the container's test environment. Check the imported `kpex` path and any
+  required plugin entry points before running the suite
+- For source tests, use a real Git checkout inside the container. A mounted checkout
+  works if its Git metadata is accessible. For an isolated run, clone the mounted
+  repository into a temporary directory and verify the revision with `git rev-parse HEAD`
+- `PDK.config` in `kpex/pdk_config.py` checks for a `.git` file or directory at the
+  source root. A `git archive` or `git checkout-index` export lacks it, so KPEX
+  looks for packaged decks under `kpex/pdk/` and can report unchanged LVS databases
+  as outdated. Before rebuilding fixtures, check that `pex_lvs_script_path` resolves
+  to an existing deck under the checkout's top-level `pdk/`
+- Run `python -m pytest -m "not slow and not smoke"` or `python -m pytest tests/<area> -q`
+  with the test environment's interpreter. Use `poetry run` for a Poetry environment.
+  Report failures with their output. `./run_unit_tests.sh` returns the status of `open`
 - Per commit, run the unit tests and the tests of the changed area; run all tests but the
   smoke tests (`poetry run pytest -m "not smoke" -n 3`) once before handing over a PR, as
   CI's slow tests (integration job) may fail without failing the run.
@@ -242,8 +253,8 @@
   asked; never commit scratch files.
 - When answering a pre-review, the author of an open PR may commit and push fixes to its
   branch. Never merge.
-- Martin keeps WIP stashes: never chain `git stash push`/`pop`. Test staged changes via
-  `git checkout-index -a --prefix=<dir>/` or a temporary worktree.
+- Martin keeps WIP stashes: never chain `git stash push`/`pop`. Test staged changes in
+  a temporary checkout with the staged diff applied, keeping its Git metadata intact.
 - Branch names describe the change. Do not include identifiers of the assistant, model,
   provider, or automation used to produce it, whether as a prefix, suffix, or elsewhere.
 - Commit subject: `Area: verb phrase`, 6–12 words, no articles, e.g. `R Extractor: fix
