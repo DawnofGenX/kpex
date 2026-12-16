@@ -62,7 +62,8 @@ from .common.artifacts import (
 from .common.connectivity_snapshot import read_connectivity_snapshot, write_connectivity_snapshot
 from .common.pex_result import input_artifacts, read_pex_result, remove_pex_result, write_pex_result
 from .common.path_validation import (
-    FileValidationResult, create_directory, output_alias_problems, same_file, validate_files, write_destination
+    FileValidationResult, create_directory, create_file_directory, output_alias_problems, same_file, validate_files,
+    write_destination
 )
 from .env import EnvVar, Env
 from .extraction_engine import ExtractionEngine
@@ -2744,12 +2745,13 @@ class KpexCLI:
                 sys.exit(ExitCode.USAGE)
             # NOTE: so is the directory of --out-result, which write_destination only then finds where the OS does.
             #       Before, it took '..' after a file or a symbolic link to nothing for a step back, and the result
-            #       file replaced a file in a directory that the path doesn't reach (#814)
+            #       file replaced a file in a directory that the path doesn't reach, or a directory link that it
+            #       names (#814)
             if args.out_result_path is not None:
                 try:
-                    create_directory(os.path.dirname(args.out_result_path) or os.curdir)
+                    create_file_directory(args.out_result_path)
                 except OSError as exc:
-                    error(f"--out-result {args.out_result_path!r}: can't create its directory: {exc}")
+                    error(f"--out-result {args.out_result_path!r}: can't write the result file there: {exc}")
                     sys.exit(ExitCode.USAGE)
             # NOTE: to --out-result, which so fails before the run, not after it, unless it could be a file of the run,
             #       which validate_args checks then (#804)

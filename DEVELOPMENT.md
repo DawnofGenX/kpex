@@ -700,10 +700,11 @@ and with `--out-result PATH` also to that path, so that scripts need neither the
 run directory nor the log. JSON in UTF-8, with absolute paths.
 
 It is written:
-- to `--out-result` once the command line is parsed (a path that can't be written fails the run
-  with exit code 2, also one whose directory the OS can't create by the path as given, e.g. with
-  `..` after a file or a symbolic link to nothing), into the run directory once the arguments are
-  checked
+- to `--out-result` once the command line is parsed, into the run directory once the arguments are
+  checked. The missing directories at the end of `--out-result` are created, but none that its path
+  leaves again with `..`. A path that can't be written fails the run with exit code 2, also one that
+  names a directory, e.g. with a separator or `.` at its end, or with `..` after a name that the OS
+  finds no directory for, e.g. a file, a symbolic link to nothing or a missing directory
 - but with `--from-result`, whose result names the files that it refers to, or below `--out-dir`,
   also in a run directory that links to elsewhere, or if `--out-dir` can't be listed to find such
   links, where it could be a file of the run, to `--out-result` only once the arguments are checked:
