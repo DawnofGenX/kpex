@@ -96,6 +96,10 @@ jobs:
 
           "allure-${ALLURE_RELEASE}/bin/allure" generate --clean build/allure-results -o allure-report
 
+          # Allure limits the entries per test, but carries old test IDs indefinitely.
+          # Trim once before copying history to both the report and the next run.
+          python3 .github/scripts/trim_allure_history.py allure-report/history
+
           # the layout of gh-pages: allure/<run number>/, allure/last-history/, allure/index.html to the latest
           mkdir -p allure-history/allure
           cp -r allure-report/. "allure-history/allure/${RUN_NUMBER}"
