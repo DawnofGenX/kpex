@@ -69,6 +69,16 @@ def fit_command(fit: CalibrationWorkflowFit) -> str:
             raise CalibrationError('Fit method must be LENGTH, OVERLAP, SUBSTRATE, SIDEWALL or FRINGE')
 
 
+def fit_coordinates(fit: CalibrationWorkflowFit) -> Tuple[str, ...]:
+    if fit.method == CalibrationWorkflowFit.SIDEWALL:
+        return ('--validation-gaps-um', *(format_exact(_decimal_quantity(value, 'validation gap', True))
+                                          for value in fit.validation_gaps_um))
+    if fit.method == CalibrationWorkflowFit.FRINGE:
+        return ('--validation-offsets-um', *(format_exact(_decimal_quantity(value, 'validation offset', False))
+                                             for value in fit.validation_offsets_um))
+    return ()
+
+
 def validate_workflow(specification: CalibrationWorkflowSpecification):
     if specification.schema_version != 1:
         raise CalibrationError('Workflow schema_version must be 1')
@@ -180,11 +190,7 @@ def render_makefile(specification: CalibrationWorkflowSpecification) -> str:
     if plugin_options:
         input_files += ' ' + ' '.join(f'--input options/{name}.pb.json' for name in names)
     command = fit_command(specification.fit)
-    coordinates = ''
-    if specification.fit.method == CalibrationWorkflowFit.SIDEWALL:
-        coordinates = ' --validation-gaps-um ' + ' '.join(format_exact(_decimal_quantity(value, 'validation gap', True)) for value in specification.fit.validation_gaps_um)
-    elif specification.fit.method == CalibrationWorkflowFit.FRINGE:
-        coordinates = ' --validation-offsets-um ' + ' '.join(format_exact(_decimal_quantity(value, 'validation offset', False)) for value in specification.fit.validation_offsets_um)
+    coordinates = ''.join(' ' + value for value in fit_coordinates(specification.fit))
     content = f'''# Generated calibration workflow. Edit the specification and regenerate for a new experiment.
 # GNU Make 3.81 or later with a POSIX shell. Every field solve is serial.
 .DEFAULT_GOAL := all

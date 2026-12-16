@@ -32,12 +32,13 @@ import shutil
 from typing import List
 
 from kpex.common.artifacts import ArtifactError, artifact_path, read_message, sha256_file, write_message, verify_artifacts
+from kpex.calibration.resource_limits import check_memory_limit
 from kpex.calibration.validation import CalibrationError
 from kpex.version import __version__
 from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationQualificationStudy
 
 
-def check_inputs(output: Path, inputs: List[Path], settings: List[str]):
+def bind_inputs(output: Path, inputs: List[Path], settings: List[str]):
     """Refuse changed recipes or settings under an existing evidence directory."""
     digest = hashlib.sha256()
     for value in [__version__, *settings]:
@@ -64,6 +65,10 @@ def check_inputs(output: Path, inputs: List[Path], settings: List[str]):
             destination.parent.mkdir()
             shutil.copyfile(path, destination)
         marker.write_text(expected, encoding='ascii')
+
+
+def check_inputs(output: Path, inputs: List[Path], settings: List[str]):
+    bind_inputs(output, inputs, settings)
     for name in ('patterns', 'prepared', 'runs', 'collected', 'stamps'):
         (output / name).mkdir(exist_ok=True)
     # Success stamps use the standard sha256sum format. Verify rather than merely
@@ -76,19 +81,6 @@ def check_inputs(output: Path, inputs: List[Path], settings: List[str]):
             match = re.fullmatch(r'([0-9a-f]{64})  (.+)', line)
             if match is None or sha256_file(artifact_path(output, match[2])) != match[1]:
                 raise CalibrationError(f'Saved evidence changed at {stamp}; choose a new OUT directory')
-
-
-def check_memory_limit(directory: Path = Path('/sys/fs/cgroup'), maximum_bytes: int = 5 * 1024 ** 3):
-    """The container's cgroup bounds the Makefile and every solver descendant."""
-    try:
-        limit = int((directory / 'memory.max').read_text(encoding='ascii').strip())
-        swap = int((directory / 'memory.swap.max').read_text(encoding='ascii').strip())
-    except (OSError, ValueError) as exc:
-        raise CalibrationError('Cannot verify a hard memory cap with disabled swap. '
-                               'Run solving inside a container with --memory=5g --memory-swap=5g.') from exc
-    if not 0 < limit <= maximum_bytes or swap != 0:
-        raise CalibrationError(f'Solving requires a positive hard memory cap at most {maximum_bytes} bytes and zero swap')
-    print(f'Verified memory.max={limit}, memory.swap.max={swap}')
 
 
 def validate_inputs(patterns: Path, study: Path, pdk: str) -> str:
@@ -160,7 +152,12 @@ def main():
                 args.setting.append(f'residual_budget_f={args.residual_budget_f!r}')
             check_inputs(args.out_dir, args.input, [*args.setting, technology_hash])
         elif args.command == 'limits':
-            check_memory_limit(maximum_bytes=args.maximum_bytes)
+            memory = check_memory_limit(maximum_bytes=args.maximum_bytes)
+            if memory.version == 1:
+                print(f'Verified memory.limit_in_bytes={memory.limit_bytes}, '
+                      f'memory.memsw.limit_in_bytes={memory.limit_bytes}, memory.swappiness=0, no host swap')
+            else:
+                print(f'Verified memory.max={memory.limit_bytes}, memory.swap.max=0')
         elif args.command == 'mark':
             mark_success(args.out_dir, args.artifact, args.stamp)
         elif args.command == 'study':
@@ -168,6 +165,11 @@ def main():
         else:
             raise NotImplementedError(args.command)
     except (CalibrationError, ArtifactError, OSError, ValueError) as exc:
+        if args.command == 'limits' and args.maximum_bytes > 0:
+            gib = 1024 ** 3
+            cap = f'{args.maximum_bytes // gib}g' if args.maximum_bytes % gib == 0 else str(args.maximum_bytes)
+            parser.exit(2, f'{exc}\nRun make in a Linux container with --memory={cap} --memory-swap={cap}. '
+                        'On cgroup v1 also set --memory-swappiness=0 and disable host swap.\n')
         parser.exit(2, f'{exc}\n')
 
 

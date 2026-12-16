@@ -30,6 +30,8 @@ from .validation import CalibrationError, validate_number
 
 MAX_JOBS = 32
 MAX_THREADS_PER_JOB = 256
+THREAD_ENVIRONMENT_KEYS = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS',
+                           'VECLIB_MAXIMUM_THREADS', 'NUMEXPR_NUM_THREADS')
 
 
 @dataclass(frozen=True)
