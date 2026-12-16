@@ -21,10 +21,16 @@
 
 ## Scope
 
-- One concern per branch. File verified user-facing defects as issues after checking for
-  duplicates. Fix unrelated defects in separate PRs. Closely related defects may share a PR
-  when they need the same change. Reference every issue and use `Fixes #N` for each resolved
-  issue. FasterCap changes get their own PR. PDK fix branches stay data-only.
+- Prefer small PRs with one concern per branch. Keep independent bug fixes in separate PRs.
+- For the calibration effort, keep study documentation and evidence together in one PR
+  and group related enhancements by topic. Add focused commits to the relevant open PR
+  and update its description as the work evolves. Consolidate repeated explanations.
+- When a PR supersedes another, carry forward the changes that still apply and close the
+  obsolete PR with a comment linking to its replacement. Keep superseded changes and their
+  reversals out of the replacement's commit history.
+- File verified user-facing defects as issues after checking for duplicates. Reference every
+  issue and use `Fixes #N` for each resolved issue. FasterCap changes get their own PR.
+  PDK fix branches stay data-only.
 - No public API (protocols, entry-point groups, options, modules) without a caller and a
   test. Plugin API `v1` is provisional (colleagues are testing it) and may still change;
   once Martin declares it stable, breaking changes need a `v2`.
