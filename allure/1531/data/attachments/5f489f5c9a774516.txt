@@ -1,0 +1,10 @@
+[12:58:19] INFO     Peak memory (resident set size) after the   extractor.py:623
+                    capacitance extraction: 486.5 MiB                           
+[12:58:19] INFO     Peak memory (resident set size) after the   extractor.py:623
+                    capacitance extraction: 486.5 MiB                           
+[12:58:19] INFO     Peak memory (resident set size) after the   extractor.py:623
+                    capacitance extraction: 486.5 MiB                           
+[12:58:19] INFO     Peak memory (resident set size) after the   extractor.py:623
+                    capacitance extraction: 486.5 MiB                           
+[12:58:19] INFO     Peak memory (resident set size) after the   extractor.py:623
+                    capacitance extraction: 486.5 MiB                           
