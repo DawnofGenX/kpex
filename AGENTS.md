@@ -246,6 +246,8 @@
   commits, name what they have in common rather than repeating the first subject.
 - Propose a label with every PR text, for its category in the generated release notes:
   `bug`, `enhancement`, `documentation` or `breaking-change`. The labeler adds the PDK.
+- Open PRs as ready for review by default. Use draft status only for a PR that is knowingly
+  incomplete, not merely because its CI is still pending
 - Every PR references an issue: `Fixes #N` when it resolves the issue (GitHub closes it on
   merge), `Part of #N` when it covers only part of it. Without an issue, file one first.
 - Before creating an issue or PR in any repository outside the `iic-jku` GitHub
