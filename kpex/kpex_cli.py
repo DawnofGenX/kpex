@@ -1271,6 +1271,12 @@ class KpexCLI:
             for problem in output_alias_problems(KpexCLI.output_files(args), result_files):
                 error(problem)
                 found_errors = True
+            if getattr(args, 'from_result_path', None) is None:
+                # NOTE: e.g. an input in a run directory, whose name its own gives
+                for problem in output_alias_problems(KpexCLI.files_of_run(args, needs_lvs, both_encodings=True),
+                                                     KpexCLI.input_files(args)):
+                    error(problem)
+                    found_errors = True
 
         exe_path_by_tool: Dict[Tool, str] = {}
         if needs_lvs:
@@ -2064,17 +2070,31 @@ class KpexCLI:
             result_dir = Path(args.from_result_path).parent
             return [(f'the artifact {artifact.path} of --from-result {args.from_result_path}',
                      result_dir / artifact.path) for artifact in input_artifacts(args.saved_result)]
-        files = []
+        return cls.files_of_run(args, needs_lvs, both_encodings=False)
+
+    @classmethod
+    def files_of_run(cls,
+                     args: argparse.Namespace,
+                     needs_lvs: bool,
+                     both_encodings: bool) -> List[Tuple[str, Path]]:
+        """
+        :param needs_lvs: whether the run writes its LVS database, which its results refer to
+        :param both_encodings: whether to list the results in either encoding, which a rerun removes of an earlier
+                               run (see remove_pex_result), rather than in that of --pex-result-format, which it writes
+        :return: the results that the run writes and the files they refer to, each described
+        """
+        stems = []
         if args.run_2_5D:
-            path = cls.kpex_2_5d_result_stem(args) + args.pex_result_format.suffix
-            files.append((f'the 2.5D extraction result {path} of the run', Path(path)))
-            path = cls.connectivity_snapshot_stem(args) + args.pex_result_format.suffix
-            files.append((f'the connectivity snapshot {path} of the run', Path(path)))
-            path = cls.extraction_geometry_stem(args) + args.pex_result_format.suffix
-            files.append((f'the extraction geometry {path} of the run', Path(path)))
+            stems += [('the 2.5D extraction result', cls.kpex_2_5d_result_stem(args)),
+                      ('the connectivity snapshot', cls.connectivity_snapshot_stem(args)),
+                      ('the extraction geometry', cls.extraction_geometry_stem(args))]
         if args.run_fastercap:
-            path = cls.fastercap_result_stem(args) + args.pex_result_format.suffix
-            files.append((f'the FasterCap result {path} of the run', Path(path)))
+            stems.append(('the FasterCap result', cls.fastercap_result_stem(args)))
+        files = []
+        if stems:
+            encodings = list(ProtobufEncoding) if both_encodings else [args.pex_result_format]
+            files = [(f'{description} {stem + encoding.suffix} of the run', Path(stem + encoding.suffix))
+                     for description, stem in stems for encoding in encodings]
         if needs_lvs:
             path = cls.run_lvs_database_path(args)
             files.append((f'the LVS database {path} of the run', Path(path)))

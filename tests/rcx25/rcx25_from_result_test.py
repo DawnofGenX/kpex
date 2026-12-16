@@ -801,6 +801,27 @@ def test_retry_preserves_result_when_output_aliases_it(tmp_path: Path, option: s
     assert again.code == 0, again.output
 
 
+# NOTE: an input in the run directory, which its name gives, at the path of a result or artifact of the run: one in
+#       the encoding of the run, which it would overwrite, or in the other, which a rerun removes (see
+#       remove_pex_result), so that a run failing after either would lose the input
+@pytest.mark.parametrize('suffix', ['.pb', '.pb.json'], ids=['written', 'removed'])
+@pytest.mark.parametrize('kind,description', [('result', 'the 2.5D extraction result'),
+                                              ('connectivity', 'the connectivity snapshot'),
+                                              ('geometry', 'the extraction geometry')])
+def test_input_at_a_path_of_the_results_of_the_run_is_kept(tmp_path: Path, kind: str, description: str, suffix: str):
+    stem = f'nfet_li1_k25d_pex_{kind}'
+    lvs_database = tmp_path / f'{stem}__nfet_li1' / f'{stem}{suffix}'
+    lvs_database.parent.mkdir()
+    shutil.copyfile(NFET.lvsdb_path, lvs_database)
+    run = extract(tmp_path, NFET, '--mode', 'RC', '--pex-result-format', 'pb', lvsdb_path=str(lvs_database))
+    assert run.code == 1, run.output
+    assert (f'{description} {lvs_database} of the run would overwrite --lvsdb {lvs_database}'
+            in ' '.join(run.output.split())), run.output
+    assert lvs_database.read_bytes() == Path(NFET.lvsdb_path).read_bytes()
+    assert sorted(path.name for path in lvs_database.parent.iterdir() if '_k25d_pex_' in path.name) == \
+        [lvs_database.name]
+
+
 def test_replay_rejected_before_reading_its_result_keeps_its_artifacts(tmp_path: Path, result_of_its_lvs: Path):
     # NOTE: an argument error comes before the result is read (see the next test), so its artifacts are unknown,
     #       and --out-result, which could be one of them, stays unwritten (#804)
