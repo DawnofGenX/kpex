@@ -37,13 +37,33 @@ local originals, including the `Gmsh` meshes and `FasterCap` panels that
 are omitted from the compact archives. The production commands verify
 every input digest. Do not substitute regenerated geometry.
 
-If you have the originals, set `KPEX_CALIBRATION_ARCHIVES` to the absolute
-path of the directory containing the files named in
-[`full-archives.sha256`](full-archives.sha256). From the repository root,
-verify the full set before extracting any of them.
+**The 37 original archives (290 MB) are local only.** As of 2026-12-16
+there is no public download. The [compact checks](#check-the-compact-evidence)
+run from this checkout alone.
+
+From the `KPEX` repository root, point `KPEX_CALIBRATION_ARCHIVES` at
+the directory containing the originals. This example assumes a sibling
+`kpex-evidence` directory. Adjust the absolute path for another location.
 
 ```sh
-export KPEX_CALIBRATION_ARCHIVES=/absolute/path/to/local/archives
+tag=sky130a-2026-12-16
+export KPEX_CALIBRATION_ARCHIVES="$PWD/../kpex-evidence/dist/$tag"
+```
+
+If you already have the files, skip the download. Use the following
+command **only if** [`iic-jku/kpex-evidence`](https://github.com/iic-jku/kpex-evidence)
+publishes the `sky130a-2026-12-16` release.
+
+```sh
+mkdir -p "$KPEX_CALIBRATION_ARCHIVES"
+gh release download "$tag" --repo iic-jku/kpex-evidence \
+  --pattern '*.tar.*' --dir "$KPEX_CALIBRATION_ARCHIVES"
+```
+
+Verify all 37 files against the [checksums in this checkout](full-archives.sha256)
+before extracting any of them.
+
+```sh
 receipts="$PWD/examples/calibration/full-archives.sha256"
 (cd "$KPEX_CALIBRATION_ARCHIVES" && shasum -a 256 -c "$receipts") || exit 1
 ```
