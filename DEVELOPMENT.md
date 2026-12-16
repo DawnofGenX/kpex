@@ -703,9 +703,9 @@ It is written:
 - to `--out-result` once the command line is parsed (a path that can't be written fails the run
   with exit code 2), into the run directory once the arguments are checked
 - but with `--from-result`, whose result names the files that it refers to, or below `--out-dir`,
-  also in a run directory that links to elsewhere, where it could be a file of the run, to
-  `--out-result` only once the arguments are checked: not if they fail before they name these files,
-  nor if it is one of them
+  also in a run directory that links to elsewhere, or if `--out-dir` can't be listed to find such
+  links, where it could be a file of the run, to `--out-result` only once the arguments are checked:
+  not if they fail before they name these files, nor if it is one of them
 - at the start of each stage, so that a run killed by the OS (e.g. for its memory) leaves the
   stage it was in, with `exit_code` `null`
 - when the run ends, also if it fails

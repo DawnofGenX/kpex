@@ -1941,7 +1941,8 @@ class KpexCLI:
         """
         :return: whether --out-result could name a file of the run that validate_args knows only: with
                  --from-result, any artifact that its result names, else a file of a run directory, which lies
-                 below --out-dir, but can be a symbolic link to elsewhere (#804)
+                 below --out-dir, but can be a symbolic link to elsewhere (#804); also if --out-dir can't be
+                 listed to find these links (#812)
         """
         if args.out_result_path is None:
             return False
@@ -1950,9 +1951,15 @@ class KpexCLI:
         out_dir = Path(args.output_dir_base_path)
         destination = write_destination(args.out_result_path)
         # NOTE: same_file, also for another spelling of an existing directory, e.g. its case on macOS
-        return any(same_file(parent, out_dir) for parent in destination.parents) or \
-            out_dir.is_dir() and any(same_file(destination.parent, run_dir)
-                                     for run_dir in out_dir.iterdir() if run_dir.is_dir())
+        if any(same_file(parent, out_dir) for parent in destination.parents):
+            return True
+        if not out_dir.is_dir():
+            return False
+        try:
+            run_dirs = [run_dir for run_dir in out_dir.iterdir() if run_dir.is_dir()]
+        except OSError:
+            return True  # NOTE: e.g. a directory that the run may write and search, but not list
+        return any(same_file(destination.parent, run_dir) for run_dir in run_dirs)
 
     @classmethod
     def result_files(cls, args: argparse.Namespace, needs_lvs: bool) -> Optional[List[Tuple[str, Path]]]:

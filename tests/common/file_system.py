@@ -23,7 +23,29 @@
 #
 
 
+import contextlib
+import os
 from pathlib import Path
+import stat
+from typing import *
+
+
+# NOTE: on POSIX, where the permissions of a directory apply to anyone but root
+LISTING_CAN_BE_DENIED = os.name == 'posix' and os.geteuid() != 0
+
+
+@contextlib.contextmanager
+def without_listing(directory: Path) -> Iterator[None]:
+    """
+    Lets its owner create and open files in the directory, but not list them (mode 0300), until the context ends
+    (see LISTING_CAN_BE_DENIED)
+    """
+    mode = stat.S_IMODE(directory.stat().st_mode)
+    directory.chmod(0o300)
+    try:
+        yield
+    finally:
+        directory.chmod(mode)
 
 
 def file_system_identifies(directory: Path, first: str, second: str) -> bool:

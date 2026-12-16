@@ -31,6 +31,7 @@ the result was extracted with.
 from __future__ import annotations
 
 from collections import defaultdict
+import contextlib
 from dataclasses import dataclass
 import json
 import math
@@ -55,6 +56,7 @@ from kpex.util.disjoint_sets import DisjointSets
 from kpex_protobuf.kpex.r.r_network_pb2 import RNetwork, RNode
 from kpex_protobuf.kpex.result.pex_result_pb2 import PEXResult, RCX25ExtractionSettings
 from tests.common.cli_runner import run_cli
+from tests.common.file_system import LISTING_CAN_BE_DENIED, without_listing
 from tests.common.klayout_resistor_networks import Resistor, ResistorNetwork
 from tests.common.lvsdb_fixtures import lvsdb_fixture_path
 from tests.common.pdk_test_config import PDKName, PDKTestConfig
@@ -572,10 +574,17 @@ def test_replay_rejected_before_reading_its_result_keeps_its_artifacts(tmp_path:
     assert again.code == 0, again.output
 
 
-@pytest.mark.parametrize('spelling', ['run-directory', 'link-target'])
-def test_retry_preserves_result_in_linked_run_directory(tmp_path: Path, spelling: str):
+NEEDS_LISTING_DENIED = pytest.mark.skipif(not LISTING_CAN_BE_DENIED,
+                                          reason='needs POSIX permissions of directories, which root bypasses')
+
+
+@pytest.mark.parametrize('spelling, listed', [('run-directory', True), ('link-target', True),
+                                              pytest.param('run-directory', False, marks=NEEDS_LISTING_DENIED)],
+                         ids=['run-directory', 'link-target', 'run-directory-unlisted'])
+def test_retry_preserves_result_in_linked_run_directory(tmp_path: Path, spelling: str, listed: bool):
     # NOTE: the run directory is a symbolic link out of --out-dir, and --out-result names its result through it
-    #       or in the directory it links to: below --out-dir only by the link (#804)
+    #       or in the directory it links to: below --out-dir only by the link (#804), which isn't found if
+    #       --out-dir can't be listed (#812)
     out_dir = tmp_path / 'output'
     out_dir.mkdir()
     (tmp_path / 'linked').mkdir()
@@ -584,13 +593,28 @@ def test_retry_preserves_result_in_linked_run_directory(tmp_path: Path, spelling
     assert first.code == 0, first.output
     destination = first.result_path if spelling == 'run-directory' else tmp_path / 'linked' / first.result_path.name
     saved = first.result_path.read_bytes()
-    retry = extract(out_dir, NFET, '--mode', 'RC', '--out-result', str(destination))
+    with contextlib.nullcontext() if listed else without_listing(out_dir):
+        retry = extract(out_dir, NFET, '--mode', 'RC', '--out-result', str(destination))
     assert retry.code == 1, retry.output
     assert (f'--out-result {destination} would overwrite the 2.5D extraction result {first.result_path} of the run'
             in ' '.join(retry.output.split())), retry.output
     assert first.result_path.read_bytes() == saved
     again = extract_again(tmp_path / 'again', NFET, first.result_path, '--mode', 'RC')
     assert again.code == 0, again.output
+
+
+@NEEDS_LISTING_DENIED
+def test_run_in_out_dir_that_cannot_be_listed_writes_its_result_file(tmp_path: Path):
+    # NOTE: the run may create and open its files in --out-dir, but not list them, so --out-result, elsewhere,
+    #       is written once the files of the run are known (#812)
+    out_dir = tmp_path / 'output'
+    out_dir.mkdir()
+    out_result_path = tmp_path / 'run.json'
+    with without_listing(out_dir):
+        run = extract(out_dir, NFET, '--mode', 'RC', '--out-result', str(out_result_path))
+        assert run.code == 0, run.output
+        assert json.loads(out_result_path.read_text(encoding='utf-8'))['exit_code'] == 0
+        read_pex_result(run.result_path)
 
 
 def test_other_arguments_are_checked_before_the_result_is_read(tmp_path: Path):
