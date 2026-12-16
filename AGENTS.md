@@ -228,6 +228,8 @@
   copy. For a change that should become several commits, stage it and propose the split.
   Proposed commit messages are welcome as a starting point. Don't commit or push unless
   asked; never commit scratch files.
+- When answering a pre-review, the author of an open PR may commit and push fixes to its
+  branch. Never merge.
 - Martin keeps WIP stashes: never chain `git stash push`/`pop`. Test staged changes via
   `git checkout-index -a --prefix=<dir>/` or a temporary worktree.
 - Branch names describe the change. Do not include identifiers of the assistant, model,
