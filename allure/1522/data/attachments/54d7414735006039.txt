@@ -1,0 +1,70 @@
+SUBPROCESS __kpex__:kpex_cli.py:2691 kpex extract --pdk ihp-sg13g2 --gds /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpvnjc4t7k/x.gds --2.5D --netlist-format dspf --out-dir /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpvnjc4t7k --mode RC
+ERROR    __kpex__:kpex_cli.py:1087 Cannot fingerprint extraction input: [Errno 2] No such file or directory: '/var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpvnjc4t7k/x.gds'
+INFO     __kpex__:kpex_cli.py:1096 GDS input file passed, running in LVS mode
+ERROR    __kpex__:kpex_cli.py:1099 Can't read GDS file (LVS input) at path /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpvnjc4t7k/x.gds
+ERROR    __kpex__:kpex_cli.py:1271 Can't locate KLayout executable at klayout (see KPEX_KLAYOUT_EXE)
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
+SUBPROCESS __kpex__:kpex_cli.py:2691 kpex extract --pdk ihp-sg13g2 --gds /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmp41hm3sfj/x.gds --2.5D --netlist-format dspf --out-dir /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmp41hm3sfj --mode R
+ERROR    __kpex__:kpex_cli.py:1087 Cannot fingerprint extraction input: [Errno 2] No such file or directory: '/var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmp41hm3sfj/x.gds'
+INFO     __kpex__:kpex_cli.py:1096 GDS input file passed, running in LVS mode
+ERROR    __kpex__:kpex_cli.py:1099 Can't read GDS file (LVS input) at path /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmp41hm3sfj/x.gds
+ERROR    __kpex__:kpex_cli.py:1271 Can't locate KLayout executable at klayout (see KPEX_KLAYOUT_EXE)
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
+SUBPROCESS __kpex__:kpex_cli.py:2691 kpex extract --pdk ihp-sg13g2 --gds /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpkumm4llx/x.gds --2.5D --netlist-format dspf --out-dir /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpkumm4llx --mode CC
+ERROR    __kpex__:kpex_cli.py:1087 Cannot fingerprint extraction input: [Errno 2] No such file or directory: '/var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpkumm4llx/x.gds'
+INFO     __kpex__:kpex_cli.py:1096 GDS input file passed, running in LVS mode
+ERROR    __kpex__:kpex_cli.py:1099 Can't read GDS file (LVS input) at path /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpkumm4llx/x.gds
+ERROR    __kpex__:kpex_cli.py:1271 Can't locate KLayout executable at klayout (see KPEX_KLAYOUT_EXE)
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
+SUBPROCESS __kpex__:kpex_cli.py:2691 kpex extract --pdk ihp-sg13g2 --gds /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpmoyesm5k/x.gds --2.5D --netlist-format dspf --out-dir /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpmoyesm5k --mode C
+ERROR    __kpex__:kpex_cli.py:1087 Cannot fingerprint extraction input: [Errno 2] No such file or directory: '/var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpmoyesm5k/x.gds'
+INFO     __kpex__:kpex_cli.py:1096 GDS input file passed, running in LVS mode
+ERROR    __kpex__:kpex_cli.py:1099 Can't read GDS file (LVS input) at path /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpmoyesm5k/x.gds
+ERROR    __kpex__:kpex_cli.py:1271 Can't locate KLayout executable at klayout (see KPEX_KLAYOUT_EXE)
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
+SUBPROCESS __kpex__:kpex_cli.py:2691 kpex extract --pdk ihp-sg13g2 --gds /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpg9zenm3s/x.gds --2.5D --netlist-format dspf --out-dir /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpg9zenm3s --mode RC --reduce none
+ERROR    __kpex__:kpex_cli.py:1087 Cannot fingerprint extraction input: [Errno 2] No such file or directory: '/var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpg9zenm3s/x.gds'
+INFO     __kpex__:kpex_cli.py:1096 GDS input file passed, running in LVS mode
+ERROR    __kpex__:kpex_cli.py:1099 Can't read GDS file (LVS input) at path /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpg9zenm3s/x.gds
+ERROR    __kpex__:kpex_cli.py:1271 Can't locate KLayout executable at klayout (see KPEX_KLAYOUT_EXE)
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
+SUBPROCESS __kpex__:kpex_cli.py:2691 kpex extract --pdk ihp-sg13g2 --gds /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmp6sh5866q/x.gds --2.5D --netlist-format dspf --out-dir /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmp6sh5866q --mode RC --reduce floating
+ERROR    __kpex__:kpex_cli.py:1087 Cannot fingerprint extraction input: [Errno 2] No such file or directory: '/var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmp6sh5866q/x.gds'
+INFO     __kpex__:kpex_cli.py:1096 GDS input file passed, running in LVS mode
+ERROR    __kpex__:kpex_cli.py:1099 Can't read GDS file (LVS input) at path /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmp6sh5866q/x.gds
+ERROR    __kpex__:kpex_cli.py:1271 Can't locate KLayout executable at klayout (see KPEX_KLAYOUT_EXE)
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
+SUBPROCESS __kpex__:kpex_cli.py:2691 kpex extract --pdk ihp-sg13g2 --gds /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpzrrv7ecb/x.gds --2.5D --netlist-format dspf --out-dir /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpzrrv7ecb --mode RC --reduce ticer
+ERROR    __kpex__:kpex_cli.py:1087 Cannot fingerprint extraction input: [Errno 2] No such file or directory: '/var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpzrrv7ecb/x.gds'
+INFO     __kpex__:kpex_cli.py:1096 GDS input file passed, running in LVS mode
+ERROR    __kpex__:kpex_cli.py:1099 Can't read GDS file (LVS input) at path /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpzrrv7ecb/x.gds
+ERROR    __kpex__:kpex_cli.py:1271 Can't locate KLayout executable at klayout (see KPEX_KLAYOUT_EXE)
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
+SUBPROCESS __kpex__:kpex_cli.py:2691 kpex extract --pdk ihp-sg13g2 --gds /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpc498297o/x.gds --2.5D --netlist-format dspf --out-dir /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpc498297o --mode R --reduce ticer
+ERROR    __kpex__:kpex_cli.py:1087 Cannot fingerprint extraction input: [Errno 2] No such file or directory: '/var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpc498297o/x.gds'
+INFO     __kpex__:kpex_cli.py:1096 GDS input file passed, running in LVS mode
+ERROR    __kpex__:kpex_cli.py:1099 Can't read GDS file (LVS input) at path /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpc498297o/x.gds
+ERROR    __kpex__:kpex_cli.py:1271 Can't locate KLayout executable at klayout (see KPEX_KLAYOUT_EXE)
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
+SUBPROCESS __kpex__:kpex_cli.py:2691 kpex extract --pdk ihp-sg13g2 --gds /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmplbsnf27w/x.gds --2.5D --netlist-format dspf --out-dir /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmplbsnf27w --mode RC --unmapped-devices error
+ERROR    __kpex__:kpex_cli.py:1087 Cannot fingerprint extraction input: [Errno 2] No such file or directory: '/var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmplbsnf27w/x.gds'
+INFO     __kpex__:kpex_cli.py:1096 GDS input file passed, running in LVS mode
+ERROR    __kpex__:kpex_cli.py:1099 Can't read GDS file (LVS input) at path /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmplbsnf27w/x.gds
+ERROR    __kpex__:kpex_cli.py:1271 Can't locate KLayout executable at klayout (see KPEX_KLAYOUT_EXE)
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
+SUBPROCESS __kpex__:kpex_cli.py:2691 kpex extract --pdk ihp-sg13g2 --gds /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpkmfbwa5w/x.gds --2.5D --netlist-format dspf --out-dir /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpkmfbwa5w --mode RC --unmapped-devices keep
+ERROR    __kpex__:kpex_cli.py:1017 --netlist-format dspf needs a device model mapping of every device, use --unmapped-devices error, not --unmapped-devices keep
+INFO     __kpex__:kpex_cli.py:1096 GDS input file passed, running in LVS mode
+ERROR    __kpex__:kpex_cli.py:1099 Can't read GDS file (LVS input) at path /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/tmpkmfbwa5w/x.gds
+ERROR    __kpex__:kpex_cli.py:1271 Can't locate KLayout executable at klayout (see KPEX_KLAYOUT_EXE)
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
