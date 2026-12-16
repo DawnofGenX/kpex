@@ -26,9 +26,9 @@
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
+import tempfile
 from typing import *
 import unicodedata
-import uuid
 
 
 @dataclass
@@ -57,25 +57,26 @@ def _names_one_file(directory: Path, first: str, second: str) -> bool:
     :param directory: an existing, resolved one, where files by these names are to be created
     :return: whether its file system takes the names for one file, e.g. in another case on macOS and Windows,
              or in another Unicode normalization on macOS, unlike Linux. Only for names that a file system may
-             take for one (see _comparison_key), it is asked by creating a file by the first name, under a
-             unique prefix, which leaves the rules for the name intact, and looking it up by the second.
-             Assumed if that file can't be created, as then neither can the run's
+             take for one (see _comparison_key), it is asked by creating a file by the first name, in a new
+             directory beside them, which keeps the names as they are, also their length, and looking it up by
+             the second. Assumed if that fails, e.g. for a name that is too long, as then the run can't write
+             it either
     """
     if first == second:
         return True
     if _comparison_key(first) != _comparison_key(second):
         return False
-    prefix = f'.kpex-name-probe-{uuid.uuid4().hex}-'
-    probe = directory / (prefix + first)
     try:
-        probe.touch(exist_ok=False)
+        with tempfile.TemporaryDirectory(prefix='.kpex-probe-', dir=directory,
+                                         ignore_cleanup_errors=True) as probe_directory:
+            probe = Path(probe_directory) / first
+            probe.touch(exist_ok=False)
+            try:
+                return (Path(probe_directory) / second).samefile(probe)
+            except FileNotFoundError:
+                return False
     except OSError:
         return True
-    try:
-        other = directory / (prefix + second)
-        return other.exists() and other.samefile(probe)
-    finally:
-        probe.unlink(missing_ok=True)
 
 
 def _nearest_existing(path: Path) -> Optional[Tuple[Path, Tuple[str, ...]]]:
@@ -85,7 +86,9 @@ def _nearest_existing(path: Path) -> Optional[Tuple[Path, Tuple[str, ...]]]:
              exists, e.g. a drive that is not available, which is its own parent
     """
     names: List[str] = []
-    while not path.exists():
+    # NOTE: os.path.exists, which also takes a name that can't be looked up, e.g. as too long, for none, as
+    #       Path.exists only does since Python 3.14
+    while not os.path.exists(path):
         if path.parent == path:
             return None
         names.insert(0, path.name)
@@ -103,7 +106,7 @@ def same_file(first: Path, second: Path) -> bool:
     first, second = first.resolve(), second.resolve()
     if first == second:
         return True
-    if first.exists() and second.exists():
+    if os.path.exists(first) and os.path.exists(second):  # NOTE: see _nearest_existing
         return first.samefile(second)
     first_nearest, second_nearest = _nearest_existing(first), _nearest_existing(second)
     if first_nearest is None or second_nearest is None:

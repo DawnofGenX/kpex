@@ -24,7 +24,7 @@
 
 import os
 from pathlib import Path
-from typing import List
+from typing import List, Tuple
 import unicodedata
 from unittest.mock import patch
 from uuid import uuid4
@@ -68,6 +68,22 @@ class TestFileValidation:
         assert not same_file(first, second.with_name(other('netlist.spice')))
         assert sorted(tmp_path.rglob('*')) == before  # NOTE: also without a file left that asked the file system
 
+    # NOTE: from 63 bytes below the longest names that file systems take (255 bytes on Linux, 255 UTF-16 units on
+    #       macOS and Windows) to beyond it, where the run can't write a name, in both orders: a comparison by names
+    #       longer by up to that, e.g. under a prefix, takes some of them for two files, and on macOS the netlist
+    #       then replaced the result file (#804)
+    @pytest.mark.parametrize('names', [('caf\u00e9.txt', 'CAF\u00c9.TXT'), ('caf\u00e9.txt', 'cafe\u0301.txt'),
+                                       ('stra\u00dfe.txt', 'strasse.txt'), ('name.txt', 'name.txt.')],
+                             ids=['case', 'normalization', 'case-folding', 'trailing-dot'])
+    def test_long_names_that_the_file_system_may_not_tell_apart(self, tmp_path: Path, names: Tuple[str, str]):
+        longest = max(len(name.encode('utf-8')) for name in names)
+        for length in range(192, 258):
+            padded = ['a' * (length - longest) + name for name in names]
+            for first, second in (padded, padded[::-1]):
+                one_file = file_system_identifies(tmp_path, first, second)
+                assert same_file(tmp_path / first, tmp_path / second) == (one_file is not False), (length, one_file)
+        assert list(tmp_path.iterdir()) == []  # NOTE: also without a directory left that asked the file system
+
     def test_write_destination_is_where_the_os_writes_through_link_and_parent_reference(self, tmp_path: Path):
         # NOTE: POSIX follows a symbolic link before `..`, which os.path.abspath drops, while Windows drops
         #       `link\..` from the name first; a link itself is replaced (#804)
@@ -93,7 +109,7 @@ class TestFileValidation:
                 raise AssertionError(f'searches beyond the root: {checked[-3:]}')
             return False
 
-        with patch.object(Path, 'exists', autospec=True, side_effect=exists):
+        with patch.object(os.path, 'exists', autospec=True, side_effect=exists):
             assert not same_file(output, tmp_path / 'other' / 'run.json')
             problems = output_alias_problems([(f'--out-result {output}', output)], [])
         assert problems == [f'--out-result {output} lies on {Path(output.anchor)}, which is not available']

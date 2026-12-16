@@ -977,22 +977,28 @@ def test_first_run_output_in_other_case_of_its_result(tmp_path):
 
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File")
-def test_outputs_by_names_in_other_unicode_normalization(tmp_path):
-    # NOTE: neither exists yet: the file system decides whether the composed é and e with a combining accent are
-    #       one file, as on macOS, where the netlist would replace the result file, or two, as on Linux (#804)
+@pytest.mark.parametrize('out_result_name, netlist_name',
+                         [('caf\u00e9.txt', 'cafe\u0301.txt'),
+                          ('a' * 195 + 'strasse.txt', 'a' * 195 + 'stra\u00dfe.txt'),
+                          ('a' * 195 + 'stra\u00dfe.txt', 'a' * 195 + 'strasse.txt')],
+                         ids=['normalization', 'long-case-folding', 'long-case-folding-reversed'])
+def test_outputs_by_names_that_the_file_system_may_take_for_one(tmp_path, out_result_name: str, netlist_name: str):
+    # NOTE: neither exists yet: the file system decides whether the composed é and e with a combining accent, or ß
+    #       and ss, are one file, as on macOS, where the netlist would replace the result file, or two, as on Linux;
+    #       also for names of 205 and 206 characters, which a comparison under a prefix took for two (#804)
     out_dir = tmp_path / 'out'
     out_dir.mkdir()
-    out_result_path, netlist_path = out_dir / 'caf\u00e9.txt', out_dir / 'cafe\u0301.txt'
+    out_result_path, netlist_path = out_dir / out_result_name, out_dir / netlist_name
     one_file = file_system_identifies(out_dir, out_result_path.name, netlist_path.name)
     code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'CC',
                                             '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
                                             '--out-dir', str(out_dir), '--out-result', str(out_result_path),
                                             '--out-netlist', str(netlist_path)])
-    if one_file:
+    if one_file is not False:  # NOTE: also where the file system rejects a name, which the run can't write then
         assert code == ExitCode.USAGE, output
         assert (f'--out-netlist {netlist_path} would overwrite --out-result {out_result_path}'
                 in ' '.join(output.split()))
-        assert not out_result_path.exists()
+        assert list(out_dir.iterdir()) == []
     else:
         assert code == 0, output
         assert json.loads(out_result_path.read_text(encoding='utf-8'))['exit_code'] == 0

@@ -48,15 +48,23 @@ def without_listing(directory: Path) -> Iterator[None]:
         directory.chmod(mode)
 
 
-def file_system_identifies(directory: Path, first: str, second: str) -> bool:
+def file_system_identifies(directory: Path, first: str, second: str) -> Optional[bool]:
     """
     :param directory: an existing, writable one, without files by these names
     :return: whether its file system takes the names for one file, e.g. in another case on macOS and Windows,
-             unlike Linux: found by creating a file by the first name and looking it up by the second
+             unlike Linux: found by creating a file by the first name and looking it up by the second; None if it
+             rejects either name, e.g. as too long
     """
     probe = directory / first
-    probe.touch()
     try:
-        return (directory / second).exists()
+        probe.touch(exist_ok=False)
+    except OSError:
+        return None
+    try:
+        return (directory / second).samefile(probe)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return None
     finally:
         probe.unlink()
