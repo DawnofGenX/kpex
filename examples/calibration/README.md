@@ -31,39 +31,19 @@ connection or gives the compact files the status of complete solver runs.
 
 ## Full replay with local archives
 
-The optional command-line walkthrough below also checks the original
-solver inputs and exports a separate review catalog. It requires the
-local originals, including the `Gmsh` meshes and `FasterCap` panels that
-are omitted from the compact archives. The production commands verify
-every input digest. Do not substitute regenerated geometry.
+**The 37 original archives (290 MB) are local only and have not been
+published.** The [compact checks](#check-the-compact-evidence) run from
+this checkout alone. Full replay and catalog export also require the
+original `Gmsh` meshes and `FasterCap` panels. The production commands
+verify every input digest, so regenerated geometry cannot replace them.
 
-**The 37 original archives (290 MB) are local only.** As of 2026-12-16
-there is no public download. The [compact checks](#check-the-compact-evidence)
-run from this checkout alone.
-
-From the `KPEX` repository root, point `KPEX_CALIBRATION_ARCHIVES` at
-the directory containing the originals. This example assumes a sibling
-`kpex-evidence` directory. Adjust the absolute path for another location.
+If you have the originals, run the following commands from the `KPEX`
+repository root to verify the [checksums](full-archives.sha256) before
+extraction. The example assumes a sibling `kpex-evidence` directory.
+For another location, set `KPEX_CALIBRATION_ARCHIVES` to its absolute path.
 
 ```sh
-tag=sky130a-2026-12-16
-export KPEX_CALIBRATION_ARCHIVES="$PWD/../kpex-evidence/dist/$tag"
-```
-
-If you already have the files, skip the download. Use the following
-command **only if** [`iic-jku/kpex-evidence`](https://github.com/iic-jku/kpex-evidence)
-publishes the `sky130a-2026-12-16` release.
-
-```sh
-mkdir -p "$KPEX_CALIBRATION_ARCHIVES"
-gh release download "$tag" --repo iic-jku/kpex-evidence \
-  --pattern '*.tar.*' --dir "$KPEX_CALIBRATION_ARCHIVES"
-```
-
-Verify all 37 files against the [checksums in this checkout](full-archives.sha256)
-before extracting any of them.
-
-```sh
+export KPEX_CALIBRATION_ARCHIVES="$PWD/../kpex-evidence/dist/sky130a-2026-12-16"
 receipts="$PWD/examples/calibration/full-archives.sha256"
 (cd "$KPEX_CALIBRATION_ARCHIVES" && shasum -a 256 -c "$receipts") || exit 1
 ```
