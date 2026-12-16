@@ -22,13 +22,18 @@
 # --------------------------------------------------------------------------------
 #
 
+import os
 from pathlib import Path
+from typing import List, Tuple
+import unicodedata
 from unittest.mock import patch
+from uuid import uuid4
 
 import allure
 import pytest
 
-from kpex.common.path_validation import same_file, validate_files
+from kpex.common.path_validation import output_alias_problems, same_file, validate_files, write_destination
+from tests.common.file_system import file_system_identifies
 
 
 @allure.parent_suite('Unit Tests')
@@ -39,12 +44,117 @@ class TestFileValidation:
         assert same_file(destination, tmp_path / 'future' / '..' / destination.name)
         assert not same_file(destination, tmp_path / 'netlist.spice')
 
+    # NOTE: names in another case, Unicode normalization or with a trailing dot are one file where the file
+    #       system doesn't tell them apart (case on macOS and Windows by default, normalization on macOS, the dot
+    #       on Windows), else two, as on Linux: also before either exists, in a directory that exists or not yet
+    #       (#804)
+    @pytest.mark.parametrize('spelling', ['case', 'normalization', 'trailing-dot'])
+    @pytest.mark.parametrize('directory', ['existing', 'new'])
+    @pytest.mark.parametrize('first_exists', [False, True], ids=['new-file', 'existing-file'])
+    def test_names_that_the_file_system_may_not_tell_apart(self, tmp_path: Path, spelling: str, directory: str,
+                                                          first_exists: bool):
+        other = {'case': str.upper,
+                 'normalization': lambda name: unicodedata.normalize('NFD', name),
+                 'trailing-dot': lambda name: name + '.'}[spelling]
+        names = ('r\u00e9sultat', 'caf\u00e9_k25d_pex_result.pb')
+        one_file = file_system_identifies(tmp_path, names[-1], other(names[-1]))
+        first = tmp_path.joinpath(*names) if directory == 'new' else tmp_path / names[-1]
+        second = tmp_path.joinpath(*map(other, names)) if directory == 'new' else tmp_path / other(names[-1])
+        if first_exists:
+            first.parent.mkdir(exist_ok=True)
+            first.write_bytes(b'result')
+        before = sorted(tmp_path.rglob('*'))
+        assert same_file(first, second) == same_file(second, first) == one_file
+        assert not same_file(first, second.with_name(other('netlist.spice')))
+        assert sorted(tmp_path.rglob('*')) == before  # NOTE: also without a file left that asked the file system
+
+    # NOTE: from 63 bytes below the longest names that file systems take (255 bytes on Linux, 255 UTF-16 units on
+    #       macOS and Windows) to beyond it, where the run can't write a name, in both orders: a comparison by names
+    #       longer by up to that, e.g. under a prefix, takes some of them for two files, and on macOS the netlist
+    #       then replaced the result file (#804)
+    @pytest.mark.parametrize('names', [('caf\u00e9.txt', 'CAF\u00c9.TXT'), ('caf\u00e9.txt', 'cafe\u0301.txt'),
+                                       ('stra\u00dfe.txt', 'strasse.txt'), ('name.txt', 'name.txt.')],
+                             ids=['case', 'normalization', 'case-folding', 'trailing-dot'])
+    def test_long_names_that_the_file_system_may_not_tell_apart(self, tmp_path: Path, names: Tuple[str, str]):
+        longest = max(len(name.encode('utf-8')) for name in names)
+        for length in range(192, 258):
+            padded = ['a' * (length - longest) + name for name in names]
+            for first, second in (padded, padded[::-1]):
+                one_file = file_system_identifies(tmp_path, first, second)
+                assert same_file(tmp_path / first, tmp_path / second) == (one_file is not False), (length, one_file)
+        assert list(tmp_path.iterdir()) == []  # NOTE: also without a directory left that asked the file system
+
+    def test_write_destination_is_where_the_os_writes_through_link_and_parent_reference(self, tmp_path: Path):
+        # NOTE: POSIX follows a symbolic link before `..`, which os.path.abspath drops, while Windows drops
+        #       `link\..` from the name first; a link itself is replaced (#804)
+        (tmp_path / 'dir' / 'child').mkdir(parents=True)
+        link = tmp_path / 'link'
+        link.symlink_to(tmp_path / 'dir' / 'child', target_is_directory=True)
+        path = link / '..' / 'run.json'
+        destination = write_destination(path)
+        path.write_bytes(b'result')
+        assert destination.is_file() and destination.read_bytes() == b'result'
+        assert write_destination(link) == link.parent.resolve() / 'link'
+
+    def test_output_on_root_that_is_not_available_is_a_problem(self, tmp_path: Path):
+        # NOTE: as a drive that is not available on Windows, which is its own parent: the search for an existing
+        #       directory ends at the root, here also after a bounded number of steps, so that a regression fails
+        #       rather than hangs
+        output = tmp_path / 'results' / 'run.json'
+        checked: List[Path] = []
+
+        def exists(path: Path, **kwargs) -> bool:
+            checked.append(path)
+            if len(checked) > 100:
+                raise AssertionError(f'searches beyond the root: {checked[-3:]}')
+            return False
+
+        with patch.object(os.path, 'exists', autospec=True, side_effect=exists):
+            assert not same_file(output, tmp_path / 'other' / 'run.json')
+            problems = output_alias_problems([(f'--out-result {output}', output)], [])
+        assert problems == [f'--out-result {output} lies on {Path(output.anchor)}, which is not available']
+
+    def test_new_paths_below_existing_root(self, tmp_path: Path):
+        # NOTE: the search for an existing directory ends at the root, which exists
+        missing = Path(tmp_path.anchor) / f'kpex-missing-{uuid4().hex}'
+        assert same_file(missing / 'run' / 'run.json', missing / 'run' / 'sub' / '..' / 'run.json')
+        assert not same_file(missing / 'run' / 'run.json', missing / 'run' / 'netlist.spice')
+        assert output_alias_problems([(f'--out-result {missing}', missing / 'run' / 'run.json')], []) == []
+
     def test_identical_contents_in_distinct_files_are_distinct_destinations(self, tmp_path: Path):
         saved = tmp_path / 'saved.pb'
         copy = tmp_path / 'copy.pb'
         saved.write_bytes(b'capacitance')
         copy.write_bytes(saved.read_bytes())
         assert not same_file(saved, copy)
+
+    # NOTE: a run writes an output under any name of the file, also one that differs from the name of
+    #       the protected file, e.g. as a hard link
+    @pytest.mark.parametrize('alias', ['same-path', 'other-spelling', 'hard-link'])
+    def test_output_that_aliases_a_protected_file_is_a_problem(self, tmp_path: Path, alias: str):
+        protected = tmp_path / 'design.lvsdb.gz'
+        protected.write_bytes(b'LVS database')
+        output = {'same-path': protected,
+                  'other-spelling': tmp_path / 'sub' / '..' / protected.name,
+                  'hard-link': tmp_path / 'netlist.spice'}[alias]
+        if alias == 'hard-link':
+            os.link(protected, output)
+        assert output_alias_problems([(f'--out-netlist {output}', output)], [(f'--lvsdb {protected}', protected)]) \
+               == [f'--out-netlist {output} would overwrite --lvsdb {protected}']
+
+    def test_outputs_that_alias_each_other_are_a_problem(self, tmp_path: Path):
+        # Neither exists yet: each would overwrite the other
+        first, second = tmp_path / 'run.json', tmp_path / 'sub' / '..' / 'run.json'
+        assert output_alias_problems([(f'--out-result {first}', first), (f'--out-netlist {second}', second)], []) \
+               == [f'--out-netlist {second} would overwrite --out-result {first}']
+
+    def test_distinct_files_are_no_problem(self, tmp_path: Path):
+        # The same contents, of a copy, are another file
+        protected, copy = tmp_path / 'design.lvsdb.gz', tmp_path / 'copy.lvsdb.gz'
+        protected.write_bytes(b'LVS database')
+        copy.write_bytes(protected.read_bytes())
+        assert output_alias_problems([('--out-result run.json', tmp_path / 'run.json'),
+                                      (f'--out-netlist {copy}', copy)], [(f'--lvsdb {protected}', protected)]) == []
 
     def test_mixed_paths_report_all_failures_and_keep_working_files(self, tmp_path: Path):
         first = tmp_path / 'first.bin'

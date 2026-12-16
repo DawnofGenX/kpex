@@ -37,7 +37,7 @@ from ..common.artifacts import (ArtifactError, artifact_path, artifact_reference
                                 read_message, sha256_file, validate_output_directory, verify_artifacts,
                                 write_message)
 from .validation import CalibrationError
-from .execution_options import SolveOptions
+from .execution_options import SolveOptions, THREAD_ENVIRONMENT_KEYS
 from .backend import calibration_backend
 from ..plugin_api.v1.calibration import CalibrationBackend
 from ..plugin.calibration_registry import FASTERCAP_BACKEND_NAME
@@ -50,9 +50,6 @@ from kpex_protobuf.kpex.calibration.solving_pb2 import (
     CalibrationRunCompletion,
 )
 from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverExecution
-
-THREAD_ENVIRONMENT_KEYS = ('OMP_NUM_THREADS', 'OPENBLAS_NUM_THREADS', 'MKL_NUM_THREADS',
-                           'VECLIB_MAXIMUM_THREADS', 'NUMEXPR_NUM_THREADS')
 
 
 @dataclass(frozen=True)

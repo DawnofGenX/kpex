@@ -69,28 +69,35 @@ ngate_6v_dw_base = ngate_6v_base.and(ngate_dw)
 metal1_con      = metal1.not(metal1_res)
 metal2_con      = metal2.not(metal2_res)
 
+# With option B, only the via between the top two metals lands on FuseTop.
+# top_via aliases that layer in layers_definitions.lvs. Keep lower vias even below a MIM.
+# https://github.com/fossi-foundation/globalfoundries-pdk-libs-gf180mcu_fd_pv/issues/75
+via_outside_cap = lambda do |via|
+  MIM_OPTION == 'B' && !via.equal?(top_via) ? via.dup : via.not(fusetop)
+end
+
 case METAL_LEVEL
 when '3LM', '4LM', '5LM', '6LM'
   metal3_con = metal3.not(metal3_res)
-  via2_n_cap = via2.not(fusetop)
+  via2_n_cap = via_outside_cap.call(via2)
   via2_cap = via2.and(fusetop)
 end
 case METAL_LEVEL
 when '4LM', '5LM', '6LM'
   metal4_con = metal4.not(metal4_res)
-  via3_n_cap = via3.not(fusetop)
+  via3_n_cap = via_outside_cap.call(via3)
   via3_cap = via3.and(fusetop)
 end
 case METAL_LEVEL
 when '5LM', '6LM'
   metal5_con = metal5.not(metal5_res)
-  via4_n_cap = via4.not(fusetop)
+  via4_n_cap = via_outside_cap.call(via4)
   via4_cap = via4.and(fusetop)
 end
 case METAL_LEVEL
 when '6LM'
   metaltop_con = metaltop.not(metal6_res)
-  via5_n_cap = via5.not(fusetop)
+  via5_n_cap = via_outside_cap.call(via5)
   via5_cap = via5.and(fusetop)
 end
 
