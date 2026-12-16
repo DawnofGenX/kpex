@@ -1,0 +1,10 @@
+[15:23:03] INFO     Peak memory (resident set size) after the  extractor.py:623
+                    capacitance extraction: 402.7 MiB                          
+[15:23:03] INFO     Peak memory (resident set size) after the  extractor.py:623
+                    capacitance extraction: 402.7 MiB                          
+[15:23:03] INFO     Peak memory (resident set size) after the  extractor.py:623
+                    capacitance extraction: 402.7 MiB                          
+[15:23:03] INFO     Peak memory (resident set size) after the  extractor.py:623
+                    capacitance extraction: 402.7 MiB                          
+[15:23:03] INFO     Peak memory (resident set size) after the  extractor.py:623
+                    capacitance extraction: 402.7 MiB                          
