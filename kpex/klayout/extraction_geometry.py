@@ -28,10 +28,10 @@ and the layer regions that the capacitance extraction of the 2.5D engine takes f
 
 from __future__ import annotations
 
-from collections import Counter
-from functools import cached_property
+from collections import Counter, defaultdict
+from functools import cached_property, cmp_to_key
 import hashlib
-from typing import Dict, Final, Iterable, List, Optional, Sequence, Tuple
+from typing import Dict, Final, Iterable, List, Optional, Sequence, Set, Tuple
 
 import klayout.db as kdb
 
@@ -54,6 +54,8 @@ MOSFET_GATE_TERMINAL_INDEX: Final[int] = 1
 
 # NOTE: a point of a ring, in grid units
 GridPoint = Tuple[int, int]
+Edge = Tuple[GridPoint, GridPoint]
+Rings = List[List[GridPoint]]
 
 # NOTE: KLayout's integer coordinates are 32 bits
 KLAYOUT_COORDINATE_MIN: Final[int] = -2 ** 31
@@ -171,7 +173,6 @@ def simple_polygons(polygon: kdb.Polygon) -> List[kdb.Polygon]:
     :param polygon: as the layout has it, e.g. with its holes as cutlines of its outer ring, which retrace them
     :return: polygons that divide its area, of its points only, each with rings as Polygon2D requires them: simple,
              with holes strictly inside the outer ring, which touch no other ring (see planar_shapes.proto)
-    :raise LVSDBError: for a polygon whose rings touch, where no edge between its points divides it
     """
     if polygon.is_box():
         return [polygon] if polygon.area() > 0 else []
@@ -185,133 +186,165 @@ def simple_polygons(polygon: kdb.Polygon) -> List[kdb.Polygon]:
         if len(set().union(*rings)) == sum(map(len, rings)):
             pieces.append(merged)
             continue
-        divided = [exact_polygon([kdb.Point(*point) for point in part[0]],
-                                 ([kdb.Point(*point) for point in hole] for hole in part[1:]))
-                   for part in _divided_at_repeated_points(rings)]
-        # NOTE: exact by construction, checked as polygons like these are rare: the sum of the areas of the parts is
-        #       that of the polygon if they do not overlap, and that of their union if they leave no gap
-        area2 = merged.area2()
-        if sum(part.area2() for part in divided) != area2 or \
-                sum(part.area2() for part in kdb.Region(divided).merged().each()) != area2 or \
-                not (kdb.Region(divided) ^ kdb.Region(merged)).is_empty():
+        parts = _divided(rings)
+        # NOTE: exact by construction, checked as polygons like these are rare: where the edges of the parts, less
+        #       those between two of them, are those of the polygon, the parts cover it once, without gaps
+        if _boundary(parts) != _boundary([rings]) or \
+                any(len(set().union(*part)) < sum(map(len, part)) for part in parts):
             raise LVSDBError(f'Dividing the polygon in {merged.bbox()} where its rings touch would change its area')
-        pieces.extend(divided)
+        pieces.extend(exact_polygon([kdb.Point(*point) for point in part[0]],
+                                    ([kdb.Point(*point) for point in hole] for hole in part[1:]))
+                      for part in parts)
     return pieces
 
 
-def _divided_at_repeated_points(rings: List[List[GridPoint]]) -> List[List[List[GridPoint]]]:
+def _divided(rings: Rings) -> List[Rings]:
     """
-    :param rings: of a merged polygon, the outer ring first, as KLayout orients them: the polygon lies to the right
-                  of their edges
-    :return: the rings of the parts of the polygon, none passing a point twice
+    Divides a polygon whose rings touch. Where a ring passes a point twice, the polygon has an angle of less than
+    a half turn at one of these passes: it cuts off the fan of the triangles of the point and the points that it
+    sees within that angle. The rest can pass other points twice, or have a point on the line through its
+    neighbors (see _fan_corner), where it is divided the same way. As each fan takes area, this ends.
+
+    :param rings: of a merged polygon, as KLayout orients them: the polygon lies to the right of their edges
+    :return: the rings of the parts of the polygon, the outer ring first, which pass each point once, and have no
+             point on the line through its neighbors
     """
-    pending, parts = [rings], []
+    pending, parts = _polygons(_edges(rings)), []
     while pending:
-        current = pending.pop(0)
-        divided = _divided_at_repeated_point(current)
-        if divided is None:
+        current = pending.pop()
+        corner = _fan_corner(current)
+        if corner is None:
             parts.append(current)
-        else:
-            pending[:0] = divided
+            continue
+        apex, chain = _fan(current, *corner)
+        parts.extend([[apex, *chain[first:last + 1]]] for first, last in _fan_parts(apex, chain))
+        edges = _edges(current)
+        fan = {(apex, chain[0]), *zip(chain, chain[1:]), (chain[-1], apex)}
+        pending.extend(_polygons((edges - fan) | {(end, start) for start, end in fan - edges}))
     return parts
 
 
-def _divided_at_repeated_point(rings: List[List[GridPoint]]) -> Optional[List[List[List[GridPoint]]]]:
+def _fan_corner(rings: Rings) -> Optional[Tuple[int, int]]:
     """
-    Divides a polygon at a point that one of its rings passes twice, along an edge between a point of the ring
-    that lies between these passes, and one that lies beyond, as the shortest edge of these that lies within the
-    polygon and meets no point or edge of it in between. Each part of the ring then passes the point once.
-    Divided so, an outer ring becomes the outer rings of two polygons. A hole becomes a hole, and the outer ring
-    of a polygon of the area between the holes that touched.
-
-    :return: the rings of the parts of the polygon, or None if its rings pass each point once
+    :return: the ring and position of a pass of a point that the rings pass twice, where the polygon has an angle of
+             less than a half turn, else of a point on the line through its neighbors, else None. KLayout leaves such
+             a point out of the polygons that it passes to complex_op, so that it lies on an edge of another part
+             instead, and their merge there can fill a gap narrower than a grid unit (e.g. a part of an oblique hole)
     """
     passes = Counter(point for ring in rings for point in ring)
-    touching = [point for point, count in passes.items() if count > 1]
-    if not touching:
-        return None
-    edges = [(ring[corner - 1], ring[corner]) for ring in rings for corner in range(len(ring))]
+    straight = None
     for index, ring in enumerate(rings):
-        first_pass: Dict[GridPoint, int] = {}
         for position, point in enumerate(ring):
-            if passes[point] < 2:
-                continue
-            if point not in first_pass:
-                first_pass[point] = position
-                continue
-            within = range(first_pass[point] + 1, position)
-            beyond = [*range(position + 1, len(ring)), *range(first_pass[point])]
-            chords = sorted(((start, end) for start in within for end in beyond
-                             if passes[ring[start]] == 1 and passes[ring[end]] == 1),
-                            key=lambda chord: (_continues_an_edge(ring, *chord),
-                                               _dot(_offset(ring[chord[0]], ring[chord[1]]),
-                                                    _offset(ring[chord[0]], ring[chord[1]]))))
-            for start, end in chords:
-                if _enters(ring, start, ring[end]) and _sees(ring[start], ring[end], edges):
-                    return _divided_along(rings, index, start, end)
-    raise LVSDBError(f'Cannot divide the polygon where its rings touch at {touching[0]}: no edge between its points '
-                     f'lies within it')
+            turn = _cross(_offset(point, ring[(position + 1) % len(ring)]), _offset(point, ring[position - 1]))
+            if turn < 0 and passes[point] > 1:
+                return index, position
+            if turn == 0 and straight is None:
+                straight = index, position
+    return straight
 
 
-def _divided_along(rings: List[List[GridPoint]], index: int, start: int, end: int) -> List[List[List[GridPoint]]]:
+def _fan(rings: Rings, index: int, position: int) -> Tuple[GridPoint, List[GridPoint]]:
     """
-    :return: the rings of the parts of the polygon, divided along the edge between the points of a ring
+    :return: the point of the ring at the position, and the points that it sees within the polygon's angle there,
+             of at most a half turn, in clockwise order, from its neighbor after it to that before it. The triangles
+             of the point and each two of these that follow each other lie in the polygon, without other points
     """
     ring = rings[index]
-    first, second = (ring[start:end + 1] if start < end else ring[start:] + ring[:end + 1],
-                     ring[end:start + 1] if end < start else ring[end:] + ring[:start + 1])
-    others = [hole for other, hole in enumerate(rings[1:], 1) if other != index]
-    if index == 0:
-        if _area2(first) >= 0 or _area2(second) >= 0:
-            raise LVSDBError(f'Cannot divide the polygon along {ring[start]}, {ring[end]} of its outer ring')
-        return [[first, *(hole for hole in others if _inside(hole[0], first))],
-                [second, *(hole for hole in others if not _inside(hole[0], first))]]
-    # NOTE: of a hole, one part encloses the area between the holes that touched, as an outer ring, which
-    #       KLayout orients clockwise, and the other these holes and that area
-    pocket, hole = (first, second) if _area2(first) < 0 else (second, first)
-    if _area2(pocket) >= 0 or _area2(hole) <= 0:
-        raise LVSDBError(f'Cannot divide the polygon along {ring[start]}, {ring[end]} of its hole')
-    return [[rings[0], *(other for other in others if not _inside(other[0], pocket)), hole],
-            [pocket, *(other for other in others if _inside(other[0], pocket))]]
+    apex, after, before = ring[position], ring[(position + 1) % len(ring)], ring[position - 1]
+    convex = _cross(_offset(apex, after), _offset(apex, before)) < 0
+    edges = [(other[corner - 1], other[corner]) for other in rings for corner in range(len(other))]
+    seen = [point for point in dict.fromkeys(point for other in rings for point in other)
+            if _cross(_offset(apex, after), _offset(apex, point)) < 0
+            and (not convex or _cross(_offset(apex, point), _offset(apex, before)) < 0)
+            and _sees(apex, point, edges)]
+    seen.sort(key=cmp_to_key(lambda first, second: _cross(_offset(apex, first), _offset(apex, second))))
+    return apex, [after, *seen, before]
 
 
-def _continues_an_edge(ring: List[GridPoint], start: int, end: int) -> bool:
+def _fan_parts(apex: GridPoint, chain: List[GridPoint]) -> List[Tuple[int, int]]:
     """
-    :return: whether the edge between the points of the ring continues an edge of the ring at either end, in a line.
-             A part then has a point on the line through its neighbors, which KLayout leaves out of the polygons it
-             passes to complex_op, so that it lies on an edge of the other part, and their merge there can fill a gap
-             narrower than a grid unit (e.g. a part of an oblique hole)
+    :return: the first and last positions in the chain of a fan (see _fan) of its parts: it is divided at a point
+             on the line through its neighbors, and where the angle at the apex would reach a half turn
     """
-    for position, other in ((start, end), (end, start)):
-        direction = _offset(ring[position], ring[other])
-        for neighbor in (ring[position - 1], ring[(position + 1) % len(ring)]):
-            if _cross(direction, _offset(ring[position], neighbor)) == 0:
-                return True
-    return False
+    parts, first = [], 0
+    for middle in range(1, len(chain) - 1):
+        if _cross(_offset(chain[middle - 1], chain[middle]), _offset(chain[middle], chain[middle + 1])) == 0 or \
+                _cross(_offset(apex, chain[first]), _offset(apex, chain[middle + 1])) >= 0:
+            parts.append((first, middle))
+            first = middle
+    parts.append((first, len(chain) - 1))
+    return parts
 
 
-def _enters(ring: List[GridPoint], position: int, target: GridPoint) -> bool:
-    """
-    :return: whether the direction from a point of the ring to the target lies strictly within the angle that the
-             polygon has there, clockwise from the edge after the point to that before it
-    """
-    point = ring[position]
-    after, before = _offset(point, ring[(position + 1) % len(ring)]), _offset(point, ring[position - 1])
-    direction = _offset(point, target)
-    if _cross(after, before) < 0:
-        return _cross(after, direction) < 0 and _cross(direction, before) < 0
-    return not (_cross(before, direction) <= 0 and _cross(direction, after) <= 0)
+def _edges(rings: Rings) -> Set[Edge]:
+    return {(ring[corner - 1], ring[corner]) for ring in rings for corner in range(len(ring))}
 
 
-def _inside(point: GridPoint, ring: List[GridPoint]) -> bool:
+def _polygons(edges: Set[Edge]) -> List[Rings]:
     """
-    :return: whether a point, which lies on none of its edges, lies within the ring
+    :param edges: of an area, which lies to their right, which meet at their points only
+    :return: the rings of its polygons, the outer ring first, as KLayout merges them with min_coherence: where
+             parts of the area touch at a point, each is a polygon of its own, and where a ring touches another ring
+             of the same polygon, or itself, the two are one ring, which passes the point twice
+    """
+    targets: Dict[GridPoint, List[GridPoint]] = defaultdict(list)
+    for start, end in edges:
+        targets[start].append(end)
+    rings, used = [], set()
+    for first in sorted(edges):
+        if first in used:
+            continue
+        ring, (start, end) = [], first
+        while (start, end) not in used:
+            used.add((start, end))
+            ring.append(start)
+            start, end = end, _bounding(start, end, targets[end])
+        rings.append(ring)
+    polygons = [[ring] for ring in rings if _area2(ring) < 0]
+    for hole in (ring for ring in rings if _area2(ring) > 0):
+        # NOTE: the middle of an edge (in half grid units), which lies on no other ring, unlike its points
+        middle = (hole[-1][0] + hole[0][0], hole[-1][1] + hole[0][1])
+        min((polygon for polygon in polygons if _encloses(polygon[0], middle)),
+            key=lambda polygon: -_area2(polygon[0])).append(hole)
+    return polygons
+
+
+def _bounding(previous: GridPoint, point: GridPoint, ends: List[GridPoint]) -> GridPoint:
+    """
+    :return: of the edges from the point to the ends, the end of that which bounds the area to the right of the edge
+             from the previous point there: the first counterclockwise from the direction back to it
+    """
+    back = _offset(point, previous)
+
+    def half(end: GridPoint) -> int:
+        direction = _offset(point, end)
+        return 0 if _cross(back, direction) > 0 or (_cross(back, direction) == 0 and _dot(back, direction) > 0) else 1
+
+    return min(ends, key=cmp_to_key(lambda first, second: half(first) - half(second) or
+                                    -_cross(_offset(point, first), _offset(point, second))))
+
+
+def _boundary(polygons: Iterable[Rings]) -> Dict[Edge, int]:
+    """
+    :return: the edges of the polygons, each undirected, by the number of times they have it in one direction less
+             the other, so that the edges of two of them that abut cancel, leaving those of their union
+    """
+    counts: Dict[Edge, int] = defaultdict(int)
+    for rings in polygons:
+        for start, end in _edges(rings):
+            counts[min(start, end), max(start, end)] += 1 if start < end else -1
+    return {edge: count for edge, count in counts.items() if count}
+
+
+def _encloses(ring: List[GridPoint], doubled: GridPoint) -> bool:
+    """
+    :param doubled: a point in half grid units, on no edge of the ring
+    :return: whether the ring encloses the point
     """
     inside = False
     for (x1, y1), (x2, y2) in zip(ring, ring[1:] + ring[:1]):
-        if (y1 > point[1]) != (y2 > point[1]):
-            side = _cross((x2 - x1, y2 - y1), (point[0] - x1, point[1] - y1))
-            if (side > 0) == (y2 > y1):
+        if (2 * y1 > doubled[1]) != (2 * y2 > doubled[1]):
+            if (_cross((x2 - x1, y2 - y1), (doubled[0] - 2 * x1, doubled[1] - 2 * y1)) > 0) == (y2 > y1):
                 inside = not inside
     return inside
 

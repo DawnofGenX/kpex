@@ -27,7 +27,9 @@ takes from it are those of the context
 
 from collections import defaultdict
 import hashlib
+import math
 from pathlib import Path
+import tracemalloc
 from typing import Dict, List, Optional, Set, Tuple
 
 import allure
@@ -229,13 +231,14 @@ def with_holes(x0: int, y0: int, x1: int, y1: int, *holes: Tuple[int, ...]) -> k
 # NOTE: the rings that Polygon2D has no form for: those that retrace a cutline, or touch or cross themselves, and the
 #       holes that touch the outer ring or each other, at a point or along an edge, each first with a corner and
 #       then with an edge of the other ring (in the middle of an edge, which merging splits, but no ring shares);
-#       also an area of none. Where a hole touches another ring at a point, the polygon is divided along edges
-#       between its points: with oblique edges, at acute angles, and where a part next to the point has corners of
-#       another hole, or three holes meet, which any division by other points (e.g. a triangulation that adds
-#       points to edges, whose coordinates are rounded to the grid) would change the area of. Also where the
-#       shortest edge of a division continues an edge of a hole in a line, through a point, to the corner of another
-#       hole or of the outer ring: a part with that point, which KLayout leaves out of the polygons of its operations
-#       (e.g. complex_op), lets a gap between the parts narrower than a grid unit fill
+#       also an area of none. Where a hole touches another ring at a point, the polygon is divided by its own points:
+#       with oblique edges, at acute angles, and where a part next to the point has corners of another hole, or three
+#       holes meet, which any division by other points (e.g. a triangulation that adds points to edges, whose
+#       coordinates are rounded to the grid) would change the area of. Also where an edge of the division continues
+#       an edge of a hole in a line, through a point, to the corner of another hole or of the outer ring: a part with
+#       that point, which KLayout leaves out of the polygons of its operations (e.g. complex_op), lets a gap between
+#       the parts narrower than a grid unit fill. And where other holes lie across each edge between the points of
+#       two touching holes
 @pytest.mark.parametrize('source,pieces,added', [
     (kdb.Polygon(kdb.Box(0, 0, 10, 20)), 1, set()),
     (kdb.Polygon(kdb.Box(0, 0, 0, 20)), 0, set()),
@@ -259,6 +262,9 @@ def with_holes(x0: int, y0: int, x1: int, y1: int, *holes: Tuple[int, ...]) -> k
     (with_holes(-7, -7, 7, 7, (0, -7, 4, -1, 3, -2), (6, 1, 5, 6, 0, 7)), None, set()),
     (with_holes(-16, -16, 16, 16, (0, -16, 10, -1, 9, -2), (12, 1, 6, 10, 0, 16)), None, set()),
     (with_holes(-20, -20, 20, 20, (0, -20, 19, -19, 18, -18), (13, 7, 0, 20, 5, 13)), None, set()),
+    (with_holes(-7, -7, 7, 7, (0, 7, -4, 1, -3, 2), (-6, -1, -5, -6, 0, -7)), None, set()),
+    (with_holes(-100, -100, 100, 100, (0, 0, -50, -10, -50, 10), (0, 0, 50, 10, 50, -10), (-2, 8, 2, 8, 2, 12, -2, 12),
+                (-2, -12, 2, -12, 2, -8, -2, -8)), None, set()),
 ], ids=['box', 'box without area', 'polygon without area', 'cutline to a hole', 'parts touching at a corner',
         'crossing edges', 'hole along the outer ring', 'hole touching the outer ring at a corner',
         'hole touching an edge of the outer ring', 'diagonal hole touching an edge of the outer ring',
@@ -266,7 +272,8 @@ def with_holes(x0: int, y0: int, x1: int, y1: int, *holes: Tuple[int, ...]) -> k
         'oblique hole touching an edge of the outer ring', 'acute hole touching an edge of the outer ring',
         'oblique holes touching at a corner', 'touching hole next to another', 'three holes meeting at a point',
         'division along an edge of a hole', 'division along an edge of a hole to another',
-        'division along an edge of a hole to a corner of the outer ring'])
+        'division along an edge of a hole to a corner of the outer ring', 'division along an edge of a hole, turned',
+        'touching holes between two others'])
 def test_simple_polygons_have_the_area_and_points_of_their_polygon(source: kdb.Polygon, pieces: Optional[int],
                                                                    added: Set[Tuple[int, int]]):
     """
@@ -300,14 +307,21 @@ def test_simple_polygons_have_the_area_and_points_of_their_polygon(source: kdb.P
         assert kdb.Polygon(list(polygon.each_point_hull())).num_points_hull() == polygon.num_points_hull()
 
 
-def test_polygon_divided_where_its_holes_touch_keeps_its_overlap_capacitances(tmp_path: Path):
-    # NOTE: oblique holes that touch the outer ring, one narrower than a grid unit, which a division can fill: the
-    #       overlap capacitances, of the area of A to B and of the area of B beyond A to the substrate (where A is
+# NOTE: oblique holes that touch the outer ring, one narrower than a grid unit, which a division can fill, and holes
+#       that touch each other between two others, which lie across each edge between their points
+@pytest.mark.parametrize('a', [
+    with_holes(-7, -7, 7, 7, (0, -7, 4, -1, 3, -2), (6, 1, 5, 6, 0, 7)),
+    with_holes(-7, -7, 7, 7, (0, 7, -4, 1, -3, 2), (-6, -1, -5, -6, 0, -7)),
+    with_holes(-100, -100, 100, 100, (0, 0, -50, -10, -50, 10), (0, 0, 50, 10, 50, -10), (-2, 8, 2, 8, 2, 12, -2, 12),
+               (-2, -12, 2, -12, 2, -8, -2, -8)),
+], ids=['oblique holes touching the outer ring', 'oblique holes touching the outer ring, turned',
+        'touching holes between two others'])
+def test_polygon_divided_where_its_holes_touch_keeps_its_overlap_capacitances(tmp_path: Path, a: kdb.Polygon):
+    # NOTE: the overlap capacitances, of the area of A to B and of the area of B beyond A to the substrate (where A is
     #       a shield), against those of the areas. Those of A to the substrate are of its parts, by area in whole
     #       square grid units each
     tech = tech_info(PDKName.SKY130A)
-    a = with_holes(-7, -7, 7, 7, (0, -7, 4, -1, 3, -2), (6, 1, 5, 6, 0, 7))
-    b = kdb.Polygon(kdb.Box(-7, -7, 7, 7))
+    b = kdb.Polygon(a.bbox())
     results, substrate = two_plates_extraction(tech, (a, b), (kdb.Point(-5, 5), kdb.Point(0, 0)),
                                                tmp_path / 'report.rdb', scale_ratio_to_fit_halo=False)
 
@@ -320,6 +334,25 @@ def test_polygon_divided_where_its_holes_touch_keeps_its_overlap_capacitances(tm
     assert overlap_ff['B', 'A'] == approx(a.area2() * ff * below_met2['met1'].capacitance)
     assert overlap_ff['B', substrate] == approx((b.area2() - a.area2()) * ff *
                                                 below_met2[tech.internal_substrate_layer_name].capacitance)
+
+
+def test_division_takes_memory_linear_in_the_points_of_the_polygon():
+    # NOTE: two round holes that touch at a point, with twice the points: a division that looks at each pair of points
+    #       of the two holes takes four times the memory
+    def peak(points: int) -> int:
+        radius = 1000000
+        holes = [sum(((center + round(radius * math.cos(2 * math.pi * index / points)),
+                       round(radius * math.sin(2 * math.pi * index / points))) for index in range(points)), ())
+                 for center in (-radius, radius)]
+        source = with_holes(-3 * radius, -2 * radius, 3 * radius, 2 * radius, *holes)
+        tracemalloc.start()
+        try:
+            assert len(simple_polygons(source)) > 1
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    assert peak(512) < 3 * peak(256)
 
 
 def with_shapes(*polygons) -> ExtractionGeometry:
