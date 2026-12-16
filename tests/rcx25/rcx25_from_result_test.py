@@ -450,6 +450,49 @@ def test_rerun_in_out_dir_spelled_with_parent_reference_is_written_again(tmp_pat
     assert_same_netlists(rerun, extract_again(tmp_path / 'again', NFET, rerun.result_path, '--mode', 'RC'))
 
 
+@pytest.mark.parametrize('existing', [False, True], ids=['new-directories', 'existing-directories'])
+def test_out_dir_through_symbolic_link_and_parent_reference_gets_cached_lvs_database(tmp_path: Path,
+                                                                                     existing: bool):
+    # NOTE: with `work` a symbolic link to `elsewhere/work`, POSIX follows it before `..`, so `work/../out` is
+    #       `elsewhere/out`, which os.path.abspath spells `out`, while Windows drops `work\..` from the name first.
+    #       The logs, the LVS database from the cache and the result go where the OS writes, and the directory of
+    #       the other spelling stays as it is: also where both exist, as in a retry, with the logs of a run that
+    #       failed its input check in one, and another LVS database in a run directory of the same name in the
+    #       other (#811)
+    (tmp_path / 'elsewhere' / 'work').mkdir(parents=True)
+    link = tmp_path / 'work'
+    link.symlink_to(tmp_path / 'elsewhere' / 'work', target_is_directory=True)
+    (link / '..' / 'probe').touch()
+    follows_link = (tmp_path / 'elsewhere' / 'probe').exists()
+    out_dir, other = ((tmp_path / 'elsewhere' / 'out', tmp_path / 'out') if follows_link
+                      else (tmp_path / 'out', tmp_path / 'elsewhere' / 'out'))
+    other_database = other / 'nfet_li1__nfet_li1' / 'nfet_li1.lvsdb.gz'
+    if existing:
+        out_dir.mkdir()
+        for name in ('kpex_plain.log', 'kpex.log'):
+            (out_dir / name).write_text('input check failed\n', encoding='utf-8')
+        other_database.parent.mkdir(parents=True)
+        other_database.write_bytes(b'another LVS database')
+    cache = ('--cache-lvs', 'y', '--cache-dir', str(tmp_path / 'cache'))
+    seed = extract_with_its_lvs(tmp_path / 'seed', *cache)
+    assert seed.code == 0, seed.output
+
+    run = extract_with_its_lvs(link / '..' / 'out', *cache)
+    assert run.code == 0, run.output
+    assert 'Cache hit' in run.output, run.output
+    run_directory = out_dir / 'nfet_li1__nfet_li1'
+    assert run.result_path.parent.samefile(run_directory)
+    assert (run_directory / 'nfet_li1.lvsdb.gz').read_bytes() == Path(NFET.lvsdb_path).read_bytes()
+    assert (run_directory / 'kpex.log').is_file()
+    if existing:
+        assert sorted(other.rglob('*')) == [other_database.parent, other_database]
+        assert other_database.read_bytes() == b'another LVS database'
+    else:
+        assert not other.exists()
+    again = extract_again_with_its_lvs(tmp_path / 'again', run.result_path)
+    assert again.code == 0, again.output
+
+
 def extract_with_its_lvs(out_dir: Path, *arguments: str) -> Run:
     """
     Extracts NFET in the GDS mode, whose result refers to the LVS database that the LVS of its run wrote,

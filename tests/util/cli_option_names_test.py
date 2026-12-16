@@ -31,6 +31,7 @@ and the options all tools have (e.g. --log-level)
 from __future__ import annotations
 
 import argparse
+import os
 import re
 from typing import *
 
@@ -84,7 +85,9 @@ def test_kpex_reads_former_option_names():
     args = KpexCLI.parse_args(['extract', '--pdk', 'sky130A', '--gds', 'x.gds', '--out_dir', 'out',
                                '--netlist_format', 'vacask', '--magic_pre_flatten', '--log_level', 'debug'],
                               env=Env.from_os_environ())
-    assert (args.output_dir_base_path, args.netlist_format, args.magic_pre_flatten) == ('out', 'vacask', True)
+    # NOTE: --out-dir as the OS finds it (#811)
+    assert (args.output_dir_base_path, args.netlist_format, args.magic_pre_flatten) == \
+           (os.path.realpath('out'), 'vacask', True)
     assert [former for former, _ in args.deprecated_options] == \
            ['--out_dir', '--netlist_format', '--magic_pre_flatten', '--log_level']
 

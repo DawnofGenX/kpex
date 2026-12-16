@@ -817,6 +817,10 @@ class KpexCLI:
             sys.exit(ExitCode.USAGE)
         if args.command == 'calibrate':
             return args
+        if hasattr(args, 'output_dir_base_path'):
+            # NOTE: as the OS finds it, following a symbolic link before '..', unlike os.path.abspath, so that the
+            #       logs, the run directory and its artifacts derive from the directory that is written (#811)
+            args.output_dir_base_path = os.path.realpath(args.output_dir_base_path)
         args.device_capacitance_references = None
         if args.command == 'extract':
             if args.coupling_policy is not None or args.pex_mode == PEXMode.C:
