@@ -30,6 +30,7 @@ from pathlib import Path
 import sys
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 
+from google.protobuf.json_format import MessageToDict
 import pytest
 from tests.common.calibration_solver import install_calibration_solver
 import numpy as np
@@ -42,6 +43,7 @@ from kpex.calibration.solve import solve_calibration
 from kpex.fastercap.calibration_execution import FasterCapSolveOptions
 from kpex.fastercap.fastercap_runner import FasterCapRunResult
 from kpex.kpex_cli import KpexCLI
+from kpex.pdk_config import PDK
 from kpex.tech_info import TechInfo
 from kpex_protobuf.kpex.calibration.substrate_fit_pb2 import CalibrationSubstrateFitReport
 from kpex_protobuf.kpex.calibration.length_fit_pb2 import CalibrationLengthFitReport
@@ -311,3 +313,83 @@ def substrate_patterns_and_coupling(holdout_offset_f: float = 0, perimeter_f_per
                 [(-coupling + 1e-19) / 1e-6, (5e-15 + exterior_f) / 1e-6]]
 
     return specification, matrix_for_case
+
+
+def sidewall_study(
+    root: Path,
+    tech: TechInfo,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    gaps: Tuple[str, ...] = ('0.2', '0.4', '0.8', '1.2'),
+    variant_error: Optional[str] = None,
+    missing_target: bool = False,
+    offset: float = 0.1,
+    width_um: str = '0.4',
+    layer: Tuple[str, str] = ('routing2', 'M2'),
+    grid_um: str = '0.001',
+    substrate: str = 'substrate',
+    largest_gap_relative_error: float = 0.0,
+    held_out_length_error_f: float = 0.0,
+) -> Tuple[CalibrationQualificationStudy, Path]:
+    specification = PatternSetSpecification(schema_version=1, grid_um=grid_um, fringe_scale_mode='HALO_NORMALIZED')
+    target = specification.targets.add(id='sidewall').sidewall
+    target.layer.canonical_layer, target.layer.process_profile = layer
+    target.parameters.extend(['COEFFICIENT', 'OFFSET'])
+    geometries = {}
+    for index, gap in enumerate(gaps):
+        for length in (2, 4, 6, 8):
+            name = f'gap{index}_length{length}'
+            geometries[name] = (float(gap), length)
+            pattern = specification.patterns.add(
+                id=name,
+                width_um=width_um,
+                length_um=str(length),
+                role=VALIDATION if length == 6 else TRAINING,
+                target_ids=[] if missing_target else ['sidewall'],
+            )
+            pattern.parallel_wires.layer = layer[1]
+            pattern.parallel_wires.gap_um = gap
+
+    def matrix(case_id: str, variant: str) -> List[List[float]]:
+        gap, length = geometries[case_id]
+        # Independent passive network. The production integration helpers are not used.
+        effective = gap + offset if offset > -gap / 2 else gap / 2
+        factor = 1 + largest_gap_relative_error if gap == max(map(float, gaps)) else 1
+        coupling = factor * 3e-17 * length / effective + (1 + gap) * 1e-18
+        if gap == 0.4 and length == 6:
+            coupling += held_out_length_error_f
+        if variant == variant_error and gap == 1.2:
+            coupling += 1e-19 * length
+        coupling /= 1e-6  # FasterCap's historical output scale, decoded by the real collector.
+        return [[9e-9, -2e-9, -coupling], [-2e-9, 8e-9, -2e-9], [-coupling, -2e-9, 9e-9]]
+
+    if missing_target:
+        del specification.targets[:]
+    mock_solver(monkeypatch, matrix, conductor_labels=('g1_B', f'g2_{substrate}', 'g3_A'))
+    return make_study(
+        root,
+        tech,
+        MessageToDict(specification, preserving_proto_field_name=True),
+        fake=True,
+        case_count=len(specification.patterns),
+    )
+
+
+def qualify_two_wire_study(root: Path, study: CalibrationQualificationStudy, path: Path,
+                           substrate: str) -> Tuple[Path, Path]:
+    """Track the signal and substrate couplings, including both native directions."""
+    for case in study.cases:
+        for first, second in (('A', 'B'), ('A', substrate), ('B', substrate)):
+            case.coupling_pairs.add(first_conductor_id=first, second_conductor_id=second)
+    write_message(path, study, replace=True)
+    return path, qualify_study(path, root / 'qualified').report_path
+
+
+def nominal_sidewall_evidence(root: Path, *, held_out_length_error_f: float = 0.0) -> Tuple[Path, Path]:
+    """Prepare and qualify nominal met1 sidewall evidence with an independent synthetic matrix."""
+    tech = TechInfo.from_catalog(PDK.SKY130A.config.tech_catalog_path, None, scenario_id='nominal')
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        study, path = sidewall_study(root, tech, monkeypatch, width_um='1', layer=('met1', 'met1'),
+                                    grid_um='0.0001', substrate='subs', offset=-0.05,
+                                    held_out_length_error_f=held_out_length_error_f)
+    return qualify_two_wire_study(root, study, path, 'subs')

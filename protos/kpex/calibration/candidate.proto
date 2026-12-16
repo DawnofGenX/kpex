@@ -24,24 +24,89 @@ syntax = "proto3";
 package kpex.calibration;
 
 import "kpex/calibration/coefficients.proto";
+import "kpex/calibration/fit.proto";
+import "kpex/calibration/fringe_fit.proto";
+import "kpex/calibration/production_comparison.proto";
 import "kpex/tech/tech_selection.proto";
 
-// A review bundle records a replayed numerical result and exactly one proposed
-// change to a directed overlap table row. It does not record approval to promote it.
-message CalibrationOverlapCandidateReport {
+message CalibrationCandidateSpecification {
     uint32 schema_version = 1;
-    CalibrationTarget target = 10;
-    double base_capacitance_af_per_um2 = 20;
-    double candidate_capacitance_af_per_um2 = 30;
-    kpex.tech.TechnologySelectionRecord base = 40;
-    kpex.tech.TechnologySelectionRecord candidate = 50;
-    string fit_sha256 = 60;
-    string study_sha256 = 70;
-    string qualification_sha256 = 80;
-    // Cases accepted by the replayed qualification; the linked report contains
-    // case statuses, tolerances, solver identity and further diagnostics.
-    repeated string stabilized_case_ids = 90;
-    double residual_budget_f = 100;
-    double condition_number = 110;
-    string replay_kpex_version = 120;
+    repeated CalibrationFitInput fits = 10;
+}
+
+// The review kit preserves the original catalog default and adds an opt-in
+// scenario. The report carries no approval to promote its values.
+message CalibrationCandidateReport {
+    uint32 schema_version = 1;
+    string specification_sha256 = 10;
+    kpex.tech.TechnologySelectionRecord base = 20;
+    kpex.tech.TechnologySelectionRecord candidate = 30;
+    string replay_kpex_version = 40;
+    // In specification order.
+    repeated CalibrationCandidateFit fits = 50;
+}
+
+message CalibrationCandidateFit {
+    CalibrationFitInput input = 1;
+    string fit_sha256 = 10;
+    string study_sha256 = 20;
+    string qualification_sha256 = 30;
+    repeated string stabilized_case_ids = 40;
+    double residual_budget_f = 50;
+    double condition_number = 60;
+    enum Decision {
+        DECISION_UNSPECIFIED = 0;
+        APPLY_FITTED_COEFFICIENTS = 10;
+        RETAIN_BASE_COEFFICIENTS = 20;
+    }
+    Decision decision = 70;
+    repeated string retention_reasons = 80;
+    repeated CalibrationCandidateRow rows = 90;
+    // Compared against the final assembled scenario. These predictions
+    // are reviewed independently of the fit decision.
+    repeated CalibrationProductionComparison holdout_comparisons = 100;
+
+    message SidewallStudy {
+        string width_um = 1;
+        repeated string validation_gaps_um = 10;
+    }
+    message FringeStudy {
+        CalibrationFixedInput fixed_overlap_input = 1;
+        optional double overlap_coefficient_f_per_um2 = 10;
+        repeated string validation_offsets_um = 20;
+        CalibrationFringeOverlapDependency overlap_dependency = 30; // Absent for the nominal input.
+    }
+    oneof length_study {
+        SidewallStudy sidewall = 110;
+        FringeStudy fringe = 120;
+    }
+}
+
+message CalibrationCandidateRow {
+    CalibrationTarget target = 1;
+    CandidateCapacitanceCoefficients base_coefficients = 10;
+    CandidateCapacitanceCoefficients candidate_coefficients = 20;
+}
+
+message CandidateCapacitanceCoefficients {
+    message Overlap {
+        optional double area_capacitance_af_per_um2 = 1;
+    }
+    message Substrate {
+        optional double area_capacitance_af_per_um2 = 1;
+        optional double perimeter_capacitance_af_per_um = 10;
+    }
+    message Sidewall {
+        optional double coefficient_af = 1; // Full facing-edge pair.
+        optional double separation_offset_um = 10; // Signed.
+    }
+    message SideOverlap {
+        optional double capacitance_af_per_um = 1; // Ordered edge to receiver.
+    }
+    oneof coefficient {
+        Overlap overlap = 1;
+        Substrate substrate = 10;
+        Sidewall sidewall = 20;
+        SideOverlap sideoverlap = 30;
+    }
 }

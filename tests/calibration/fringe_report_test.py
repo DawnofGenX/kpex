@@ -27,7 +27,7 @@
 from copy import deepcopy
 from pathlib import Path
 import shutil
-from typing import Callable, List, Optional, Tuple
+from typing import Callable, List
 
 from google.protobuf.json_format import MessageToDict
 import pytest
@@ -41,46 +41,16 @@ from kpex.calibration.validation import CalibrationError
 from kpex.kpex_cli import KpexCLI
 from kpex.tech_info import TechInfo
 from kpex_protobuf.kpex.calibration.fringe_fit_pb2 import CalibrationFringeFitReport
-from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationQualificationStudy, CalibrationRefinementAxis as Axis, CalibrationQualificationStatus as Status
+from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationRefinementAxis as Axis, CalibrationQualificationStatus as Status
 from kpex_protobuf.kpex.calibration.patterns_pb2 import VALIDATION
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import MaxwellCapacitanceMatrix as Matrix
 from tests.common.numeric_assertions import approx
-from tests.common.calibration_fringe import fringe_patterns, reference_coupling
+from tests.common.calibration_fringe import fringe_patterns, reference_coupling, fringe_study as study
 from tests.common.calibration_study import make_study, mock_solver, fit_study, assert_circuit_coupling
 from tests.common.cli_runner import run_cli
 from tests.common.ngspice import ngspice_port_admittance, requires_ngspice
 from tests.common.xyce import xyce_port_admittance, requires_xyce
 from tests.common.vacask import vacask_port_admittance, requires_vacask
-
-
-def study(root: Path, tech: TechInfo, monkeypatch: pytest.MonkeyPatch, *, symmetric: bool = False,
-          variant_error: Optional[str] = None, negative_joint_prediction: bool = False,
-          ba_slope_offset_f_per_um: float = 0
-          ) -> Tuple[CalibrationQualificationStudy, Path]:
-    specification = fringe_patterns(symmetric=symmetric)
-    if negative_joint_prediction:
-        for pattern in specification.patterns:
-            if pattern.directional_fringe.lateral_offset_um == '0.8' and pattern.role == VALIDATION:
-                pattern.length_um = '0.1'
-    geometries = {item.id: (float(item.width_um), float(item.directional_fringe.receiver_width_um),
-                           float(item.directional_fringe.lateral_offset_um), float(item.length_um))
-                  for item in specification.patterns}
-
-    def matrix(case_id: str, variant: str) -> List[List[float]]:
-        width, receiver, offset, length = geometries[case_id]
-        coupling = reference_coupling(width, receiver, offset, length)
-        if negative_joint_prediction and offset == 0.8:
-            slope = (coupling - (width + receiver) * 1e-18) / length
-            coupling = 3 * slope * length - 0.2 * slope
-        if variant == variant_error and offset == 0.8:
-            coupling += 1e-19 * length
-        coupling /= 1e-6
-        ba_offset = (1e-20 + ba_slope_offset_f_per_um * length) / 1e-6
-        return [[9e-9, -2e-9, -coupling], [-2e-9, 8e-9, -2e-9], [-coupling - ba_offset, -2e-9, 9e-9]]
-
-    mock_solver(monkeypatch, matrix)
-    return make_study(root, tech, MessageToDict(specification, preserving_proto_field_name=True),
-                      fake=True, case_count=len(specification.patterns))
 
 
 def test_verified_fringe_cli_and_refinements(tmp_path: Path, targeted_technology: TechInfo, monkeypatch: pytest.MonkeyPatch):

@@ -54,3 +54,27 @@ defaultsideoverlap allm1 metal1 allm2 metal2 47.240
 In an empty directory, run `magic -dnull -noconsole -rcfile /dev/null -T /path/to/sky130A.tech /path/to/magic_plates.tcl` and read the records with `grep -HE '^(cap|node) ' plate_*.ext`. For the large halo, insert `extract halo 40000000i` after `extract no resistance` in a copy of the script and rerun in a fresh directory. One internal unit is 5 nm. Both `MAGIC 8.3.486` and `8.3.712` give identical printed capacitances for both halos across all 17 geometries. The `8.3.712` defaults use `fringehalo` with `corners` disabled. [Reference layout script](magic_plates.tcl)
 
 Run the standalone compatibility check with `poetry run pytest tests/rcx25/plate_displacement_test.py -k matches_magic`. It uses the recorded values and requires neither a `MAGIC` executable nor a field solver.
+
+## Comparing an exported candidate
+
+Run this from the source checkout with the directory written by
+`kpex calibrate export-candidate` and a new Markdown output path.
+
+```sh
+poetry run python -m tests.rcx25.plate_displacement_review \
+  rectangle-review/review plate-comparison.md
+```
+
+The report compares the shipped nominal `sky130A` technology and the review
+scenario with the same archived fields. It checks the recorded technology
+selections and requires the physical stack and side halo to remain unchanged.
+The displacement experiment always uses `--scale y`, independently of the
+fit's scale mode. Keep the matched-coefficient `MAGIC` test separate.
+
+For each width and pair, read the absolute values alongside the changes
+from alignment. The two residuals subtract the corresponding `Palace` and
+Cartesian values separately. The checks use unrounded values, the observed
+solver interval, the 10 aF budget and the sign rule above. A miss remains
+visible even for an accepted fit. The report characterizes the model on the
+archived layouts and makes no decision about numerical qualification or
+adopting the candidate.
