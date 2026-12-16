@@ -866,7 +866,9 @@ how the frontend divides the area of a net. Where a hole touches another ring at
 polygon further by its own points, so that the parts have exactly its area: it cuts off the triangles of
 the point and the points it sees within an angle of the polygon there, of which one is less than a half
 turn. It does the same at a point on the line through its neighbors, which KLayout leaves out of the
-polygons of its operations, where a gap narrower than a grid unit between the parts could then fill.
+polygons of its operations, where a gap narrower than a grid unit between the parts could then fill. As
+KLayout's merge leaves out such points too, it first divides the edges of a polygon at the points of the
+polygon, and of the other polygons that its merge gives, that lie within them.
 
 The geometry has no technology data: which LVS layers the extraction takes, how those of one drawing
 layer combine and whether they mark the plates of capacitor devices, the technology decides as the

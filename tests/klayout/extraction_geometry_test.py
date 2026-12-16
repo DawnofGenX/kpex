@@ -25,12 +25,13 @@ The extraction geometry of KLayout extraction contexts: saved and read, the regi
 takes from it are those of the context
 """
 
-from collections import defaultdict
+from collections import Counter, defaultdict
 import hashlib
 import math
 from pathlib import Path
+import random
 import tracemalloc
-from typing import Dict, List, Optional, Set, Tuple
+from typing import Dict, Iterator, List, Optional, Set, Tuple
 
 import allure
 import klayout.db as kdb
@@ -44,7 +45,7 @@ from kpex.klayout.extraction_geometry import (
     KLAYOUT_COORDINATE_MAX, KLAYOUT_COORDINATE_MIN, ExtractionGeometryRegions, export_extraction_geometry,
     simple_polygons,
 )
-from kpex.klayout.lvsdb_extractor import KLayoutExtractionContext
+from kpex.klayout.lvsdb_extractor import KLayoutExtractionContext, LVSDBError
 from kpex.pex25d.validator import ring_is_simple, ring_strictly_inside, rings_meet
 from kpex.pdk_config import PDK
 from kpex.tech_info import TechInfo
@@ -218,14 +219,72 @@ def klayout_polygon_of(*points: int) -> kdb.Polygon:
     return kdb.Polygon([kdb.Point(x, y) for x, y in zip(points[::2], points[1::2])], True)
 
 
-def with_holes(x0: int, y0: int, x1: int, y1: int, *holes: Tuple[int, ...]) -> kdb.Polygon:
+def with_holes(x0: int, y0: int, x1: int, y1: int, *holes: Tuple[int, ...], cutlines: bool = True) -> kdb.Polygon:
     """
-    :return: the box with the holes, as the layout can have it: with cutlines of its outer ring to them
+    :return: the box with the holes, as the layout can have it: with cutlines of its outer ring to them, or as rings
     """
     result = kdb.Polygon(kdb.Box(x0, y0, x1, y1))
     for hole in holes:
         result.insert_hole([kdb.Point(x, y) for x, y in zip(hole[::2], hole[1::2])])
-    return kdb.Polygon(result.to_simple_polygon())
+    return kdb.Polygon(result.to_simple_polygon()) if cutlines else result
+
+
+def division_problems(source: kdb.Polygon, result: List[kdb.Polygon]) -> List[str]:
+    """
+    :return: how the polygons that simple_polygons gives for the source fail to have exactly its area, as polygons
+             that Polygon2D has a form for, if they do
+    """
+    def edges(polygons: kdb.Region, min_coherence: bool) -> Dict[Tuple[int, int, int, int], int]:
+        return Counter((edge.p1.x, edge.p1.y, edge.p2.x, edge.p2.y)
+                       for edge in polygons.merged(min_coherence, 0).edges())
+
+    problems = []
+    # NOTE: the sum of their exact areas, as the union of overlapping polygons can be that of the source, and the
+    #       edges of their union as KLayout merges them, with and without min_coherence: also where the area is the
+    #       same, as the merge can fill a gap narrower than a grid unit where a polygon has a corner on an edge of
+    #       another, and leave a gap elsewhere (KLayout's XOR can miss both)
+    area2 = sum(polygon.area2() for polygon in kdb.Region(source).merged().each())
+    if sum(polygon.area2() for polygon in result) != area2:
+        problems.append('the sum of their areas is not that of the source')
+    for min_coherence in (False, True):
+        if edges(kdb.Region(result), min_coherence) != edges(kdb.Region(source), min_coherence):
+            problems.append(f'their union has other edges than the source (min_coherence {min_coherence})')
+    for polygon in result:
+        hull = [(point.x, point.y) for point in polygon.each_point_hull()]
+        holes = [[(point.x, point.y) for point in polygon.each_point_hole(hole)] for hole in range(polygon.holes())]
+        problems += [f'{polygon}: {problem}' for problem in ring_problems(hull, holes)]
+        # NOTE: no point on the line through its neighbors, which KLayout would leave out
+        problems += [f'{polygon}: a point on a line' for ring in (hull, *holes)
+                     if kdb.Polygon([kdb.Point(*point) for point in ring]).num_points_hull() != len(ring)]
+    return problems
+
+
+def generated_polygons(cell: int, count: int) -> Iterator[kdb.Polygon]:
+    """
+    :return: boxes of 2 to 4 times 2 to 4 square cells of the size, with a hole in most cells, of 3 or 4 random
+             points of the grid in the cell, also on its edges: such holes touch each other and the outer ring, at
+             points and along edges, and can't overlap. Each with its holes as rings, and as cutlines
+    """
+    generator = random.Random(cell)
+    for _ in range(count):
+        columns, rows = generator.randrange(2, 5), generator.randrange(2, 5)
+        result = kdb.Polygon(kdb.Box(0, 0, columns * cell, rows * cell))
+        for column in range(columns):
+            for row in range(rows):
+                if generator.random() < 0.3:
+                    continue
+                while True:
+                    points = [(column * cell + generator.randrange(cell + 1),
+                               row * cell + generator.randrange(cell + 1)) for _ in range(generator.choice((3, 4)))]
+                    if len(set(points)) == len(points) and ring_is_simple(points) and \
+                            kdb.Polygon([kdb.Point(*point) for point in points], True).area2() != 0:
+                        break
+                result.insert_hole([kdb.Point(*point) for point in points], True)
+        yield result
+        try:
+            yield kdb.Polygon(result.to_simple_polygon())
+        except RuntimeError:
+            pass  # NOTE: KLayout has no cutlines for holes that divide a polygon into parts
 
 
 # NOTE: the rings that Polygon2D has no form for: those that retrace a cutline, or touch or cross themselves, and the
@@ -238,7 +297,9 @@ def with_holes(x0: int, y0: int, x1: int, y1: int, *holes: Tuple[int, ...]) -> k
 #       an edge of a hole in a line, through a point, to the corner of another hole or of the outer ring: a part with
 #       that point, which KLayout leaves out of the polygons of its operations (e.g. complex_op), lets a gap between
 #       the parts narrower than a grid unit fill. And where other holes lie across each edge between the points of
-#       two touching holes
+#       two touching holes. Also where a hole touches another, in one ring, at a point where the ring continues an
+#       edge in a line on the other side, which KLayout's merge leaves out, and where the merge gives parts, one with
+#       a corner on an edge of the other, which it then merges with the gap between them, narrower than a grid unit
 @pytest.mark.parametrize('source,pieces,added', [
     (kdb.Polygon(kdb.Box(0, 0, 10, 20)), 1, set()),
     (kdb.Polygon(kdb.Box(0, 0, 0, 20)), 0, set()),
@@ -265,6 +326,10 @@ def with_holes(x0: int, y0: int, x1: int, y1: int, *holes: Tuple[int, ...]) -> k
     (with_holes(-7, -7, 7, 7, (0, 7, -4, 1, -3, 2), (-6, -1, -5, -6, 0, -7)), None, set()),
     (with_holes(-100, -100, 100, 100, (0, 0, -50, -10, -50, 10), (0, 0, 50, 10, 50, -10), (-2, 8, 2, 8, 2, 12, -2, 12),
                 (-2, -12, 2, -12, 2, -8, -2, -8)), None, set()),
+    (with_holes(-10, -10, 80, 80, (40, 30, 50, 30, 40, 40), (30, 40, 40, 40, 30, 50), cutlines=False), None, set()),
+    (with_holes(-10, -10, 80, 80, (40, 30, 50, 30, 40, 40), (30, 40, 40, 40, 30, 50), (40, 50, 50, 60, 40, 60),
+                (50, 60, 60, 60, 60, 70), cutlines=False), None, set()),
+    (with_holes(0, 0, 4, 4, (0, 1, 2, 2, 1, 2), (2, 2, 4, 3, 2, 3), cutlines=False), None, set()),
 ], ids=['box', 'box without area', 'polygon without area', 'cutline to a hole', 'parts touching at a corner',
         'crossing edges', 'hole along the outer ring', 'hole touching the outer ring at a corner',
         'hole touching an edge of the outer ring', 'diagonal hole touching an edge of the outer ring',
@@ -273,7 +338,8 @@ def with_holes(x0: int, y0: int, x1: int, y1: int, *holes: Tuple[int, ...]) -> k
         'oblique holes touching at a corner', 'touching hole next to another', 'three holes meeting at a point',
         'division along an edge of a hole', 'division along an edge of a hole to another',
         'division along an edge of a hole to a corner of the outer ring', 'division along an edge of a hole, turned',
-        'touching holes between two others'])
+        'touching holes between two others', 'hole touching another where it continues an edge in a line',
+        'holes touching others where they continue an edge in a line', 'parts with a corner on an edge of another'])
 def test_simple_polygons_have_the_area_and_points_of_their_polygon(source: kdb.Polygon, pieces: Optional[int],
                                                                    added: Set[Tuple[int, int]]):
     """
@@ -286,36 +352,42 @@ def test_simple_polygons_have_the_area_and_points_of_their_polygon(source: kdb.P
 
     result = simple_polygons(source)
 
-    # NOTE: the sum of their exact areas, as the union of overlapping polygons can be that of the source, the exact
-    #       area of their union, as polygons that leave a gap and overlap elsewhere can have the sum of the source, and
-    #       the area of an XOR, as one with nothing is the other region as it is, also a polygon of no area
-    area2 = sum(polygon.area2() for polygon in kdb.Region(source).merged().each())
-    assert sum(polygon.area2() for polygon in result) == area2
-    assert sum(polygon.area2() for polygon in kdb.Region(result).merged().each()) == area2
-    assert (kdb.Region(result) ^ kdb.Region(source)).area() == 0
+    assert division_problems(source, result) == []
     if pieces is not None:
         assert len(result) == pieces
     else:
         assert len(result) > 1
     assert set().union(*map(points, result)) - points(source) == added
-    for polygon in result:
-        problems = ring_problems([(point.x, point.y) for point in polygon.each_point_hull()],
-                                 [[(point.x, point.y) for point in polygon.each_point_hole(hole)]
-                                  for hole in range(polygon.holes())])
-        assert not problems, f'{polygon}: {problems}'
-        # NOTE: no point on the line through its neighbors, which KLayout would leave out
-        assert kdb.Polygon(list(polygon.each_point_hull())).num_points_hull() == polygon.num_points_hull()
 
 
-# NOTE: oblique holes that touch the outer ring, one narrower than a grid unit, which a division can fill, and holes
-#       that touch each other between two others, which lie across each edge between their points
+# NOTE: in cells of 2 and 3 grid units, most points of a hole touch another hole or the outer ring, at points and
+#       within edges, where KLayout leaves out the point of a ring that continues an edge in a line. In larger cells,
+#       oblique holes have acute angles, and leave gaps narrower than a grid unit between each other
+@pytest.mark.parametrize('cell,count', [(2, 200), (3, 200), (6, 100), (13, 50)])
+def test_simple_polygons_have_the_area_of_generated_polygons(cell: int, count: int):
+    failures = []
+    for source in generated_polygons(cell, count):
+        try:
+            problems = division_problems(source, simple_polygons(source))
+        except LVSDBError as error:
+            problems = [str(error)]
+        if problems:
+            failures.append(f'{source}: {problems}')
+    assert failures == [], f'{len(failures)} failures, e.g.\n' + '\n'.join(failures[:5])
+
+
+# NOTE: oblique holes that touch the outer ring, one narrower than a grid unit, which a division can fill, holes
+#       that touch each other between two others, which lie across each edge between their points, and holes that
+#       touch others where they continue an edge in a line
 @pytest.mark.parametrize('a', [
     with_holes(-7, -7, 7, 7, (0, -7, 4, -1, 3, -2), (6, 1, 5, 6, 0, 7)),
     with_holes(-7, -7, 7, 7, (0, 7, -4, 1, -3, 2), (-6, -1, -5, -6, 0, -7)),
     with_holes(-100, -100, 100, 100, (0, 0, -50, -10, -50, 10), (0, 0, 50, 10, 50, -10), (-2, 8, 2, 8, 2, 12, -2, 12),
                (-2, -12, 2, -12, 2, -8, -2, -8)),
+    with_holes(-10, -10, 80, 80, (40, 30, 50, 30, 40, 40), (30, 40, 40, 40, 30, 50), (40, 50, 50, 60, 40, 60),
+               (50, 60, 60, 60, 60, 70), cutlines=False),
 ], ids=['oblique holes touching the outer ring', 'oblique holes touching the outer ring, turned',
-        'touching holes between two others'])
+        'touching holes between two others', 'holes touching others where they continue an edge in a line'])
 def test_polygon_divided_where_its_holes_touch_keeps_its_overlap_capacitances(tmp_path: Path, a: kdb.Polygon):
     # NOTE: the overlap capacitances, of the area of A to B and of the area of B beyond A to the substrate (where A is
     #       a shield), against those of the areas. Those of A to the substrate are of its parts, by area in whole

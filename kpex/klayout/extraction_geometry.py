@@ -28,6 +28,7 @@ and the layer regions that the capacitance extraction of the 2.5D engine takes f
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 from functools import cached_property, cmp_to_key
 import hashlib
@@ -179,23 +180,69 @@ def simple_polygons(polygon: kdb.Polygon) -> List[kdb.Polygon]:
     pieces = []
     # NOTE: with min_coherence, parts of the polygon that touch at a point become polygons of their own. A hole
     #       that touches the outer ring, or another hole, at a point becomes one ring with it, which passes the point
-    #       twice: such a polygon is divided by its own points, without the operations of KLayout
-    for merged in kdb.Region(polygon).merged(True, 0).each():
-        rings = [[(point.x, point.y) for point in merged.each_point_hull()],
-                 *([(point.x, point.y) for point in merged.each_point_hole(hole)] for hole in range(merged.holes()))]
-        if len(set().union(*rings)) == sum(map(len, rings)):
-            pieces.append(merged)
+    #       twice. KLayout leaves out a point on the line through its neighbors, so that a ring passes such a point
+    #       once, or a polygon has a point of another on an edge, where their merge can fill a gap narrower than a
+    #       grid unit (see exact_polygon). With their edges divided at these points, such polygons are divided by
+    #       their own points, without the operations of KLayout
+    merged = list(kdb.Region(polygon).merged(True, 0).each())
+    polygons = [[[(point.x, point.y) for point in part.each_point_hull()],
+                 *([(point.x, point.y) for point in part.each_point_hole(hole)] for hole in range(part.holes()))]
+                for part in merged]
+    for merged_polygon, original, rings in zip(merged, polygons, _split(polygons)):
+        if sum(map(len, rings)) == sum(map(len, original)) and len(set().union(*rings)) == sum(map(len, rings)):
+            pieces.append(merged_polygon)
             continue
         parts = _divided(rings)
         # NOTE: exact by construction, checked as polygons like these are rare: where the edges of the parts, less
         #       those between two of them, are those of the polygon, the parts cover it once, without gaps
         if _boundary(parts) != _boundary([rings]) or \
                 any(len(set().union(*part)) < sum(map(len, part)) for part in parts):
-            raise LVSDBError(f'Dividing the polygon in {merged.bbox()} where its rings touch would change its area')
+            raise LVSDBError(f'Dividing the polygon in {merged_polygon.bbox()} where its rings touch would change '
+                             f'its area')
         pieces.extend(exact_polygon([kdb.Point(*point) for point in part[0]],
                                     ([kdb.Point(*point) for point in hole] for hole in part[1:]))
                       for part in parts)
     return pieces
+
+
+def _split(polygons: List[Rings]) -> List[Rings]:
+    """
+    :return: the rings of the polygons, with each edge divided at the points of the polygons that lie within it
+    """
+    by_x = sorted({point for rings in polygons for ring in rings for point in ring})
+    by_y = sorted((y, x) for x, y in by_x)
+    split = []
+    for rings in polygons:
+        split.append([])
+        for ring in rings:
+            points: List[GridPoint] = []
+            for start, end in zip(ring, ring[1:] + ring[:1]):
+                points.append(start)
+                points.extend(_within(start, end, by_x, by_y))
+            split[-1].append(points)
+    return split
+
+
+def _within(start: GridPoint, end: GridPoint, by_x: List[GridPoint], by_y: List[GridPoint]) -> List[GridPoint]:
+    """
+    :param by_x: points, sorted by x, then y
+    :param by_y: the same points as (y, x), sorted
+    :return: the points that lie within the edge from the start to the end, from the start
+    """
+    (left, right), (bottom, top) = sorted((start[0], end[0])), sorted((start[1], end[1]))
+    # NOTE: those from the lower left to the upper right corner of the edge's bounds in one order, of which there
+    #       are fewer: all on an edge along an axis, and among them those on an oblique edge
+    x_range = bisect_left(by_x, (left, bottom)), bisect_right(by_x, (right, top))
+    y_range = bisect_left(by_y, (bottom, left)), bisect_right(by_y, (top, right))
+    if x_range[1] - x_range[0] <= y_range[1] - y_range[0]:
+        candidates = by_x[x_range[0]:x_range[1]]
+    else:
+        candidates = [(x, y) for y, x in by_y[y_range[0]:y_range[1]]]
+    direction = _offset(start, end)
+    length = _dot(direction, direction)
+    within = [point for point in candidates
+              if _cross(direction, _offset(start, point)) == 0 and 0 < _dot(direction, _offset(start, point)) < length]
+    return sorted(within, key=lambda point: _dot(direction, _offset(start, point)))
 
 
 def _divided(rings: Rings) -> List[Rings]:
@@ -205,7 +252,8 @@ def _divided(rings: Rings) -> List[Rings]:
     sees within that angle. The rest can pass other points twice, or have a point on the line through its
     neighbors (see _fan_corner), where it is divided the same way. As each fan takes area, this ends.
 
-    :param rings: of a merged polygon, as KLayout orients them: the polygon lies to the right of their edges
+    :param rings: of a merged polygon, as KLayout orients them: the polygon lies to the right of their edges, which
+                  have no point of the rings within them
     :return: the rings of the parts of the polygon, the outer ring first, which pass each point once, and have no
              point on the line through its neighbors
     """
