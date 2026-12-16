@@ -32,7 +32,9 @@ from uuid import uuid4
 import allure
 import pytest
 
-from kpex.common.path_validation import output_alias_problems, same_file, validate_files, write_destination
+from kpex.common.path_validation import (
+    directory_destination, output_alias_problems, same_file, validate_files, write_destination
+)
 from tests.common.file_system import file_system_identifies
 
 
@@ -95,6 +97,33 @@ class TestFileValidation:
         path.write_bytes(b'result')
         assert destination.is_file() and destination.read_bytes() == b'result'
         assert write_destination(link) == link.parent.resolve() / 'link'
+
+    # NOTE: the directory that the OS creates by the spelling, before it does: also through a symbolic link
+    #       followed by '..', which POSIX follows first and Windows drops, and below directories that don't exist
+    #       yet. No directory for an empty spelling, a file, or a file followed by '..', which os.path.realpath
+    #       takes for its directory, but POSIX finds none (#811)
+    @pytest.mark.parametrize('spelling', ['out', 'new/sub', 'new/../out', 'link/../out', 'link/sub', 'dir/..',
+                                          '', 'file', 'file/sub', 'file/../out'])
+    def test_directory_destination_is_where_the_os_creates_it(self, tmp_path: Path,
+                                                              monkeypatch: pytest.MonkeyPatch, spelling: str):
+        (tmp_path / 'dir' / 'child').mkdir(parents=True)
+        (tmp_path / 'link').symlink_to(tmp_path / 'dir' / 'child', target_is_directory=True)
+        (tmp_path / 'file').touch()
+        monkeypatch.chdir(tmp_path)
+        try:
+            destination = directory_destination(spelling)
+        except ValueError as exc:
+            problem = exc
+        else:
+            problem = None
+        try:
+            os.makedirs(spelling, exist_ok=True)
+        except OSError:
+            assert problem is not None, destination
+        else:
+            assert problem is None, problem
+            assert destination.is_absolute() and destination.samefile(spelling)
+            assert destination == destination.resolve()
 
     def test_output_on_root_that_is_not_available_is_a_problem(self, tmp_path: Path):
         # NOTE: as a drive that is not available on Windows, which is its own parent: the search for an existing

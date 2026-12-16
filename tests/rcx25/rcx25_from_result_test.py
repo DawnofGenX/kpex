@@ -493,6 +493,30 @@ def test_out_dir_through_symbolic_link_and_parent_reference_gets_cached_lvs_data
     assert again.code == 0, again.output
 
 
+@pytest.mark.parametrize('out_dir', ['', 'work/../out'], ids=['empty', 'parent-of-file'])
+def test_invalid_out_dir_keeps_result_of_earlier_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                     out_dir: str):
+    # NOTE: neither names a directory, but os.path.realpath takes them for the working directory and `out`, where a
+    #       retry removed the result and the snapshot of an earlier run in the other encoding (#811)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / 'work').touch()
+    if out_dir and os.path.isdir(os.path.join('work', '..')):
+        pytest.skip('the OS drops `work/..` before it looks up `work`, as Windows does')
+    earlier = extract(Path(os.path.normpath(out_dir or os.curdir)), NFET, '--mode', 'RC', '--pex-result-format', 'json')
+    assert earlier.code == 0, earlier.output
+    snapshot = earlier.result_path.parent / read_pex_result(earlier.result_path).inputs.connectivity_snapshot.path
+    saved = earlier.result_path.read_bytes(), snapshot.read_bytes()
+
+    cli = KpexCLI()
+    code, output = run_cli(cli.main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'RC',
+                                      '--lvsdb', NFET.lvsdb_path, '--out-dir', out_dir])
+    assert code == ExitCode.USAGE, output
+    assert f'--out-dir {out_dir!r}:' in ' '.join(output.split()), output
+    assert (earlier.result_path.read_bytes(), snapshot.read_bytes()) == saved
+    again = extract_again(tmp_path / 'again', NFET, earlier.result_path, '--mode', 'RC')
+    assert again.code == 0, again.output
+
+
 def extract_with_its_lvs(out_dir: Path, *arguments: str) -> Run:
     """
     Extracts NFET in the GDS mode, whose result refers to the LVS database that the LVS of its run wrote,

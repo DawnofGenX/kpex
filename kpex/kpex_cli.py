@@ -62,7 +62,7 @@ from .common.artifacts import (
 from .common.connectivity_snapshot import read_connectivity_snapshot, write_connectivity_snapshot
 from .common.pex_result import input_artifacts, read_pex_result, remove_pex_result, write_pex_result
 from .common.path_validation import (
-    FileValidationResult, output_alias_problems, same_file, validate_files, write_destination
+    FileValidationResult, directory_destination, output_alias_problems, same_file, validate_files, write_destination
 )
 from .env import EnvVar, Env
 from .extraction_engine import ExtractionEngine
@@ -818,9 +818,12 @@ class KpexCLI:
         if args.command == 'calibrate':
             return args
         if hasattr(args, 'output_dir_base_path'):
-            # NOTE: as the OS finds it, following a symbolic link before '..', unlike os.path.abspath, so that the
-            #       logs, the run directory and its artifacts derive from the directory that is written (#811)
-            args.output_dir_base_path = os.path.realpath(args.output_dir_base_path)
+            # NOTE: so that the logs, the run directory and its artifacts derive from the directory that is written
+            try:
+                args.output_dir_base_path = str(directory_destination(args.output_dir_base_path))
+            except ValueError as exc:
+                parser = parser_extract if args.command == 'extract' else parser_pex25d
+                parser.error(f'--out-dir {args.output_dir_base_path!r}: {exc}')
         args.device_capacitance_references = None
         if args.command == 'extract':
             if args.coupling_policy is not None or args.pex_mode == PEXMode.C:
