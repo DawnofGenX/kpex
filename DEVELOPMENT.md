@@ -863,7 +863,9 @@ It has, flat, with integer coordinates in database units:
 Each ring is simple, and each hole lies strictly inside its outer ring, touching no other ring, unlike the
 cutlines to holes that layouts have. The exporter merges each polygon to that form on its own, which keeps
 how the frontend divides the area of a net. Where a hole touches another ring at a point, it divides the
-polygon further, along edges between its points, so that each part keeps its exact area.
+polygon further, along edges between its points, so that the parts have exactly its area. Where it can, it
+takes edges that continue none of its edges in a line, as KLayout leaves such points out of the polygons
+of its operations, where a gap narrower than a grid unit between the parts can then fill.
 
 The geometry has no technology data: which LVS layers the extraction takes, how those of one drawing
 layer combine and whether they mark the plates of capacitor devices, the technology decides as the
@@ -880,8 +882,8 @@ extraction reads them.
 - a ring of fewer than 3 points, or one that passes a point twice
 
 It checks polygons only as far as takes time linear in their points: not whether edges cross.
-KLayout normalizes them as the extraction reads them, which rejects coordinates beyond the 32 bits
-of KLayout.
+The extraction reads them into KLayout with their points as they are, and rejects coordinates beyond
+the 32 bits of KLayout.
 The extraction rejects a geometry that its reader would reject, and writes none.
 
 ### Top-level port order

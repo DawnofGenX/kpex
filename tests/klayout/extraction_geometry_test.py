@@ -52,7 +52,9 @@ from tests.common.connectivity_snapshot_test import snapshot as mosfet_snapshot
 from tests.common.extraction_geometry_test import SNAPSHOT_SHA256, polygon, ring, set_bounds
 from tests.common.extraction_geometry_test import geometry as mosfet_geometry
 from tests.common.lvsdb_fixtures import lvsdb_fixture_path
+from tests.common.numeric_assertions import approx
 from tests.common.pdk_test_config import PDKName, PDKTestConfig
+from tests.common.plate_displacement import two_plates_extraction
 
 pytestmark = [allure.parent_suite('Unit Tests'), allure.tag('2.5D', 'Extraction geometry')]
 
@@ -230,7 +232,10 @@ def with_holes(x0: int, y0: int, x1: int, y1: int, *holes: Tuple[int, ...]) -> k
 #       also an area of none. Where a hole touches another ring at a point, the polygon is divided along edges
 #       between its points: with oblique edges, at acute angles, and where a part next to the point has corners of
 #       another hole, or three holes meet, which any division by other points (e.g. a triangulation that adds
-#       points to edges, whose coordinates are rounded to the grid) would change the area of
+#       points to edges, whose coordinates are rounded to the grid) would change the area of. Also where the
+#       shortest edge of a division continues an edge of a hole in a line, through a point, to the corner of another
+#       hole or of the outer ring: a part with that point, which KLayout leaves out of the polygons of its operations
+#       (e.g. complex_op), lets a gap between the parts narrower than a grid unit fill
 @pytest.mark.parametrize('source,pieces,added', [
     (kdb.Polygon(kdb.Box(0, 0, 10, 20)), 1, set()),
     (kdb.Polygon(kdb.Box(0, 0, 0, 20)), 0, set()),
@@ -251,12 +256,17 @@ def with_holes(x0: int, y0: int, x1: int, y1: int, *holes: Tuple[int, ...]) -> k
     (with_holes(0, 0, 100, 100, (50, 0, 60, 30, 40, 30), (70, 5, 80, 5, 75, 10)), None, set()),
     (with_holes(0, 0, 100, 100, (50, 50, 90, 50, 70, 70), (50, 50, 30, 70, 10, 50), (50, 50, 40, 10, 60, 10)), None,
      set()),
+    (with_holes(-7, -7, 7, 7, (0, -7, 4, -1, 3, -2), (6, 1, 5, 6, 0, 7)), None, set()),
+    (with_holes(-16, -16, 16, 16, (0, -16, 10, -1, 9, -2), (12, 1, 6, 10, 0, 16)), None, set()),
+    (with_holes(-20, -20, 20, 20, (0, -20, 19, -19, 18, -18), (13, 7, 0, 20, 5, 13)), None, set()),
 ], ids=['box', 'box without area', 'polygon without area', 'cutline to a hole', 'parts touching at a corner',
         'crossing edges', 'hole along the outer ring', 'hole touching the outer ring at a corner',
         'hole touching an edge of the outer ring', 'diagonal hole touching an edge of the outer ring',
         'holes touching at a corner', 'hole touching an edge of another', 'holes along each other',
         'oblique hole touching an edge of the outer ring', 'acute hole touching an edge of the outer ring',
-        'oblique holes touching at a corner', 'touching hole next to another', 'three holes meeting at a point'])
+        'oblique holes touching at a corner', 'touching hole next to another', 'three holes meeting at a point',
+        'division along an edge of a hole', 'division along an edge of a hole to another',
+        'division along an edge of a hole to a corner of the outer ring'])
 def test_simple_polygons_have_the_area_and_points_of_their_polygon(source: kdb.Polygon, pieces: Optional[int],
                                                                    added: Set[Tuple[int, int]]):
     """
@@ -269,10 +279,12 @@ def test_simple_polygons_have_the_area_and_points_of_their_polygon(source: kdb.P
 
     result = simple_polygons(source)
 
-    # NOTE: the sum of their exact areas, as the union of overlapping polygons can be that of the source, and by the
-    #       area of an XOR, as one with nothing is the other region as it is, also a polygon of no area
-    assert sum(polygon.area2() for polygon in result) == \
-        sum(polygon.area2() for polygon in kdb.Region(source).merged().each())
+    # NOTE: the sum of their exact areas, as the union of overlapping polygons can be that of the source, the exact
+    #       area of their union, as polygons that leave a gap and overlap elsewhere can have the sum of the source, and
+    #       the area of an XOR, as one with nothing is the other region as it is, also a polygon of no area
+    area2 = sum(polygon.area2() for polygon in kdb.Region(source).merged().each())
+    assert sum(polygon.area2() for polygon in result) == area2
+    assert sum(polygon.area2() for polygon in kdb.Region(result).merged().each()) == area2
     assert (kdb.Region(result) ^ kdb.Region(source)).area() == 0
     if pieces is not None:
         assert len(result) == pieces
@@ -284,6 +296,30 @@ def test_simple_polygons_have_the_area_and_points_of_their_polygon(source: kdb.P
                                  [[(point.x, point.y) for point in polygon.each_point_hole(hole)]
                                   for hole in range(polygon.holes())])
         assert not problems, f'{polygon}: {problems}'
+        # NOTE: no point on the line through its neighbors, which KLayout would leave out
+        assert kdb.Polygon(list(polygon.each_point_hull())).num_points_hull() == polygon.num_points_hull()
+
+
+def test_polygon_divided_where_its_holes_touch_keeps_its_overlap_capacitances(tmp_path: Path):
+    # NOTE: oblique holes that touch the outer ring, one narrower than a grid unit, which a division can fill: the
+    #       overlap capacitances, of the area of A to B and of the area of B beyond A to the substrate (where A is
+    #       a shield), against those of the areas. Those of A to the substrate are of its parts, by area in whole
+    #       square grid units each
+    tech = tech_info(PDKName.SKY130A)
+    a = with_holes(-7, -7, 7, 7, (0, -7, 4, -1, 3, -2), (6, 1, 5, 6, 0, 7))
+    b = kdb.Polygon(kdb.Box(-7, -7, 7, 7))
+    results, substrate = two_plates_extraction(tech, (a, b), (kdb.Point(-5, 5), kdb.Point(0, 0)),
+                                               tmp_path / 'report.rdb', scale_ratio_to_fit_halo=False)
+
+    cell_results, = results.cell_extraction_results.values()
+    overlap_ff = defaultdict(float)
+    for key, caps in cell_results.overlap_table.items():
+        overlap_ff[key.net_top, key.net_bot] += sum(cap.cap_value for cap in caps)
+    ff = 0.001 ** 2 / 2 / 1000  # NOTE: of twice the area in square grid units, with capacitances per µm² in aF
+    below_met2 = tech.overlap_cap_by_layer_names['met2']
+    assert overlap_ff['B', 'A'] == approx(a.area2() * ff * below_met2['met1'].capacitance)
+    assert overlap_ff['B', substrate] == approx((b.area2() - a.area2()) * ff *
+                                                below_met2[tech.internal_substrate_layer_name].capacitance)
 
 
 def with_shapes(*polygons) -> ExtractionGeometry:
@@ -313,6 +349,21 @@ def test_island_in_a_hole_stays_apart_from_its_polygon():
     assert sorted(polygon.holes() for polygon in merged.each()) == [0, 1]
     assert merged.area() == 100 * 100 - 60 * 60 + 20 * 20
     assert {shape.property('net') for shape in shapes.each()} == {'S'}
+
+
+def test_polygons_keep_their_points_on_a_line():
+    # NOTE: parts of a polygon with an oblique hole, narrower than a grid unit, which touches its outer ring: a point
+    #       of the hole is on the line through its neighbors in one part, and a corner of the other. Without it, it is
+    #       on an edge of the one, and the merge fills the hole
+    parts = [polygon(-7, -7, -7, 7, 0, 7, 6, 1, 4, -1, 3, -2, 0, -7), polygon(0, -7, 4, -1, 6, 1, 5, 6, 7, 7, 7, -7),
+             polygon(5, 6, 0, 7, 7, 7)]
+    tech = tech_info(PDKName.SKY130A)
+    regions = ExtractionGeometryRegions(with_shapes(*parts), mosfet_snapshot(), tech)
+
+    shapes = regions.shapes_of_layer(tech.gds_pair_for_computed_layer_name['met1_con'])
+
+    assert sorted(polygon.num_points_hull() for polygon in shapes.each()) == [3, 6, 7]
+    assert sum(polygon.area2() for polygon in shapes.merged().each()) == 14 * 14 * 2 - 2 - 24
 
 
 # NOTE: KLayout's coordinates are 32-bit integers, those of the geometry 64-bit: a point beyond would wrap around
