@@ -46,6 +46,9 @@ from typing import *
 
 if TYPE_CHECKING:
     from packaging.version import Version
+    from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
+    from kpex_protobuf.kpex.layout.extraction_geometry_pb2 import ExtractionGeometry
+    from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
     from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import MaxwellCapacitanceMatrix
     from kpex_protobuf.kpex.result.pex_result_pb2 import ExtractionInputs, PEXResult, RCX25ExtractionSettings
     from .fastercap.fastercap_runner import FasterCapRunResult
@@ -60,6 +63,7 @@ from .common.artifacts import (
     ArtifactError, ProtobufEncoding, artifact_path, artifact_reference, sha256_file, verify_artifacts,
 )
 from .common.connectivity_snapshot import read_connectivity_snapshot, write_connectivity_snapshot
+from .common.extraction_geometry import write_extraction_geometry
 from .common.pex_result import input_artifacts, read_pex_result, remove_pex_result, write_pex_result
 from .common.path_validation import (
     FileValidationResult, create_directory, output_alias_problems, same_file, validate_files, write_destination
@@ -72,6 +76,7 @@ from .fastercap.fastercap_runner import run_fastercap
 from .fastcap.fastcap_runner import run_fastcap, fastcap_parse_capacitance_matrix
 from .fastcap.output_interpreter import FastCapOutputInterpreter
 from .klayout.connectivity_snapshot import ConnectivityNetlist, connectivity_netlist, export_connectivity_snapshot
+from .klayout.extraction_geometry import ExtractionGeometryRegions, export_extraction_geometry
 from .klayout.lvs_cache import LVSCacheEntry, LVSInputFingerprint, file_fingerprint, lvs_input_fingerprint
 from .klayout.lvs_runner import LVSError, LVSRunner
 from .klayout.lvsdb_extractor import KLayoutExtractionContext, KLayoutExtractedLayerInfo, LVSDBError, PORT_LABEL_MODES
@@ -1787,7 +1792,11 @@ class KpexCLI:
         """
         removed_device_ids = set(exclusions.removed_device_blocks) if exclusions is not None else set()
         self.check_coupling_policy(args, pex_context.top_circuit, tech_info, removed_device_ids)
-        connectivity = self.save_connectivity_snapshot(args, pex_context)
+        snapshot, snapshot_reference = self.save_connectivity_snapshot(args, pex_context)
+        connectivity = connectivity_netlist(snapshot)
+        # NOTE: the capacitance extraction takes the shapes as saved
+        geometry = ExtractionGeometryRegions(
+            self.save_extraction_geometry(args, pex_context, snapshot, snapshot_reference.sha256), snapshot, tech_info)
 
         # TODO: make this separatly configurable
         #       for now we use 0
@@ -1814,6 +1823,8 @@ class KpexCLI:
                 references, pex_context, args.layout.cell(args.effective_cell_name))
 
         extractor = RCX25Extractor(pex_context=pex_context,
+                                   geometry=geometry,
+                                   connectivity=connectivity,
                                    pex_mode=args.pex_mode,
                                    delaunay_amax=args.rcx25d_delaunay_amax,
                                    delaunay_b=args.rcx25d_delaunay_b,
@@ -1906,13 +1917,21 @@ class KpexCLI:
         """
         return cls.kpex_2_5d_output_path(args, 'connectivity')
 
+    @classmethod
+    def extraction_geometry_stem(cls, args: argparse.Namespace) -> str:
+        """
+        :return: the path of the extraction geometry of the 2.5D engine, without the suffix of its encoding
+        """
+        return cls.kpex_2_5d_output_path(args, 'geometry')
+
     def save_connectivity_snapshot(self,
                                    args: argparse.Namespace,
-                                   pex_context: KLayoutExtractionContext) -> ConnectivityNetlist:
+                                   pex_context: KLayoutExtractionContext
+                                   ) -> Tuple[ConnectivitySnapshot, ArtifactReference]:
         """
         Saves the circuit of the extraction, which its result refers to (see save_kpex_2_5d_result)
 
-        :return: the netlist of the snapshot as saved, which the netlists derive from
+        :return: the snapshot as saved, whose netlist the netlists derive from, and the reference to it
         """
         snapshot = export_connectivity_snapshot(netlist=pex_context.lvsdb.netlist(),
                                                 top_cell_name=pex_context.annotated_top_cell.name,
@@ -1926,7 +1945,26 @@ class KpexCLI:
         info(f"Wrote connectivity snapshot to: {path}")
         self.run_result.add_file(FileKind.CONNECTIVITY_SNAPSHOT, str(path), engine=ExtractionEngine.K25D)
         args.rcx25_inputs.connectivity_snapshot.CopyFrom(reference)
-        return connectivity_netlist(snapshot)
+        return snapshot, reference
+
+    def save_extraction_geometry(self,
+                                 args: argparse.Namespace,
+                                 pex_context: KLayoutExtractionContext,
+                                 snapshot: ConnectivitySnapshot,
+                                 snapshot_sha256: str) -> ExtractionGeometry:
+        """
+        Saves the shapes of the circuit of the extraction, which its result refers to (see save_kpex_2_5d_result)
+
+        :param snapshot: as saved (see save_connectivity_snapshot), with the digest of its bytes
+        :return: the geometry as saved
+        """
+        geometry = export_extraction_geometry(pex_context, snapshot, snapshot_sha256, __version__)
+        path = Path(self.extraction_geometry_stem(args) + args.pex_result_format.suffix)
+        reference = write_extraction_geometry(path, self.run_directory(args), geometry, snapshot, snapshot_sha256)
+        info(f"Wrote extraction geometry to: {path}")
+        self.run_result.add_file(FileKind.EXTRACTION_GEOMETRY, str(path), engine=ExtractionEngine.K25D)
+        args.rcx25_inputs.extraction_geometry.CopyFrom(reference)
+        return geometry
 
     @staticmethod
     def fastercap_result_stem(args: argparse.Namespace) -> str:
@@ -2032,6 +2070,8 @@ class KpexCLI:
             files.append((f'the 2.5D extraction result {path} of the run', Path(path)))
             path = cls.connectivity_snapshot_stem(args) + args.pex_result_format.suffix
             files.append((f'the connectivity snapshot {path} of the run', Path(path)))
+            path = cls.extraction_geometry_stem(args) + args.pex_result_format.suffix
+            files.append((f'the extraction geometry {path} of the run', Path(path)))
         if args.run_fastercap:
             path = cls.fastercap_result_stem(args) + args.pex_result_format.suffix
             files.append((f'the FasterCap result {path} of the run', Path(path)))
@@ -2189,6 +2229,9 @@ class KpexCLI:
             if path and sha256_file(Path(path)) != fingerprint.sha256:
                 raise ArtifactError(f"Extraction input '{path}' changed during the run (SHA256 mismatch)")
         verify_artifacts(artifact_dir, [inputs.connectivity_snapshot])
+        # NOTE: the replay of netlists doesn't read the geometry, but keeps a result consistent with what it refers to
+        if inputs.HasField('extraction_geometry'):
+            verify_artifacts(artifact_dir, [inputs.extraction_geometry])
         if inputs.HasField('lvs_database_artifact'):
             verify_artifacts(artifact_dir, [inputs.lvs_database_artifact])
 
@@ -3014,6 +3057,7 @@ class KpexCLI:
             netlist_spice_path = self.kpex_2_5d_output_path(args, 'netlist.spice')
             remove_pex_result(self.kpex_2_5d_result_stem(args))
             remove_pex_result(self.connectivity_snapshot_stem(args))
+            remove_pex_result(self.extraction_geometry_stem(args))
 
             self._rcx25_extraction_results = self.run_kpex_2_5d_engine(  # NOTE: store for test case
                 args=args,

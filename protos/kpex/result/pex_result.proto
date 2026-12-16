@@ -153,6 +153,9 @@ message ExtractionInputs {
     // Written by the extraction run, relative to the result's directory:
     // the circuit whose nets and devices the result refers to (see kpex.connectivity.ConnectivitySnapshot)
     ArtifactReference connectivity_snapshot = 60;
+    // Written by the extraction run, relative to the result's directory:
+    // the shapes of the nets and device terminals of that circuit (see kpex.layout.ExtractionGeometry)
+    ArtifactReference extraction_geometry = 70;
 }
 
 // A saved extraction result, in binary protobuf (.pb) or protobuf JSON (.pb.json).

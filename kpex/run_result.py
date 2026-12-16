@@ -85,6 +85,7 @@ class FileKind(StrEnum):
     PEX25D_SCENE = 'pex25d_scene'  # --out-scene of kpex pex25d
     PEX_RESULT = 'pex_result'  # saved electrical result, e.g. of FasterCap
     CONNECTIVITY_SNAPSHOT = 'connectivity_snapshot'  # saved circuit that a saved result refers to
+    EXTRACTION_GEOMETRY = 'extraction_geometry'  # saved shapes of that circuit
 
 
 NETLIST_KINDS = (FileKind.NETLIST, FileKind.OUT_NETLIST)
