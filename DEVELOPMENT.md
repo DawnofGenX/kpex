@@ -254,6 +254,20 @@ To quickly run a PEX example with the KPEX/2.5D and KPEX/FasterCap engines:
 > The older flat form without a subcommand (`./kpex.sh --pdk sky130A --gds …`) still
 > works and is treated as `kpex extract …`, but it warns and will be removed.
 
+The output options `--out-result`, `--out-netlist`, `--out-file` and `--out-scene` name files of
+their own, `--out-netlist` with `--netlist-format vacask` also the options file beside it. Before
+the run overwrites one, kpex rejects an option that names, also by another path, as a hard link, or
+by a name that the file system doesn't tell apart, e.g. in another case on macOS and Windows, or
+in another Unicode normalization on macOS:
+- a file that the run reads, e.g. `--lvsdb` or `--from-result`
+- another output option
+- a result that the run saves, or its LVS database
+- a file that the result of `--from-result` refers to
+
+It exits with code 2 for the files of the command line, and with 1 for the others, which it knows
+only from the saved result or the run directory. Standard output, `-`, takes one artifact:
+`--out-file -` or `--out-scene -`, not both.
+
 ### Preparing calibration patterns
 
 `kpex calibrate prepare` creates finite 3D test patterns from the same physical stack
@@ -688,6 +702,10 @@ run directory nor the log. JSON in UTF-8, with absolute paths.
 It is written:
 - to `--out-result` once the command line is parsed (a path that can't be written fails the run
   with exit code 2), into the run directory once the arguments are checked
+- but with `--from-result`, whose result names the files that it refers to, or below `--out-dir`,
+  also in a run directory that links to elsewhere, or if `--out-dir` can't be listed to find such
+  links, where it could be a file of the run, to `--out-result` only once the arguments are checked:
+  not if they fail before they name these files, nor if it is one of them
 - at the start of each stage, so that a run killed by the OS (e.g. for its memory) leaves the
   stage it was in, with `exit_code` `null`
 - when the run ends, also if it fails
