@@ -61,7 +61,7 @@ from kpex_protobuf.kpex.r.r_network_pb2 import RNetwork, RNode
 from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
 from kpex_protobuf.kpex.result.pex_result_pb2 import PEXResult, RCX25ExtractionSettings
 from tests.common.cli_runner import run_cli
-from tests.common.file_system import LISTING_CAN_BE_DENIED, without_listing
+from tests.common.file_system import LISTING_CAN_BE_DENIED, directory_the_os_creates, file_tree, without_listing
 from tests.common.klayout_resistor_networks import Resistor, ResistorNetwork
 from tests.common.lvsdb_fixtures import lvsdb_fixture_path
 from tests.common.pdk_test_config import PDKName, PDKTestConfig
@@ -493,26 +493,54 @@ def test_out_dir_through_symbolic_link_and_parent_reference_gets_cached_lvs_data
     assert again.code == 0, again.output
 
 
-@pytest.mark.parametrize('out_dir', ['', 'work/../out'], ids=['empty', 'parent-of-file'])
-def test_invalid_out_dir_keeps_result_of_earlier_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-                                                     out_dir: str):
-    # NOTE: neither names a directory, but os.path.realpath takes them for the working directory and `out`, where a
-    #       retry removed the result and the snapshot of an earlier run in the other encoding (#811)
-    monkeypatch.chdir(tmp_path)
-    (tmp_path / 'work').touch()
-    if out_dir and os.path.isdir(os.path.join('work', '..')):
-        pytest.skip('the OS drops `work/..` before it looks up `work`, as Windows does')
-    earlier = extract(Path(os.path.normpath(out_dir or os.curdir)), NFET, '--mode', 'RC', '--pex-result-format', 'json')
+def spell_out_dir_of_no_directory(root: Path, scenario: str) -> str:
+    """
+    Creates what an --out-dir below the root names no directory by, as POSIX takes it
+
+    :return: that --out-dir, relative to the root
+    """
+    match scenario:
+        case 'empty':
+            return ''
+        case 'parent-of-file':
+            (root / 'work').touch()
+            return 'work/../out'
+        case 'parent-of-link-to-nothing':
+            (root / 'elsewhere').mkdir()
+            (root / 'work').symlink_to(Path('elsewhere', 'removed'), target_is_directory=True)
+            return 'work/../out'
+        case 'parent-of-file-below-missing-directory':
+            (root / 'work').touch()
+            return 'missing/../work/../out'
+    raise NotImplementedError(f'no --out-dir for scenario {scenario!r}')
+
+
+# NOTE: os.path.realpath takes each for a directory: the working directory, `out` or `elsewhere/out`, where a retry
+#       removed the result and the snapshot of an earlier run in the other encoding. That directory stays as it
+#       is, as the run stops before it writes or removes any of its files there (#811)
+@pytest.mark.parametrize('scenario', ['empty', 'parent-of-file', 'parent-of-link-to-nothing',
+                                      'parent-of-file-below-missing-directory'])
+def test_out_dir_that_names_no_directory_keeps_result_of_earlier_run(tmp_path: Path,
+                                                                     monkeypatch: pytest.MonkeyPatch, scenario: str):
+    probe, root = tmp_path / 'probe', tmp_path / 'run'
+    probe.mkdir()
+    out_dir = spell_out_dir_of_no_directory(probe, scenario)
+    if directory_the_os_creates(probe, out_dir) is not None:
+        pytest.skip(f'the OS creates the directory {out_dir}, dropping `..` with the name before it, as Windows does')
+    root.mkdir()
+    spell_out_dir_of_no_directory(root, scenario)
+    monkeypatch.chdir(root)
+    taken_for = Path(os.path.realpath(out_dir))
+    earlier = extract(taken_for, NFET, '--mode', 'RC', '--pex-result-format', 'json')
     assert earlier.code == 0, earlier.output
-    snapshot = earlier.result_path.parent / read_pex_result(earlier.result_path).inputs.connectivity_snapshot.path
-    saved = earlier.result_path.read_bytes(), snapshot.read_bytes()
+    tree = file_tree(taken_for)
 
     cli = KpexCLI()
     code, output = run_cli(cli.main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'RC',
                                       '--lvsdb', NFET.lvsdb_path, '--out-dir', out_dir])
     assert code == ExitCode.USAGE, output
-    assert f'--out-dir {out_dir!r}:' in ' '.join(output.split()), output
-    assert (earlier.result_path.read_bytes(), snapshot.read_bytes()) == saved
+    assert f"--out-dir {out_dir!r}: can't create the directory" in ' '.join(output.split()), output
+    assert file_tree(taken_for) == tree
     again = extract_again(tmp_path / 'again', NFET, earlier.result_path, '--mode', 'RC')
     assert again.code == 0, again.output
 

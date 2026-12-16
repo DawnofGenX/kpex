@@ -68,3 +68,37 @@ def file_system_identifies(directory: Path, first: str, second: str) -> Optional
         return None
     finally:
         probe.unlink()
+
+
+def directory_the_os_creates(root: Path, spelling: str) -> Optional[Path]:
+    """
+    :param root: the directory that the spelling is relative to, which this changes as os.makedirs does
+    :return: the directory in which the OS creates a file by the spelling, once os.makedirs created that directory
+             by it, relative to the root; None if os.makedirs can't create it
+    """
+    probe = f'probe-{os.getpid()}'
+    with contextlib.chdir(root):
+        try:
+            os.makedirs(spelling, exist_ok=True)
+        except OSError:
+            return None
+        with open(os.path.join(spelling, probe), 'x', encoding='utf-8'):
+            pass
+    # NOTE: without following symbolic links, so that it is found where it is
+    found = [Path(directory) for directory, _, files in os.walk(root) if probe in files]
+    assert len(found) == 1, found
+    (found[0] / probe).unlink()
+    return found[0].relative_to(root)
+
+
+def file_tree(root: Path) -> Dict[Path, Optional[bytes]]:
+    """
+    :return: what lies below the root, without following symbolic links, by the path relative to it: the bytes
+             of each file, None for a directory or a symbolic link
+    """
+    tree = {}
+    for directory, directories, files in os.walk(root):
+        for name in (*directories, *files):
+            path = Path(directory, name)
+            tree[path.relative_to(root)] = None if path.is_symlink() or not path.is_file() else path.read_bytes()
+    return tree

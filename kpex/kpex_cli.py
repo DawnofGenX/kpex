@@ -62,7 +62,7 @@ from .common.artifacts import (
 from .common.connectivity_snapshot import read_connectivity_snapshot, write_connectivity_snapshot
 from .common.pex_result import input_artifacts, read_pex_result, remove_pex_result, write_pex_result
 from .common.path_validation import (
-    FileValidationResult, directory_destination, output_alias_problems, same_file, validate_files, write_destination
+    FileValidationResult, create_directory, output_alias_problems, same_file, validate_files, write_destination
 )
 from .env import EnvVar, Env
 from .extraction_engine import ExtractionEngine
@@ -817,13 +817,6 @@ class KpexCLI:
             sys.exit(ExitCode.USAGE)
         if args.command == 'calibrate':
             return args
-        if hasattr(args, 'output_dir_base_path'):
-            # NOTE: so that the logs, the run directory and its artifacts derive from the directory that is written
-            try:
-                args.output_dir_base_path = str(directory_destination(args.output_dir_base_path))
-            except ValueError as exc:
-                parser = parser_extract if args.command == 'extract' else parser_pex25d
-                parser.error(f'--out-dir {args.output_dir_base_path!r}: {exc}')
         args.device_capacitance_references = None
         if args.command == 'extract':
             if args.coupling_policy is not None or args.pex_mode == PEXMode.C:
@@ -2746,7 +2739,14 @@ class KpexCLI:
             if not self.run_result.write(announce=False):
                 sys.exit(ExitCode.USAGE)
 
-            os.makedirs(args.output_dir_base_path, exist_ok=True)
+            # NOTE: by the spelling of --out-dir, before the run writes or removes any of its files, as only the OS
+            #       knows which directory it names, if any. The logs, the run directory and its artifacts derive from
+            #       the directory that it created or found (#811)
+            try:
+                args.output_dir_base_path = str(create_directory(args.output_dir_base_path))
+            except OSError as exc:
+                error(f"--out-dir {args.output_dir_base_path!r}: can't create the directory: {exc}")
+                sys.exit(ExitCode.USAGE)
             try:
                 self.setup_logging(args, stack)
             finally:

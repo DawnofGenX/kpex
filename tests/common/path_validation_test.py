@@ -33,9 +33,9 @@ import allure
 import pytest
 
 from kpex.common.path_validation import (
-    directory_destination, output_alias_problems, same_file, validate_files, write_destination
+    create_directory, output_alias_problems, same_file, validate_files, write_destination
 )
-from tests.common.file_system import file_system_identifies
+from tests.common.file_system import directory_the_os_creates, file_system_identifies, file_tree
 
 
 @allure.parent_suite('Unit Tests')
@@ -98,32 +98,30 @@ class TestFileValidation:
         assert destination.is_file() and destination.read_bytes() == b'result'
         assert write_destination(link) == link.parent.resolve() / 'link'
 
-    # NOTE: the directory that the OS creates by the spelling, before it does: also through a symbolic link
-    #       followed by '..', which POSIX follows first and Windows drops, and below directories that don't exist
-    #       yet. No directory for an empty spelling, a file, or a file followed by '..', which os.path.realpath
-    #       takes for its directory, but POSIX finds none (#811)
-    @pytest.mark.parametrize('spelling', ['out', 'new/sub', 'new/../out', 'link/../out', 'link/sub', 'dir/..',
-                                          '', 'file', 'file/sub', 'file/../out'])
-    def test_directory_destination_is_where_the_os_creates_it(self, tmp_path: Path,
-                                                              monkeypatch: pytest.MonkeyPatch, spelling: str):
-        (tmp_path / 'dir' / 'child').mkdir(parents=True)
-        (tmp_path / 'link').symlink_to(tmp_path / 'dir' / 'child', target_is_directory=True)
-        (tmp_path / 'file').touch()
-        monkeypatch.chdir(tmp_path)
-        try:
-            destination = directory_destination(spelling)
-        except ValueError as exc:
-            problem = exc
+    # NOTE: compared with what os.makedirs and the OS do in a copy of the tree: the directory where a file by the
+    #       spelling goes, or a failure, and the directories that os.makedirs leaves, also where it fails. The
+    #       spellings of #811: a symbolic link followed by '..', which POSIX follows first and Windows drops, an
+    #       empty spelling, and '..' after a file or a symbolic link to nothing, also below a missing directory,
+    #       which os.makedirs creates first, but which POSIX finds no directory for, unlike os.path.realpath
+    @pytest.mark.parametrize('spelling', ['out', 'new/sub', 'new/../out', 'dir', 'dir/..', 'dir/../out',
+                                          'link/../out', 'link/sub', '', 'file', 'file/sub', 'file/../out',
+                                          'dangling/../out', 'missing/../file/../out'])
+    def test_created_directory_is_where_the_os_writes(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                      spelling: str):
+        oracle, tested = tmp_path / 'oracle', tmp_path / 'tested'
+        for root in (oracle, tested):
+            (root / 'dir' / 'child').mkdir(parents=True)
+            (root / 'link').symlink_to(Path('dir', 'child'), target_is_directory=True)
+            (root / 'dangling').symlink_to(Path('dir', 'removed'), target_is_directory=True)
+            (root / 'file').touch()
+        expected = directory_the_os_creates(oracle, spelling)
+        monkeypatch.chdir(tested)
+        if expected is None:
+            with pytest.raises(OSError):
+                create_directory(spelling)
         else:
-            problem = None
-        try:
-            os.makedirs(spelling, exist_ok=True)
-        except OSError:
-            assert problem is not None, destination
-        else:
-            assert problem is None, problem
-            assert destination.is_absolute() and destination.samefile(spelling)
-            assert destination == destination.resolve()
+            assert create_directory(spelling) == Path(os.path.realpath(tested)) / expected
+        assert file_tree(tested) == file_tree(oracle)
 
     def test_output_on_root_that_is_not_available_is_a_problem(self, tmp_path: Path):
         # NOTE: as a drive that is not available on Windows, which is its own parent: the search for an existing

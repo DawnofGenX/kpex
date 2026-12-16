@@ -26,7 +26,6 @@
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
-import stat
 import tempfile
 from typing import *
 import unicodedata
@@ -130,31 +129,17 @@ def write_destination(path: str | Path) -> Path:
     return Path(os.path.realpath(path.parent)) / path.name
 
 
-def directory_destination(path: str) -> Path:
+def create_directory(path: str) -> Path:
     """
-    :param path: of a directory that a run writes into, which it creates if it doesn't exist yet
-    :return: that directory as the OS finds it, following a symbolic link before '..', unlike os.path.abspath,
-             and unlike os.path.realpath, which also takes '..' after a file, where the OS finds none (#811)
-    :raise ValueError: for an empty path, or if the nearest of it and the paths above it that exists is no
-                       directory or can't be looked up, so that the directory can't be created
+    Creates a directory that a run writes into, if it doesn't exist yet, by the path as given, as the OS takes it
+
+    :return: the directory, resolved only once the OS created or found it: os.path.realpath takes '..' after
+             a component that is no directory, e.g. a file or a symbolic link to nothing, for a step back, where
+             the OS finds none, and os.path.abspath even after a symbolic link, which the OS follows first (#811)
+    :raise OSError: if the OS can't create it, e.g. for an empty path
     """
-    if not path:
-        raise ValueError('needs a nonempty path')
-    nearest = path
-    while True:
-        try:
-            mode = os.stat(nearest).st_mode
-            break
-        except (FileNotFoundError, NotADirectoryError):
-            parent = os.path.dirname(nearest) or os.curdir
-            if parent == nearest:
-                raise ValueError(f'{nearest} is not available')
-            nearest = parent
-        except OSError as exc:
-            raise ValueError(f"{nearest} can't be looked up: {exc.strerror}") from exc
-    if not stat.S_ISDIR(mode):
-        raise ValueError(f'{nearest} is no directory')
-    return Path(os.path.realpath(path))
+    os.makedirs(path, exist_ok=True)
+    return Path(os.path.realpath(path, strict=True))
 
 
 def _unavailable_root(path: Path) -> Optional[Path]:
