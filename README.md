@@ -353,16 +353,16 @@ kpex extract --pdk sky130A --2.5D --mode RC --gds inv.gds --schematic inv.spice 
 - Give the inputs, technology and extraction options of the extraction: `--gds`, `--lvsdb`, `--schematic`,
   `--corner`, `--tech-catalog`, `--mode`, `--blackbox`, `--halo`, `--scale`, `--port-labels`, `--diel`
   and the exclusion options. A difference is an error that lists each saved and given value,
-  before the layout or the LVS database is read
+  before the layout is read
 - The netlist options may differ, e.g. `--netlist-format`, `--coupling`, `--reduce`, `--check`
   and `--out-netlist`
 - Choose output paths distinct from the saved result, including when using links to the same file.
 - KPEX fingerprints the layout, schematic and LVS database before reading them. It checks them again
   before saving the extraction or writing replayed netlists, and reports an error if an input changed.
-- A result of an extraction without `--lvsdb` reads the LVS database that its LVS wrote next to it,
-  instead of running LVS: keep it there
-- The LVS netlist is prepared again. A result of nets or device terminals that it lacks, e.g. after
-  an update of kpex that names nets otherwise, is stale: extract again
+- The netlists derive from the connectivity snapshot that the extraction saved next to the result,
+  `<cell>_k25d_pex_connectivity.pb` (or `.pb.json`): the circuit as prepared from the LVS database,
+  which is neither read nor prepared again. Keep it next to the result, like the LVS database
+  of an extraction without `--lvsdb`, whose SHA256 is still checked
 - The netlists are those of the extraction with the same options, byte for byte apart from the date
 - It writes neither the report nor the result, and takes neither `--magic`, `--fastercap`, `--fastcap`,
   `--check-device-caps` nor `--report-caps`

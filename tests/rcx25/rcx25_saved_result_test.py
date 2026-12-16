@@ -80,7 +80,8 @@ def settings(result: PEXResult) -> Settings:
                                            (Settings.MODE_RC, ProtobufEncoding.JSON)])
 def test_saved_result_reads_back_unchanged(tmp_path: Path, mode: Settings.Mode, encoding: ProtobufEncoding):
     saved = save_rcx25_result(tmp_path / 'run', mode=mode, encoding=encoding)
-    assert read_pex_result(saved.path) == rcx25_result(saved.path.parent, saved.lvs_database, mode)
+    assert read_pex_result(saved.path) == rcx25_result(saved.path.parent, saved.lvs_database,
+                                                       saved.connectivity_snapshot, mode)
 
 
 def _set(field: str, value: Union[int, float]) -> Callable[[PEXResult], None]:
@@ -185,6 +186,8 @@ def _changed_mode(mode: Settings.Mode) -> Callable[[PEXResult], None]:
     (lambda result: setattr(result.inputs.technology, 'resolved_technology_sha256', 'AB' * 32),
      'the technology needs the SHA256 digest'),
     (lambda result: result.inputs.ClearField('lvs_database_artifact'), 'the LVS database it derives from is missing'),
+    (lambda result: result.inputs.ClearField('connectivity_snapshot'),
+     'the connectivity snapshot it refers to is missing'),
     (lambda result: setattr(result.inputs.lvs_database_input, 'sha256', 'a' * 63),
      'the LVS database needs a lowercase SHA256 digest'),
     (lambda result: setattr(result.inputs.layout, 'path', 'cell.gds'), 'the layout needs a lowercase SHA256'),
@@ -255,15 +258,19 @@ def test_result_of_the_2_5d_engine_has_no_solver_conductors(saved: SavedRCX25Res
         read_pex_result(saved.path, conductor_ids=['A', 'B'])
 
 
-def test_changed_lvs_database_is_a_stale_result(saved: SavedRCX25Result):
-    saved.lvs_database.write_bytes(b'LVS database of another run')
-    with pytest.raises(ArtifactError, match=re.escape(f"Artifact '{saved.lvs_database.name}' has changed")):
+@pytest.mark.parametrize('artifact', ['lvs_database', 'connectivity_snapshot'])
+def test_changed_artifact_is_a_stale_result(saved: SavedRCX25Result, artifact: str):
+    path: Path = getattr(saved, artifact)
+    path.write_bytes(b'of another run')
+    with pytest.raises(ArtifactError, match=re.escape(f"Artifact '{path.name}' has changed")):
         read_pex_result(saved.path)
 
 
-def test_missing_lvs_database_is_rejected(saved: SavedRCX25Result):
-    saved.lvs_database.unlink()
-    with pytest.raises(ArtifactError, match='missing or is not a regular file'):
+@pytest.mark.parametrize('artifact', ['lvs_database', 'connectivity_snapshot'])
+def test_missing_artifact_is_rejected(saved: SavedRCX25Result, artifact: str):
+    path: Path = getattr(saved, artifact)
+    path.unlink()
+    with pytest.raises(ArtifactError, match=re.escape(f"Artifact '{path.name}' is missing or is not a regular file")):
         read_pex_result(saved.path)
 
 

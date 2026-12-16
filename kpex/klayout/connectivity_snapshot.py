@@ -1,0 +1,230 @@
+#
+# --------------------------------------------------------------------------------
+# SPDX-FileCopyrightText: 2024-2026 Martin Jan Köhler and Harald Pretl
+# Johannes Kepler University, Institute for Integrated Circuits.
+#
+# This file is part of KPEX
+# (see https://github.com/iic-jku/kpex).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <http://www.gnu.org/licenses/>.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# --------------------------------------------------------------------------------
+
+"""
+The connectivity snapshot of a KLayout netlist (see kpex.common.connectivity_snapshot),
+and the KLayout netlist of a snapshot, for the netlist writers and checks that work on KLayout netlists
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from types import MappingProxyType
+from typing import Dict, Final, List, Mapping, Optional, Type
+
+import klayout.db as kdb
+
+from ..common.artifacts import ArtifactError
+from ..common.connectivity_snapshot import CONNECTIVITY_SNAPSHOT_SCHEMA_VERSION
+from ..schematic_names import SchematicNames
+from ..types import NetName
+from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot, DeviceClass
+
+# NOTE: by the exact class, as a subclass may compare or combine devices otherwise
+DEVICE_CLASS_TYPE_BY_KLAYOUT_CLASS: Final[Mapping[Type[kdb.DeviceClass], DeviceClass.Type]] = MappingProxyType({
+    kdb.DeviceClass: DeviceClass.GENERIC,
+    kdb.DeviceClassMOS3Transistor: DeviceClass.MOSFET_3,
+    kdb.DeviceClassMOS4Transistor: DeviceClass.MOSFET_4,
+    kdb.DeviceClassBJT3Transistor: DeviceClass.BJT_3,
+    kdb.DeviceClassBJT4Transistor: DeviceClass.BJT_4,
+    kdb.DeviceClassDiode: DeviceClass.DIODE,
+    kdb.DeviceClassResistor: DeviceClass.RESISTOR,
+    kdb.DeviceClassResistorWithBulk: DeviceClass.RESISTOR_WITH_BULK,
+    kdb.DeviceClassCapacitor: DeviceClass.CAPACITOR,
+    kdb.DeviceClassCapacitorWithBulk: DeviceClass.CAPACITOR_WITH_BULK,
+    kdb.DeviceClassInductor: DeviceClass.INDUCTOR,
+})
+
+
+@dataclass
+class ConnectivityNetlist:
+    """
+    The netlist of a connectivity snapshot, as KLayout objects, with the IDs of its devices
+    and subcircuit instances, to which extraction results refer, and its net IDs as cluster IDs
+    """
+    netlist: kdb.Netlist
+    top_cell_name: str
+    substrate_net_name: NetName
+    # the schematic names of the devices of the top circuit (its nets have their schematic names already)
+    schematic_names: SchematicNames
+
+    @property
+    def top_circuit(self) -> kdb.Circuit:
+        return self.netlist.circuit_by_name(self.top_cell_name)
+
+
+def export_connectivity_snapshot(netlist: kdb.Netlist,
+                                 top_cell_name: str,
+                                 substrate_net_name: NetName,
+                                 schematic_device_names: Mapping[int, str],
+                                 kpex_version: str) -> ConnectivitySnapshot:
+    """
+    :param netlist: as prepared for the extraction (see KLayoutExtractionContext.prepare_extraction),
+                    whose nets have unique names
+    :param substrate_net_name: see KLayoutExtractionContext.substrate_net_name
+    :param schematic_device_names: of the devices of the top circuit, by device ID (see SchematicNames)
+    :return: of the circuits, with the IDs of their devices and subcircuit instances,
+             to which extraction results refer
+    """
+    snapshot = ConnectivitySnapshot(schema_version=CONNECTIVITY_SNAPSHOT_SCHEMA_VERSION, kpex_version=kpex_version)
+    class_ids: Dict[str, int] = {}
+    for device_class in netlist.each_device_class():
+        device_type = DEVICE_CLASS_TYPE_BY_KLAYOUT_CLASS.get(type(device_class))
+        if device_type is None:
+            raise NotImplementedError(f"Connectivity snapshot of device class {device_class.name} "
+                                      f"of KLayout class {type(device_class).__name__}")
+        message = snapshot.device_classes.add(id=len(class_ids) + 1, name=device_class.name, type=device_type,
+                                              description=device_class.description,
+                                              terminal_names=[t.name for t in device_class.terminal_definitions()])
+        for definition in device_class.parameter_definitions():
+            message.parameter_definitions.add(name=definition.name, description=definition.description,
+                                              default_value=definition.default_value,
+                                              is_primary=definition.is_primary,
+                                              si_scaling=definition.si_scaling,
+                                              geo_scaling_exponent=definition.geo_scaling_exponent)
+        class_ids[device_class.name] = message.id
+
+    circuits = list(netlist.each_circuit())
+    circuit_ids = {circuit.name: index + 1 for index, circuit in enumerate(circuits)}
+    if top_cell_name not in circuit_ids:
+        raise ValueError(f"The netlist has no circuit of the top cell {top_cell_name}")
+    snapshot.top_circuit_id = circuit_ids[top_cell_name]
+    for circuit in circuits:
+        message = snapshot.circuits.add(id=circuit_ids[circuit.name], name=circuit.name)
+        net_ids: Dict[str, int] = {}
+        for net in circuit.each_net():
+            message.nets.add(id=len(net_ids) + 1, name=net.expanded_name())
+            net_ids[net.expanded_name()] = len(net_ids) + 1
+
+        def net_id(net: Optional[kdb.Net]) -> int:
+            return 0 if net is None else net_ids[net.expanded_name()]
+
+        for index, pin in enumerate(circuit.each_pin()):
+            message.ports.add(id=index + 1, name=pin.name(), net_id=net_id(circuit.net_for_pin(pin.id())))
+        is_top = circuit.name == top_cell_name
+        for device in circuit.each_device():
+            device_class = device.device_class()
+            message.devices.add(
+                id=device.id(), name=device.name, device_class_id=class_ids[device_class.name],
+                terminal_net_ids=[net_id(device.net_for_terminal(t.id())) for t in device_class.terminal_definitions()],
+                parameter_values=[device.parameter(p.id()) for p in device_class.parameter_definitions()],
+                schematic_name=schematic_device_names.get(device.id(), '') if is_top else '')
+        for subcircuit in circuit.each_subcircuit():
+            reference = subcircuit.circuit_ref()
+            message.subcircuit_instances.add(
+                id=subcircuit.id(), name=subcircuit.name, circuit_id=circuit_ids[reference.name],
+                port_net_ids=[net_id(subcircuit.net_for_pin(pin.id())) for pin in reference.each_pin()])
+        if is_top:
+            substrate_net = circuit.net_by_name(substrate_net_name)
+            if substrate_net is None:
+                snapshot.new_substrate_net_name = substrate_net_name
+            else:
+                snapshot.substrate_net_id = net_id(substrate_net)
+    return snapshot
+
+
+def connectivity_netlist(snapshot: ConnectivitySnapshot) -> ConnectivityNetlist:
+    """
+    :param snapshot: valid (see validate_connectivity_snapshot)
+    :raise ArtifactError: for IDs of devices or subcircuit instances that KLayout doesn't give them,
+                          which it numbers from 1 in each circuit, as a netlist read from an LVS database has them
+    """
+    netlist = kdb.Netlist()
+    klayout_class_by_type = {device_type: klayout_class
+                             for klayout_class, device_type in DEVICE_CLASS_TYPE_BY_KLAYOUT_CLASS.items()}
+    device_classes: Dict[int, kdb.DeviceClass] = {}
+    for message in snapshot.device_classes:
+        device_class = klayout_class_by_type[message.type]()
+        device_class.name = message.name
+        device_class.description = message.description
+        # NOTE: LVS rule decks rename the terminals of KLayout's device classes, which keep their meaning
+        #       by their position (e.g. a BJT3 with the terminals S, I and Bn),
+        #       and replace their parameters (e.g. w, l and m of resistors)
+        device_class.clear_terminals()
+        for name in message.terminal_names:
+            device_class.add_terminal(kdb.DeviceTerminalDefinition(name))
+        device_class.clear_parameters()
+        for definition in message.parameter_definitions:
+            device_class.add_parameter(kdb.DeviceParameterDefinition(
+                definition.name, definition.description, definition.default_value, definition.is_primary,
+                definition.si_scaling, definition.geo_scaling_exponent))
+        netlist.add(device_class)
+        device_classes[message.id] = device_class
+
+    circuits: Dict[int, kdb.Circuit] = {}
+    for message in snapshot.circuits:
+        circuit = kdb.Circuit()
+        circuit.name = message.name
+        netlist.add(circuit)
+        circuits[message.id] = circuit
+    nets_by_circuit: Dict[int, Dict[int, kdb.Net]] = {}
+    pins_by_circuit: Dict[int, List[kdb.Pin]] = {}
+    for message in snapshot.circuits:
+        circuit = circuits[message.id]
+        nets: Dict[int, kdb.Net] = {}
+        for net in message.nets:
+            klayout_net = circuit.create_net(net.name)
+            # NOTE: which identifies it also in copies of the netlist, as the netlist checks find nets
+            klayout_net.cluster_id = net.id
+            nets[net.id] = klayout_net
+        pins: List[kdb.Pin] = []
+        for port in message.ports:
+            pin = circuit.create_pin(port.name)
+            if port.net_id:
+                circuit.connect_pin(pin, nets[port.net_id])
+            pins.append(pin)
+        nets_by_circuit[message.id] = nets
+        pins_by_circuit[message.id] = pins
+
+    def check_id(given: int, expected: int, what: str, circuit: kdb.Circuit):
+        if given != expected:
+            raise ArtifactError(f"The {what} {expected} of circuit {circuit.name} of the connectivity snapshot "
+                                f"becomes {given} in KLayout, which numbers them from 1 in each circuit")
+
+    for message in snapshot.circuits:
+        circuit = circuits[message.id]
+        nets = nets_by_circuit[message.id]
+        for device in sorted(message.devices, key=lambda d: d.id):
+            klayout_device = circuit.create_device(device_classes[device.device_class_id], device.name)
+            check_id(klayout_device.id(), device.id, 'device', circuit)
+            for terminal_id, net_id in enumerate(device.terminal_net_ids):
+                if net_id:
+                    klayout_device.connect_terminal(terminal_id, nets[net_id])
+            for parameter_id, value in enumerate(device.parameter_values):
+                klayout_device.set_parameter(parameter_id, value)
+        for instance in sorted(message.subcircuit_instances, key=lambda s: s.id):
+            subcircuit = circuit.create_subcircuit(circuits[instance.circuit_id], instance.name)
+            check_id(subcircuit.id(), instance.id, 'subcircuit instance', circuit)
+            for pin, net_id in zip(pins_by_circuit[instance.circuit_id], instance.port_net_ids):
+                if net_id:
+                    subcircuit.connect_pin(pin, nets[net_id])
+
+    top = next(message for message in snapshot.circuits if message.id == snapshot.top_circuit_id)
+    if snapshot.HasField('substrate_net_id'):
+        substrate_net_name = next(net.name for net in top.nets if net.id == snapshot.substrate_net_id)
+    else:
+        substrate_net_name = snapshot.new_substrate_net_name
+    schematic_names = SchematicNames(device_names={device.id: device.schematic_name for device in top.devices
+                                                   if device.schematic_name})
+    return ConnectivityNetlist(netlist=netlist, top_cell_name=top.name, substrate_net_name=substrate_net_name,
+                               schematic_names=schematic_names)

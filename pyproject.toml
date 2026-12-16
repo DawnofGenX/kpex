@@ -118,6 +118,7 @@ include = [
     { path = "kpex_protobuf/kpex/klayout/r_extractor_tech_pb2.py", format = ["sdist", "wheel"] },
     { path = "kpex_protobuf/kpex/klayout/lvs_input_fingerprint_pb2.py", format = ["sdist", "wheel"] },
     { path = "kpex_protobuf/kpex/c/capacitance_pb2.py", format = ["sdist", "wheel"] },
+    { path = "kpex_protobuf/kpex/connectivity/connectivity_snapshot_pb2.py", format = ["sdist", "wheel"] },
     { path = "kpex_protobuf/kpex/r/r_network_pb2.py", format = ["sdist", "wheel"] },
     { path = "kpex_protobuf/kpex/request/pex_request_pb2.py", format = ["sdist", "wheel"] },
     { path = "kpex_protobuf/kpex/result/pex_result_pb2.py", format = ["sdist", "wheel"] },

@@ -26,6 +26,7 @@
 
 from contextlib import contextmanager
 import errno
+import hashlib
 import os
 from pathlib import Path
 import tracemalloc
@@ -34,7 +35,10 @@ from unittest import mock
 
 import pytest
 
-from kpex.common.artifacts import ArtifactError, ProtobufEncoding, read_message, serialize_message, write_message
+from kpex.common.artifacts import (
+    ArtifactError, ProtobufEncoding, read_message, serialize_message, sha256_file, write_message,
+    write_message_artifact,
+)
 from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationQualificationStudy
 from tests.common.protobuf_binary import unknown_varint_field
 
@@ -231,3 +235,39 @@ def test_binary_artifact_with_unknown_field_in_a_map_value_is_rejected(tmp_path:
     path = write_message(tmp_path / 'report.pb', message, encoding=ProtobufEncoding.BINARY)
     with pytest.raises(ArtifactError, match='it has 1 fields unknown to kpex.calibration.CalibrationOverlapFitReport'):
         read_message(path, type(message)(), encoding=ProtobufEncoding.BINARY)
+
+
+@pytest.mark.parametrize('encoding', list(ProtobufEncoding))
+def test_reference_has_the_digest_of_the_bytes_written(tmp_path: Path, encoding: ProtobufEncoding):
+    # A result records the digest of what its run used: the bytes written, not the file read back,
+    # which another process could have replaced in between
+    message = CalibrationQualificationStudy(schema_version=1)
+    path = tmp_path / 'sub' / f'study{encoding.suffix}'
+    path.parent.mkdir()
+    with mock.patch('kpex.common.artifacts.sha256_file', side_effect=AssertionError('reads the file back')):
+        reference = write_message_artifact(path, tmp_path, message, encoding=encoding)
+    assert reference.path == f'sub/study{encoding.suffix}'
+    assert reference.sha256 == hashlib.sha256(serialize_message(message, encoding)).hexdigest() == sha256_file(path)
+
+
+def test_artifact_outside_the_root_is_not_written(tmp_path: Path):
+    path = tmp_path / 'study.pb.json'
+    with pytest.raises(ArtifactError, match='is not below'):
+        write_message_artifact(path, tmp_path / 'result', CalibrationQualificationStudy(schema_version=1))
+    assert not path.exists()
+
+
+@pytest.mark.parametrize('replaced', [False, True], ids=['same-bytes', 'other-message'])
+def test_digest_applies_to_the_bytes_parsed(tmp_path: Path, replaced: bool):
+    # A file checked before it is read can be replaced in between: the digest must apply to the bytes parsed.
+    # The replacement is a valid message, which parsing alone would accept
+    reference = write_message_artifact(tmp_path / 'study.pb.json', tmp_path,
+                                       CalibrationQualificationStudy(schema_version=1))
+    if replaced:
+        (tmp_path / reference.path).unlink()
+        write_message(tmp_path / reference.path, CalibrationQualificationStudy(schema_version=2))
+        with pytest.raises(ArtifactError, match=r"study\.pb\.json' has changed \(SHA256 mismatch\)"):
+            read_message(tmp_path / reference.path, CalibrationQualificationStudy(), sha256=reference.sha256)
+    else:
+        assert read_message(tmp_path / reference.path, CalibrationQualificationStudy(),
+                            sha256=reference.sha256).schema_version == 1

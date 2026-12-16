@@ -129,6 +129,19 @@ def write_destination(path: str | Path) -> Path:
     return Path(os.path.realpath(path.parent)) / path.name
 
 
+def create_directory(path: str) -> Path:
+    """
+    Creates a directory that a run writes into, if it doesn't exist yet, by the path as given, as the OS takes it
+
+    :return: the directory, resolved only once the OS created or found it: os.path.realpath takes '..' after
+             a component that is no directory, e.g. a file or a symbolic link to nothing, for a step back, where
+             the OS finds none, and os.path.abspath even after a symbolic link, which the OS follows first (#811)
+    :raise OSError: if the OS can't create it, e.g. for an empty path
+    """
+    os.makedirs(path, exist_ok=True)
+    return Path(os.path.realpath(path, strict=True))
+
+
 def _unavailable_root(path: Path) -> Optional[Path]:
     """
     :return: the root of the path if it doesn't exist, e.g. a drive that is not available, else None

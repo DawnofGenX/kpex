@@ -810,6 +810,7 @@ def test_result_file_names_the_outputs_and_ports_of_the_run(mode: str, tmp_path)
     assert [(written['kind'], written['engine'], os.path.basename(written['path']))
             for written in result['files']] == [
         ('log', None, 'kpex_plain.log'), ('log', None, 'kpex.log'),
+        ('connectivity_snapshot', 'KPEX/2.5D', 'nfet_li1_k25d_pex_connectivity.pb'),
         ('report', 'KPEX/2.5D', 'nfet_li1_k25d_pex_report.rdb.gz'),
         ('pex_result', 'KPEX/2.5D', 'nfet_li1_k25d_pex_result.pb'),
         ('netlist_csv', 'KPEX/2.5D', 'nfet_li1_k25d_pex_netlist.csv'),
@@ -915,7 +916,9 @@ def test_out_result_that_cannot_be_written_fails_before_the_run(tmp_path, out_di
     assert code == ExitCode.USAGE, output
     assert f"Can't write the result file to: {out_result_path}: " in output
     if out_dir == 'out':
-        assert not (tmp_path / 'out').exists()  # NOTE: before the run, which writes its logs into --out-dir
+        # NOTE: before the run, which writes its logs into --out-dir, created before, as its run directories decide
+        #       whether --out-result could be a file of the run (#811)
+        assert list((tmp_path / 'out').iterdir()) == []
 
 
 @allure.parent_suite("Unit Tests")
