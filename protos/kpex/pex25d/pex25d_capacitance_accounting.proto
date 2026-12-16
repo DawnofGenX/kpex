@@ -25,13 +25,13 @@
 syntax = "proto3";
 package kpex.pex25d;
 
-import "kpex/pex25d/pex25d_geometry.proto";
+import "kpex/geometry/planar_shapes.proto";
 import "kpex/pex25d/pex25d_source_ref.proto";
 
 // Polygon union on one conductor layer. Holes remain outside the mask.
 message AccountingMask {
     string layer = 1;
-    repeated Polygon2D polygons = 10;
+    repeated kpex.geometry.Polygon2D polygons = 10;
 }
 
 // Names are artifact-local. Multiple layer masks share one region identity.

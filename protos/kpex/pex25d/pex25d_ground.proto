@@ -24,10 +24,10 @@
 // ownership to a nearby conductor or change the original vertical stack.
 syntax = "proto3";
 package kpex.pex25d;
-import "kpex/pex25d/pex25d_geometry.proto";
+import "kpex/geometry/planar_shapes.proto";
 import "kpex/pex25d/pex25d_source_ref.proto";
 
 message GroundCutout {
-    Polygon2D polygon = 1;
+    kpex.geometry.Polygon2D polygon = 1;
     SourceRef source = 100;
 }

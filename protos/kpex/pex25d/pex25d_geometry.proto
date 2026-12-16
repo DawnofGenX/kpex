@@ -21,28 +21,19 @@
 // --------------------------------------------------------------------------------
 
 //
-// Shape types for the PEX25D (Parasitic Extraction 2.5D) format.
+// 3D shape types for the PEX25D (Parasitic Extraction 2.5D) format.
 // See https://github.com/iic-jku/klayout-pex/issues/184
 //
 // All coordinates are int64 grid units. The grid itself is declared once per
 // file by kpex.pex25d.Units, in pex25d_units.proto.
 //
-// These deliberately do not reuse kpex.geometry.{Box,Polygon}:
-//   * kpex.geometry.Polygon stores holes as retraced cutlines in `hull_points`,
-//     rather than the independent HOLE rings that PEX25D POLYGON records carry;
-//   * kpex.geometry.Box/Polygon carry a `net` property, whereas in PEX25D the
-//     net lives on the CONDUCTOR the shape belongs to, never on the shape.
-// If independent hole rings are added to kpex.geometry.Polygon later, Polygon2D can be
-// replaced by it; the conversion is mechanical.
+// The planar shapes are kpex.geometry's (planar_shapes.proto), shared with other formats:
+//   * kpex.geometry.Box2D, the record `LL <x> <y> UR <x> <y>`
+//   * kpex.geometry.Polygon2D, the record `OUTER <x1> <y1> ... [HOLE <x1> <y1> ...]`
 //
 syntax = "proto3";
 
 package kpex.pex25d;
-
-message Point2D {
-    int64 x = 1;  // grid units
-    int64 y = 2;  // grid units
-}
 
 message Point3D {
     int64 x = 1;  // grid units
@@ -50,31 +41,8 @@ message Point3D {
     int64 z = 3;  // grid units
 }
 
-// `LL <x> <y> UR <x> <y>`
-message Box2D {
-    Point2D lower_left = 1;
-    Point2D upper_right = 2;
-}
-
 // `LL <x> <y> <z> UR <x> <y> <z>`
 message Box3D {
     Point3D lower_left = 1;
     Point3D upper_right = 2;
-}
-
-// One closed ring. Implicitly closed: the first vertex is NOT repeated at the
-// end. Must be simple (non-self-intersecting). Winding is not significant;
-// readers may normalize it.
-message Ring {
-    repeated Point2D points = 1;
-}
-
-// `OUTER <x1> <y1> ... [HOLE <x1> <y1> ...]`
-//
-// Each hole must lie strictly inside `outer` and must not intersect or touch
-// any other ring. Disconnected regions, and islands inside holes, are separate
-// Polygon2D records.
-message Polygon2D {
-    Ring outer = 1;
-    repeated Ring holes = 2;
 }

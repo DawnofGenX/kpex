@@ -45,6 +45,7 @@ syntax = "proto3";
 
 package kpex.pex25d;
 
+import "kpex/geometry/planar_shapes.proto";
 import "kpex/pex25d/pex25d_capabilities.proto";
 import "kpex/pex25d/pex25d_capacitance_accounting.proto";
 import "kpex/pex25d/pex25d_geometry.proto";
@@ -271,8 +272,8 @@ message ConductorLayerRegion {
     // Names a ResolvedLayer (METAL or VIA).
     string layer = 1;
 
-    repeated Box2D boxes = 2;
-    repeated Polygon2D polygons = 3;
+    repeated kpex.geometry.Box2D boxes = 2;
+    repeated kpex.geometry.Polygon2D polygons = 3;
 
     // Optional membership in CapacitanceAccounting.regions on this layer.
     repeated string accounting_regions = 20;
@@ -310,7 +311,7 @@ message ResolvedTerminal {
     // The region as declared, kept for diagnostics. It is a MARKER, not the
     // node: it may extend over the gaps between the shapes it selects, so it is
     // not itself geometry and an adapter must not treat it as such.
-    Box2D region = 4;
+    kpex.geometry.Box2D region = 4;
 
     // THE NODE: `region` intersected with the conductor's geometry on `layer`,
     // computed once by the resolver so that no adapter repeats the boolean.
@@ -319,8 +320,8 @@ message ResolvedTerminal {
     // One terminal may cover several disjoint shapes; together they are ONE
     // node, not several. On a VIA layer each shape here is a WHOLE cut, because
     // a region that clips a cut is rejected during resolution.
-    repeated Box2D boxes = 7;
-    repeated Polygon2D polygons = 8;
+    repeated kpex.geometry.Box2D boxes = 7;
+    repeated kpex.geometry.Polygon2D polygons = 8;
 
     // Copied from the resolved layer, grid units.
     int64 zlow = 5;
