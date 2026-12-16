@@ -517,7 +517,8 @@ def spell_out_dir_of_no_directory(root: Path, scenario: str) -> str:
 
 # NOTE: os.path.realpath takes each for a directory: the working directory, `out` or `elsewhere/out`, where a retry
 #       removed the result and the snapshot of an earlier run in the other encoding. That directory stays as it
-#       is, as the run stops before it writes or removes any of its files there (#811)
+#       is, as the run stops before it writes or removes any of its files there, nor writes --out-result, which
+#       names the snapshot there, and which it can't compare with files of its own (#811)
 @pytest.mark.parametrize('scenario', ['empty', 'parent-of-file', 'parent-of-link-to-nothing',
                                       'parent-of-file-below-missing-directory'])
 def test_out_dir_that_names_no_directory_keeps_result_of_earlier_run(tmp_path: Path,
@@ -533,11 +534,12 @@ def test_out_dir_that_names_no_directory_keeps_result_of_earlier_run(tmp_path: P
     taken_for = Path(os.path.realpath(out_dir))
     earlier = extract(taken_for, NFET, '--mode', 'RC', '--pex-result-format', 'json')
     assert earlier.code == 0, earlier.output
+    snapshot = earlier.result_path.parent / read_pex_result(earlier.result_path).inputs.connectivity_snapshot.path
     tree = file_tree(taken_for)
 
     cli = KpexCLI()
     code, output = run_cli(cli.main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'RC',
-                                      '--lvsdb', NFET.lvsdb_path, '--out-dir', out_dir])
+                                      '--lvsdb', NFET.lvsdb_path, '--out-dir', out_dir, '--out-result', str(snapshot)])
     assert code == ExitCode.USAGE, output
     assert f"--out-dir {out_dir!r}: can't create the directory" in ' '.join(output.split()), output
     assert file_tree(taken_for) == tree
@@ -759,27 +761,31 @@ NEEDS_LISTING_DENIED = pytest.mark.skipif(not LISTING_CAN_BE_DENIED,
                                           reason='needs POSIX permissions of directories, which root bypasses')
 
 
+@pytest.mark.parametrize('out_dir', ['output', 'missing/../output', 'work/../output'],
+                         ids=['out-dir', 'parent-of-missing-directory', 'parent-of-directory'])
 @pytest.mark.parametrize('spelling, listed', [('run-directory', True), ('link-target', True),
                                               pytest.param('run-directory', False, marks=NEEDS_LISTING_DENIED)],
                          ids=['run-directory', 'link-target', 'run-directory-unlisted'])
-def test_retry_preserves_result_in_linked_run_directory(tmp_path: Path, spelling: str, listed: bool):
-    # NOTE: the run directory is a symbolic link out of --out-dir, and --out-result names its result through it
-    #       or in the directory it links to: below --out-dir only by the link (#804), which isn't found if
-    #       --out-dir can't be listed (#812)
-    out_dir = tmp_path / 'output'
-    out_dir.mkdir()
+def test_retry_preserves_result_in_linked_run_directory(tmp_path: Path, spelling: str, listed: bool, out_dir: str):
+    # NOTE: the run directory is a symbolic link out of --out-dir, and --out-result names the connectivity snapshot
+    #       through it or in the directory it links to: below --out-dir only by the link (#804), which isn't found
+    #       if --out-dir can't be listed (#812), nor before --out-dir is created, as `missing/..` (#811). A retry that
+    #       fails as --out-result is a file of the run writes it neither before nor after its check
+    (tmp_path / 'output').mkdir()
+    (tmp_path / 'work').mkdir()
     (tmp_path / 'linked').mkdir()
-    (out_dir / 'nfet_li1__nfet_li1').symlink_to(tmp_path / 'linked', target_is_directory=True)
-    first = extract(out_dir, NFET, '--mode', 'RC')
+    (tmp_path / 'output' / 'nfet_li1__nfet_li1').symlink_to(tmp_path / 'linked', target_is_directory=True)
+    first = extract(tmp_path / 'output', NFET, '--mode', 'RC')
     assert first.code == 0, first.output
-    destination = first.result_path if spelling == 'run-directory' else tmp_path / 'linked' / first.result_path.name
-    saved = first.result_path.read_bytes()
-    with contextlib.nullcontext() if listed else without_listing(out_dir):
-        retry = extract(out_dir, NFET, '--mode', 'RC', '--out-result', str(destination))
+    snapshot = first.result_path.parent / read_pex_result(first.result_path).inputs.connectivity_snapshot.path
+    destination = snapshot if spelling == 'run-directory' else tmp_path / 'linked' / snapshot.name
+    saved = first.result_path.read_bytes(), snapshot.read_bytes()
+    with contextlib.nullcontext() if listed else without_listing(tmp_path / 'output'):
+        retry = extract(tmp_path.joinpath(*out_dir.split('/')), NFET, '--mode', 'RC', '--out-result', str(destination))
     assert retry.code == 1, retry.output
-    assert (f'--out-result {destination} would overwrite the 2.5D extraction result {first.result_path} of the run'
-            in ' '.join(retry.output.split())), retry.output
-    assert first.result_path.read_bytes() == saved
+    assert f'--out-result {destination} would overwrite the connectivity snapshot' in ' '.join(retry.output.split()), \
+        retry.output
+    assert (first.result_path.read_bytes(), snapshot.read_bytes()) == saved
     again = extract_again(tmp_path / 'again', NFET, first.result_path, '--mode', 'RC')
     assert again.code == 0, again.output
 

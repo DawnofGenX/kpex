@@ -870,7 +870,7 @@ class KpexCLI:
         if problems:
             parser = parser_extract if args.command == 'extract' else parser_pex25d
             parser.error('\n'.join(problems))
-        args.out_result_checked = not KpexCLI.out_result_may_alias_run_files(args)
+        args.out_result_checked = False  # NOTE: until the output directory exists, which the run lies in (see main)
 
         # The engine switches only exist on 'extract'. Defaulting them here keeps
         # the shared validation and logging paths free of subcommand checks.
@@ -1261,8 +1261,8 @@ class KpexCLI:
         #       stays unwritten, as it could be one of them (#804)
         result_files = KpexCLI.result_files(args, needs_lvs) if hasattr(args, 'output_dir_path') else None
         if result_files is not None:
-            if not args.out_result_checked:
-                args.out_result_checked = not output_alias_problems(KpexCLI.out_result_file(args), result_files)
+            # NOTE: decides whether a run that fails writes it (see identify_run), also if main wrote it before
+            args.out_result_checked = not output_alias_problems(KpexCLI.out_result_file(args), result_files)
             for problem in output_alias_problems(KpexCLI.output_files(args), result_files):
                 error(problem)
                 found_errors = True
@@ -1990,6 +1990,8 @@ class KpexCLI:
     @staticmethod
     def out_result_may_alias_run_files(args: argparse.Namespace) -> bool:
         """
+        :param args: once --out-dir is created and resolved (see main), as only then its run directories can be
+                     listed, and their paths found (#811)
         :return: whether --out-result could name a file of the run that validate_args knows only: with
                  --from-result, any artifact that its result names, else a file of a run directory, which lies
                  below --out-dir, but can be a symbolic link to elsewhere (#804); also if --out-dir can't be
@@ -2004,8 +2006,6 @@ class KpexCLI:
         # NOTE: same_file, also for another spelling of an existing directory, e.g. its case on macOS
         if any(same_file(parent, out_dir) for parent in destination.parents):
             return True
-        if not out_dir.is_dir():
-            return False
         try:
             run_dirs = [run_dir for run_dir in out_dir.iterdir() if run_dir.is_dir()]
         except OSError:
@@ -2733,19 +2733,21 @@ class KpexCLI:
                 from .calibration.cli import run_calibration_command
                 run_calibration_command(args)
                 return
-            self.identify_run(argv, args)
-            # NOTE: to --out-result, which so fails before the run, not after it
-            written_early = args.out_result_checked
-            if not self.run_result.write(announce=False):
-                sys.exit(ExitCode.USAGE)
-
             # NOTE: by the spelling of --out-dir, before the run writes or removes any of its files, as only the OS
             #       knows which directory it names, if any. The logs, the run directory and its artifacts derive from
             #       the directory that it created or found (#811)
             try:
                 args.output_dir_base_path = str(create_directory(args.output_dir_base_path))
             except OSError as exc:
+                # NOTE: without writing --out-result, as for the usage errors of parse_args
                 error(f"--out-dir {args.output_dir_base_path!r}: can't create the directory: {exc}")
+                sys.exit(ExitCode.USAGE)
+            # NOTE: to --out-result, which so fails before the run, not after it, unless it could be a file of the run,
+            #       which validate_args checks then (#804)
+            args.out_result_checked = not self.out_result_may_alias_run_files(args)
+            self.identify_run(argv, args)
+            written_early = args.out_result_checked
+            if not self.run_result.write(announce=False):
                 sys.exit(ExitCode.USAGE)
             try:
                 self.setup_logging(args, stack)
