@@ -129,7 +129,7 @@ def replay_overlap_input(path: Path) -> VerifiedFit:
 
 def replay_fit(fit_path: Path, study_path: Path, qualification_path: Path, prototype: FitReport, *,
                overlaps: Optional[Mapping[str, VerifiedFit]] = None) -> VerifiedFit:
-    """Return a completed, accepted or rejected fit recomputed from qualified evidence."""
+    """Verify a completed fit against qualified evidence before using its coefficients."""
     fit_digest = sha256_file(fit_path)
     saved = read_message(fit_path, prototype)
     if saved.schema_version != 1 or not saved.kpex_version:
@@ -173,8 +173,10 @@ def replay_fit(fit_path: Path, study_path: Path, qualification_path: Path, proto
     _require_completed_fit(replayed)
     if not _matches_replayed_fit(saved, replayed):
         raise CalibrationError(f'{label} differs from the replayed fit')
-    verified = VerifiedFit(replayed, evidence, fit_digest, study_path,
-                           ((fit_path, fit_digest), (study_path, replayed.study_sha256),
+    # Replay verifies the whole report. Use the same recorded values for
+    # downstream fits and table rows even when local arithmetic rounds differently.
+    verified = VerifiedFit(saved, evidence, fit_digest, study_path,
+                           ((fit_path, fit_digest), (study_path, saved.study_sha256),
                             (qualification_path, qualification_digest)))
     verified.verify_unchanged()
     return verified
@@ -238,10 +240,10 @@ def _align_length_parameters(saved: Union[CalibrationSidewallFitReport, Calibrat
     elif isinstance(fit, CalibrationFringeFitReport):
         parameters = ('edge_to_receiver_coefficient_f_per_um', 'receiver_to_edge_coefficient_f_per_um')
         sections, saved_sections = fit.fit.cross_sections, saved.fit.cross_sections
-        if fit.HasField('overlap_dependency'):
-            # Replaying the same accepted upstream fit on another platform
-            # can round its arithmetic outputs differently. Its digests must match.
-            _accept_roundoff(fit, saved, ('overlap_coefficient_f_per_um2',))
+        # The arctangent integral can round differently across platforms.
+        # The fixed area coefficient and overlap width still compare exactly.
+        for section, supplied in zip(sections, saved_sections):
+            _accept_roundoff(section, supplied, ('edge_to_receiver_weight', 'receiver_to_edge_weight'))
     else:
         raise NotImplementedError(f'Length fit replay comparison for {type(fit).__name__}')
     _accept_roundoff(fit.fit, saved.fit, (*parameters, 'condition_number'))

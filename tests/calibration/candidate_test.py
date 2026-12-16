@@ -702,6 +702,47 @@ def rejected_length_entries(length_studies: LengthStudies, tmp_path_factory: pyt
     return _length_entries(length_studies, tmp_path_factory.mktemp('rejected-length-fits'), 1e-18)
 
 
+def test_export_preserves_recorded_substrate_sidewall_and_fringe_coefficients(
+        substrate_evidence: RectangleEvidence, accepted_length_entries: LengthEntries, tmp_path: Path):
+    # A few ULPs survive the table conversion. Check the exact values used
+    # for the rows, including the signed offset and the two ordered directions.
+    wire, fringe = deepcopy(accepted_length_entries)
+    substrate = read_message(substrate_evidence.fit, CalibrationSubstrateFitReport())
+    sidewall = read_message(Path(wire.sidewall_fit_path), CalibrationSidewallFitReport())
+    directional = read_message(Path(fringe.fringe_fit_path), CalibrationFringeFitReport())
+
+    def recorded(value: float) -> float:
+        return math.nextafter(value, math.inf, steps=4)
+
+    substrate.fit.area_capacitance_f_per_um2 = recorded(substrate.fit.area_capacitance_f_per_um2)
+    substrate.fit.perimeter_capacitance_f_per_um = recorded(substrate.fit.perimeter_capacitance_f_per_um)
+    sidewall.fit.coefficient_f = recorded(sidewall.fit.coefficient_f)
+    sidewall.fit.separation_offset_um = recorded(sidewall.fit.separation_offset_um)
+    fit = directional.fit
+    fit.edge_to_receiver_coefficient_f_per_um = recorded(fit.edge_to_receiver_coefficient_f_per_um)
+    fit.receiver_to_edge_coefficient_f_per_um = recorded(fit.receiver_to_edge_coefficient_f_per_um)
+    fit.condition_number = recorded(fit.condition_number)
+    plate = substrate_evidence.entry(tmp_path, write_message(tmp_path / 'plate.pb.json', substrate))
+    wire.sidewall_fit_path = str(write_message(tmp_path / 'wire.pb.json', sidewall))
+    fringe.fringe_fit_path = str(write_message(tmp_path / 'fringe.pb.json', directional))
+    output = tmp_path / 'export'
+    specification = write_candidate_specification(output, plate, wire, fringe)
+    code, message = export_candidate(specification, substrate_evidence.source, output)
+    assert code == 0, message
+    report = read_message(output / 'review/candidate.pb.json', CalibrationCandidateReport())
+    plate_review, wire_review, fringe_review = report.fits
+    plate_row = plate_review.rows[0].candidate_coefficients.substrate
+    assert plate_row.area_capacitance_af_per_um2 == substrate.fit.area_capacitance_f_per_um2 / 1e-18
+    assert plate_row.perimeter_capacitance_af_per_um == substrate.fit.perimeter_capacitance_f_per_um / 1e-18
+    wire_row = wire_review.rows[0].candidate_coefficients.sidewall
+    assert wire_row.coefficient_af == sidewall.fit.coefficient_f / 1e-18
+    assert wire_row.separation_offset_um == sidewall.fit.separation_offset_um
+    assert fringe_review.condition_number == fit.condition_number
+    assert [row.candidate_coefficients.sideoverlap.capacitance_af_per_um for row in fringe_review.rows] == [
+        fit.edge_to_receiver_coefficient_f_per_um / 1e-18, fit.receiver_to_edge_coefficient_f_per_um / 1e-18,
+    ]
+
+
 @pytest.mark.parametrize('applying', [True, False])
 def test_export_preserves_signed_sidewall_and_both_ordered_fringe_rows(
         accepted_length_entries: LengthEntries, rejected_length_entries: LengthEntries, tmp_path: Path, applying: bool):
