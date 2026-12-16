@@ -120,7 +120,10 @@ class TestFileValidation:
             with pytest.raises(OSError):
                 create_directory(spelling)
         else:
-            assert create_directory(spelling) == Path(os.path.realpath(tested)) / expected
+            directory = create_directory(spelling)
+            assert directory == Path(os.path.realpath(tested)) / expected
+            # NOTE: only then write_destination finds a file in it where the OS writes it (#814)
+            assert write_destination(os.path.join(spelling, 'run.json')) == directory / 'run.json'
         assert file_tree(tested) == file_tree(oracle)
 
     def test_output_on_root_that_is_not_available_is_a_problem(self, tmp_path: Path):

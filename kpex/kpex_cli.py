@@ -1990,8 +1990,8 @@ class KpexCLI:
     @staticmethod
     def out_result_may_alias_run_files(args: argparse.Namespace) -> bool:
         """
-        :param args: once --out-dir is created and resolved (see main), as only then its run directories can be
-                     listed, and their paths found (#811)
+        :param args: once --out-dir is created and resolved, and the directory of --out-result created (see main),
+                     as only then the run directories can be listed, and the paths of both found (#811, #814)
         :return: whether --out-result could name a file of the run that validate_args knows only: with
                  --from-result, any artifact that its result names, else a file of a run directory, which lies
                  below --out-dir, but can be a symbolic link to elsewhere (#804); also if --out-dir can't be
@@ -2742,6 +2742,15 @@ class KpexCLI:
                 # NOTE: without writing --out-result, as for the usage errors of parse_args
                 error(f"--out-dir {args.output_dir_base_path!r}: can't create the directory: {exc}")
                 sys.exit(ExitCode.USAGE)
+            # NOTE: so is the directory of --out-result, which write_destination only then finds where the OS does.
+            #       Before, it took '..' after a file or a symbolic link to nothing for a step back, and the result
+            #       file replaced a file in a directory that the path doesn't reach (#814)
+            if args.out_result_path is not None:
+                try:
+                    create_directory(os.path.dirname(args.out_result_path) or os.curdir)
+                except OSError as exc:
+                    error(f"--out-result {args.out_result_path!r}: can't create its directory: {exc}")
+                    sys.exit(ExitCode.USAGE)
             # NOTE: to --out-result, which so fails before the run, not after it, unless it could be a file of the run,
             #       which validate_args checks then (#804)
             args.out_result_checked = not self.out_result_may_alias_run_files(args)

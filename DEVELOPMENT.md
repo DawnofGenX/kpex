@@ -701,7 +701,9 @@ run directory nor the log. JSON in UTF-8, with absolute paths.
 
 It is written:
 - to `--out-result` once the command line is parsed (a path that can't be written fails the run
-  with exit code 2), into the run directory once the arguments are checked
+  with exit code 2, also one whose directory the OS can't create by the path as given, e.g. with
+  `..` after a file or a symbolic link to nothing), into the run directory once the arguments are
+  checked
 - but with `--from-result`, whose result names the files that it refers to, or below `--out-dir`,
   also in a run directory that links to elsewhere, or if `--out-dir` can't be listed to find such
   links, where it could be a file of the run, to `--out-result` only once the arguments are checked:

@@ -58,7 +58,7 @@ from kpex.rcx25.r.r_extractor import RExtractionTechError
 from kpex.run_result import RESULT_FILE_NAME
 from kpex.tech_info import TechDefError, TechInfo
 from kpex.version import __version__
-from tests.common.file_system import file_system_identifies
+from tests.common.file_system import directory_the_os_creates, file_system_identifies, file_tree
 from kpex_protobuf.kpex.result.pex_result_pb2 import PEXResult
 import kpex_protobuf.kpex.tech.tech_pb2 as tech_pb2
 from tests.common.cli_runner import run_cli, run_cli_process
@@ -904,17 +904,22 @@ def test_result_file_of_a_failed_check_has_its_problems(tmp_path):
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File")
 @pytest.mark.parametrize('out_dir', ['out', '.'], ids=['outside', 'below'])
-def test_out_result_that_cannot_be_written_fails_before_the_run(tmp_path, out_dir: str):
-    # NOTE: below --out-dir, once the checks of the arguments have found it to be no file of the run (#804)
+@pytest.mark.parametrize('destination', ['file/result.json', 'dir'], ids=['in-file', 'directory'])
+def test_out_result_that_cannot_be_written_fails_before_the_run(tmp_path, out_dir: str, destination: str):
+    # NOTE: below --out-dir, once the checks of the arguments have found it to be no file of the run (#804).
+    #       In a file, the OS can't create its directory, which is checked first (#814)
     (tmp_path / 'file').write_text('', encoding='utf-8')
-    out_result_path = tmp_path / 'file' / 'result.json'
+    (tmp_path / 'dir').mkdir()
+    out_result_path = tmp_path / destination
     with mock.patch.object(KpexCLI, 'run_kpex_2_5d_engine', side_effect=AssertionError('runs')):
         code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D',
                                                 '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
                                                 '--out-dir', str(tmp_path / out_dir),
                                                 '--out-result', str(out_result_path)])
     assert code == ExitCode.USAGE, output
-    assert f"Can't write the result file to: {out_result_path}: " in output
+    problem = f"--out-result {str(out_result_path)!r}: can't create its directory" if destination != 'dir' else \
+        f"Can't write the result file to: {out_result_path}: "
+    assert problem in ' '.join(output.split()), output
     if out_dir == 'out':
         # NOTE: before the run, which writes its logs into --out-dir, created before, as its run directories decide
         #       whether --out-result could be a file of the run (#811)
@@ -1033,6 +1038,41 @@ def test_out_result_through_symbolic_link_and_parent_reference(tmp_path):
     else:
         assert code == ExitCode.USAGE, output
         assert f'--out-result {out_result_path} would overwrite --lvsdb {lvs_database}' in ' '.join(output.split())
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('spelling', ['file/../run.json', 'dangling/../run.json', 'missing/../run.json'],
+                         ids=['parent-of-file', 'parent-of-link-to-nothing', 'parent-of-missing-directory'])
+def test_out_result_goes_where_the_os_writes_it(tmp_path, spelling: str):
+    # NOTE: POSIX finds no directory for `..` after a file or a symbolic link to nothing, where os.path.realpath
+    #       took a step back, and the result file replaced `run.json` beside `file`, or beside the target of the
+    #       link (#814). A missing directory before `..` is created, as os.makedirs does, and Windows drops each
+    #       name with the `..` after it, so that it finds a directory for all three
+    oracle, tested = tmp_path / 'oracle', tmp_path / 'tested'
+    for root in (oracle, tested):
+        (root / 'dir').mkdir(parents=True)
+        (root / 'dangling').symlink_to(Path('dir', 'removed'), target_is_directory=True)
+        (root / 'file').touch()
+        for earlier in (root / 'run.json', root / 'dir' / 'run.json'):
+            earlier.write_text('earlier', encoding='utf-8')
+    expected = directory_the_os_creates(oracle, os.path.dirname(spelling))
+    out_result_path = tested / spelling
+    with mock.patch.object(KpexCLI, 'run_kpex_2_5d_engine', side_effect=AssertionError('runs')) \
+            if expected is None else contextlib.nullcontext():
+        code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'CC',
+                                                '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
+                                                '--out-dir', str(tmp_path / 'out'),
+                                                '--out-result', str(out_result_path)])
+    tree, untouched = file_tree(tested), file_tree(oracle)
+    if expected is None:
+        assert code == ExitCode.USAGE, output
+        assert f"--out-result {str(out_result_path)!r}: can't create its directory" in ' '.join(output.split())
+    else:
+        assert code == 0, output
+        assert json.loads(tree.pop(expected / 'run.json'))['exit_code'] == 0
+        untouched.pop(expected / 'run.json')
+    assert tree == untouched
 
 
 @allure.parent_suite("Unit Tests")

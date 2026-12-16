@@ -123,7 +123,9 @@ def write_destination(path: str | Path) -> Path:
     """
     :return: the file that writing the path replaces: in its directory as the OS finds it, following a symbolic
              link before '..', unlike os.path.abspath, and by its own name, as a replacement replaces a symbolic
-             link rather than its target (#804)
+             link rather than its target (#804). Only once the OS has found or created that directory by the path
+             as given (see create_directory): os.path.realpath takes '..' after a component that the OS can't
+             traverse, e.g. a file or a symbolic link to nothing, for a step back (#814)
     """
     path = Path(path).absolute()
     return Path(os.path.realpath(path.parent)) / path.name
