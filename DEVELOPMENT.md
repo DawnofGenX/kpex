@@ -261,7 +261,7 @@ by a name that the file system doesn't tell apart, e.g. in another case on macOS
 in another Unicode normalization on macOS:
 - a file that the run reads, e.g. `--lvsdb` or `--from-result`
 - another output option
-- a result that the run saves, or its LVS database
+- a result that the run saves, or a file that it refers to: its connectivity snapshot or LVS database
 - a file that the result of `--from-result` refers to
 
 It exits with code 2 for the files of the command line, and with 1 for the others, which it knows

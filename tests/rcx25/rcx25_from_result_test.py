@@ -571,9 +571,11 @@ def result_of_its_lvs(tmp_path_factory: pytest.TempPathFactory) -> Path:
     return run.result_path
 
 
-# NOTE: the artifacts of the result are known once it is read, and --out-result is written only after, as it could
-#       name one. A hard link elsewhere is one of them, which its replacement would keep, as the netlist doesn't,
-#       but the checks don't tell how a file is written. A file beside the artifacts, which is none, is written
+# NOTE: the artifacts of the result, its LVS database and its connectivity snapshot, are known once it is read, and
+#       --out-result is written only after, as it could name one. A hard link elsewhere is one of them, which its
+#       replacement would keep, as the netlist doesn't, but the checks don't tell how a file is written. A file
+#       beside the artifacts, which is none, is written
+@pytest.mark.parametrize('artifact_name', ['nfet_li1.lvsdb.gz', 'nfet_li1_k25d_pex_connectivity.pb'])
 @pytest.mark.parametrize('option,alias,code', [
     ('--out-netlist', 'same-path', 1),
     ('--out-netlist', 'hard-link', 1),
@@ -584,20 +586,21 @@ def result_of_its_lvs(tmp_path_factory: pytest.TempPathFactory) -> Path:
 ])
 def test_replay_preserves_artifact_of_the_result_when_output_aliases_it(tmp_path: Path, result_of_its_lvs: Path,
                                                                         monkeypatch: pytest.MonkeyPatch,
-                                                                        option: str, alias: str, code: int):
+                                                                        option: str, alias: str, code: int,
+                                                                        artifact_name: str):
     shutil.copytree(result_of_its_lvs.parent, tmp_path / 'saved')
     result = tmp_path / 'saved' / result_of_its_lvs.name
     if alias == 'relative-path':
         monkeypatch.chdir(tmp_path)
         result = result.relative_to(tmp_path)
-    artifact = result.parent / 'nfet_li1.lvsdb.gz'
+    artifact = result.parent / artifact_name
     original = artifact.read_bytes()
     destination = {'hard-link': tmp_path / 'other', 'beside': result.parent / 'run.json'}.get(alias, artifact)
     if alias == 'hard-link':
         os.link(artifact, destination)
     run = extract_again_with_its_lvs(tmp_path / 'output', result, option, str(destination))
     assert run.code == code, run.output
-    rejection = f'{option} {destination} would overwrite the artifact nfet_li1.lvsdb.gz of --from-result {result}'
+    rejection = f'{option} {destination} would overwrite the artifact {artifact_name} of --from-result {result}'
     assert (rejection in ' '.join(run.output.split())) == (code != 0), run.output
     assert artifact.read_bytes() == original
     if option == '--out-result' and code == 0:
@@ -606,26 +609,27 @@ def test_replay_preserves_artifact_of_the_result_when_output_aliases_it(tmp_path
     assert again.code == 0, again.output
 
 
-# NOTE: a retry in the run directory of an earlier run (#804): its result, in either encoding, and in the GDS mode
-#       the LVS database that it refers to, which a rejected retry must keep, also from --out-result,
-#       which it writes before it knows the run directory, if that couldn't be in it
+# NOTE: a retry in the run directory of an earlier run (#804): its result and the connectivity snapshot that it refers
+#       to, each in either encoding, and in the GDS mode the LVS database that it refers to, which a rejected retry
+#       must keep, also from --out-result, which it writes before it knows the run directory, if that couldn't be in it
 @pytest.mark.parametrize('option', ['--out-result', '--out-netlist'])
-@pytest.mark.parametrize('saved', ['result-json', 'result-pb', 'lvs-database'])
+@pytest.mark.parametrize('saved', ['result-json', 'result-pb', 'snapshot-json', 'snapshot-pb', 'lvs-database'])
 def test_retry_preserves_result_when_output_aliases_it(tmp_path: Path, option: str, saved: str):
     out_dir = tmp_path / 'output'
+    kind, _, result_format = saved.partition('-')
     if saved == 'lvs-database':
         def run(*arguments: str) -> Run:
             return extract_with_its_lvs(out_dir, *arguments)
     else:
-        result_format = saved.removeprefix('result-')
-
         def run(*arguments: str) -> Run:
             return extract(out_dir, NFET, '--mode', 'RC', '--pex-result-format', result_format, *arguments)
     first = run()
     assert first.code == 0, first.output
-    destination = first.result_path.parent / 'nfet_li1.lvsdb.gz' if saved == 'lvs-database' else first.result_path
-    description = 'the LVS database' if saved == 'lvs-database' else 'the 2.5D extraction result'
-    saved_files = {path: path.read_bytes() for path in {first.result_path, destination}}
+    snapshot = first.result_path.parent / read_pex_result(first.result_path).inputs.connectivity_snapshot.path
+    destination, description = {'result': (first.result_path, 'the 2.5D extraction result'),
+                                'snapshot': (snapshot, 'the connectivity snapshot'),
+                                'lvs': (first.result_path.parent / 'nfet_li1.lvsdb.gz', 'the LVS database')}[kind]
+    saved_files = {path: path.read_bytes() for path in {first.result_path, snapshot, destination}}
 
     retry = run(option, str(destination))
     assert retry.code == 1, retry.output

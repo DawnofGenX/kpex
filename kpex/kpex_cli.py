@@ -2030,6 +2030,8 @@ class KpexCLI:
         if args.run_2_5D:
             path = cls.kpex_2_5d_result_stem(args) + args.pex_result_format.suffix
             files.append((f'the 2.5D extraction result {path} of the run', Path(path)))
+            path = cls.connectivity_snapshot_stem(args) + args.pex_result_format.suffix
+            files.append((f'the connectivity snapshot {path} of the run', Path(path)))
         if args.run_fastercap:
             path = cls.fastercap_result_stem(args) + args.pex_result_format.suffix
             files.append((f'the FasterCap result {path} of the run', Path(path)))
