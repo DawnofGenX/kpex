@@ -207,7 +207,7 @@ def _validated_rcx25_artifacts(result: PEXResult) -> List[ArtifactReference]:
         raise ValueError(f'a result of mode {mode} needs its capacitances')
     else:
         _validate_analytical_capacitances(cell.c_result.analytical_result, node_ids_by_net)
-    return _validated_input_artifacts(result)
+    return input_artifacts(result)
 
 
 def _validated_networks(networks: Iterable[RNetwork]) -> Dict[str, Set[int]]:
@@ -284,10 +284,12 @@ def _validate_analytical_capacitances(capacitances: AnalyticalCapacitanceResult,
                              f"{capacitance.capacitance} F, not a finite value ≥ 0")
 
 
-def _validated_input_artifacts(result: PEXResult) -> List[ArtifactReference]:
+def input_artifacts(result: PEXResult) -> List[ArtifactReference]:
     """
-    :return: the artifacts among the inputs: the connectivity snapshot,
-             and the LVS database, if the extraction run wrote it
+    :param result: of the 2.5D engine
+    :return: the artifacts among its inputs: the connectivity snapshot, and the LVS database, if the extraction
+             run wrote it
+    :raise ValueError: for invalid inputs
     """
     if not result.HasField('inputs'):
         raise ValueError('the inputs it derives from are missing')

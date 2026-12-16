@@ -60,6 +60,7 @@ packages = [
 include = [
     { path = "examples/calibration/length/workflow.pb.json", format = "sdist" },
     { path = "examples/calibration/length/README.md", format = "sdist" },
+    { path = "scripts/calibration_batch/*", format = "sdist" },
     { path = "examples/calibration/sky130-overlap/**/*", format = "sdist" },
     "kpex",
     "pdk/**/*",

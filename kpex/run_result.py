@@ -42,6 +42,7 @@ import logging
 import os
 from typing import *
 
+from .common.path_validation import write_destination
 from .extraction_engine import ExtractionEngine
 from .log import (
     deregister_additional_handler,
@@ -179,8 +180,11 @@ class RunResult:
         :return: where the result file goes: into the run directory once it is known, and to --out-result
         """
         paths = [os.path.join(self.run_dir, RESULT_FILE_NAME)] if self.run_dir is not None else []
-        if self.out_result_path is not None and os.path.abspath(self.out_result_path) not in paths:
-            paths.append(os.path.abspath(self.out_result_path))
+        if self.out_result_path is not None:
+            # NOTE: the destination that the checks of the arguments compared with the files of the run
+            destination = str(write_destination(self.out_result_path))
+            if destination not in paths:
+                paths.append(destination)
         return paths
 
     def to_json(self) -> Dict[str, Any]:

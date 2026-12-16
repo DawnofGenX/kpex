@@ -34,6 +34,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import shutil
 import sys
 from typing import *
 from unittest import mock
@@ -57,9 +58,10 @@ from kpex.rcx25.r.r_extractor import RExtractionTechError
 from kpex.run_result import RESULT_FILE_NAME
 from kpex.tech_info import TechDefError, TechInfo
 from kpex.version import __version__
+from tests.common.file_system import file_system_identifies
 from kpex_protobuf.kpex.result.pex_result_pb2 import PEXResult
 import kpex_protobuf.kpex.tech.tech_pb2 as tech_pb2
-from tests.common.cli_runner import run_cli
+from tests.common.cli_runner import run_cli, run_cli_process
 from tests.common.device_model_mappings import NMOS, device_models
 from tests.common.lvsdb_fixtures import lvsdb_fixture_path
 from tests.common.pdk_test_config import PDKName, PDKTestConfig
@@ -901,15 +903,227 @@ def test_result_file_of_a_failed_check_has_its_problems(tmp_path):
 
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File")
-def test_out_result_that_cannot_be_written_fails_before_the_run(tmp_path):
+@pytest.mark.parametrize('out_dir', ['out', '.'], ids=['outside', 'below'])
+def test_out_result_that_cannot_be_written_fails_before_the_run(tmp_path, out_dir: str):
+    # NOTE: below --out-dir, once the checks of the arguments have found it to be no file of the run (#804)
     (tmp_path / 'file').write_text('', encoding='utf-8')
     out_result_path = tmp_path / 'file' / 'result.json'
-    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D',
-                                            '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
-                                            '--out-dir', str(tmp_path / 'out'), '--out-result', str(out_result_path)])
+    with mock.patch.object(KpexCLI, 'run_kpex_2_5d_engine', side_effect=AssertionError('runs')):
+        code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D',
+                                                '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
+                                                '--out-dir', str(tmp_path / out_dir),
+                                                '--out-result', str(out_result_path)])
     assert code == ExitCode.USAGE, output
     assert f"Can't write the result file to: {out_result_path}: " in output
-    assert not (tmp_path / 'out').exists()  # NOTE: before the run, which writes its logs into --out-dir
+    if out_dir == 'out':
+        assert not (tmp_path / 'out').exists()  # NOTE: before the run, which writes its logs into --out-dir
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('out_dir', ['out', '.'], ids=['outside', 'below'])
+def test_out_result_of_arguments_that_name_no_run_directory(tmp_path, out_dir: str):
+    # NOTE: below --out-dir, --out-result could be a file of a run directory that the arguments don't name:
+    #       a missing layout, of which the run doesn't know the cell (#804)
+    out_result_path = tmp_path / 'run.json'
+    gds_path = tmp_path / 'missing.gds'
+    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--gds', str(gds_path),
+                                            '--out-dir', str(tmp_path / out_dir),
+                                            '--out-result', str(out_result_path)])
+    assert code == 1, output
+    if out_dir == 'out':
+        with open(out_result_path, encoding='utf-8') as f:
+            result = json.load(f)
+        assert result['exit_code'] == 1
+        assert f"Can't read GDS file (LVS input) at path {gds_path}" in result['errors']
+    else:
+        assert not out_result_path.exists()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+def test_outputs_that_alias_each_other_are_a_usage_error(tmp_path):
+    # NOTE: --out-result is written first, and then at each stage, over the netlist
+    out_result_path = tmp_path / 'run.json'
+    netlist_path = tmp_path / 'sub' / '..' / 'run.json'
+    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D',
+                                            '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
+                                            '--out-dir', str(tmp_path / 'out'), '--out-result', str(out_result_path),
+                                            '--out-netlist', str(netlist_path)])
+    assert code == ExitCode.USAGE, output
+    assert f"--out-netlist {netlist_path} would overwrite --out-result {out_result_path}" in ' '.join(output.split())
+    assert not out_result_path.exists() and not (tmp_path / 'out').exists()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+def test_first_run_output_in_other_case_of_its_result(tmp_path):
+    # NOTE: neither exists yet: the file system of the run directory decides whether they are one file (#804)
+    out_dir = tmp_path / 'out'
+    netlist_path = out_dir / 'nfet_li1__nfet_li1' / 'NFET_LI1_K25D_PEX_RESULT.PB'
+    result_path = out_dir / 'nfet_li1__nfet_li1' / 'nfet_li1_k25d_pex_result.pb'
+    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'CC',
+                                            '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
+                                            '--out-dir', str(out_dir), '--out-netlist', str(netlist_path)])
+    if file_system_identifies(tmp_path, result_path.name, netlist_path.name):
+        assert code == 1, output
+        assert (f"--out-netlist {netlist_path} would overwrite the 2.5D extraction result {result_path} of the run"
+                in ' '.join(output.split()))
+        assert not result_path.exists()
+    else:
+        assert code == 0, output
+        read_pex_result(result_path)
+        assert netlist_path.is_file()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('out_result_name, netlist_name',
+                         [('caf\u00e9.txt', 'cafe\u0301.txt'),
+                          ('a' * 195 + 'strasse.txt', 'a' * 195 + 'stra\u00dfe.txt'),
+                          ('a' * 195 + 'stra\u00dfe.txt', 'a' * 195 + 'strasse.txt')],
+                         ids=['normalization', 'long-case-folding', 'long-case-folding-reversed'])
+def test_outputs_by_names_that_the_file_system_may_take_for_one(tmp_path, out_result_name: str, netlist_name: str):
+    # NOTE: neither exists yet: the file system decides whether the composed é and e with a combining accent, or ß
+    #       and ss, are one file, as on macOS, where the netlist would replace the result file, or two, as on Linux;
+    #       also for names of 205 and 206 characters, which a comparison under a prefix took for two (#804)
+    out_dir = tmp_path / 'out'
+    out_dir.mkdir()
+    out_result_path, netlist_path = out_dir / out_result_name, out_dir / netlist_name
+    one_file = file_system_identifies(out_dir, out_result_path.name, netlist_path.name)
+    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'CC',
+                                            '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
+                                            '--out-dir', str(out_dir), '--out-result', str(out_result_path),
+                                            '--out-netlist', str(netlist_path)])
+    if one_file is not False:  # NOTE: also where the file system rejects a name, which the run can't write then
+        assert code == ExitCode.USAGE, output
+        assert (f'--out-netlist {netlist_path} would overwrite --out-result {out_result_path}'
+                in ' '.join(output.split()))
+        assert list(out_dir.iterdir()) == []
+    else:
+        assert code == 0, output
+        assert json.loads(out_result_path.read_text(encoding='utf-8'))['exit_code'] == 0
+        assert netlist_path.read_text(encoding='utf-8').startswith('*')
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+def test_out_result_through_symbolic_link_and_parent_reference(tmp_path):
+    # NOTE: POSIX follows `link` before `..`, unlike os.path.abspath, so the result goes beside `child`, where the
+    #       checks find no input, while Windows drops `link\..` from the name first, so it would be the LVS
+    #       database beside `link`, which stays either way (#804)
+    lvs_database = tmp_path / 'nfet_li1.lvsdb.gz'
+    shutil.copyfile(lvsdb_fixture_path('sky130A', NFET_GDS_PATH), lvs_database)
+    original = lvs_database.read_bytes()
+    (tmp_path / 'dir' / 'child').mkdir(parents=True)
+    link = tmp_path / 'link'
+    link.symlink_to(tmp_path / 'dir' / 'child', target_is_directory=True)
+    (link / '..' / 'probe').touch()
+    follows_link = (tmp_path / 'dir' / 'probe').exists()
+    out_result_path = link / '..' / lvs_database.name
+    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'CC',
+                                            '--lvsdb', str(lvs_database), '--out-dir', str(tmp_path / 'out'),
+                                            '--out-result', str(out_result_path)])
+    assert lvs_database.read_bytes() == original
+    if follows_link:
+        assert code == 0, output
+        assert json.loads((tmp_path / 'dir' / lvs_database.name).read_text(encoding='utf-8'))['exit_code'] == 0
+    else:
+        assert code == ExitCode.USAGE, output
+        assert f'--out-result {out_result_path} would overwrite --lvsdb {lvs_database}' in ' '.join(output.split())
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.skipif(os.name != 'nt', reason='a drive letter that names no drive exists only on Windows')
+def test_out_result_on_drive_that_is_not_available_is_a_usage_error(tmp_path):
+    # NOTE: the drive is its own parent and doesn't exist: the search for an existing directory ends there, and
+    #       the timeout fails a regression rather than hanging
+    letter = next(letter for letter in 'ZYXWVUTSRQPONMLKJIHGFED' if not Path(f'{letter}:/').exists())
+    out_result_path = Path(f'{letter}:/results/run.json')
+    process = run_cli_process('kpex', ['extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'CC',
+                                       '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
+                                       '--out-dir', str(tmp_path / 'out'), '--out-result', str(out_result_path)],
+                              timeout=300)
+    assert process.returncode == ExitCode.USAGE, process.stderr
+    assert (f'--out-result {out_result_path} lies on {letter}:\\, which is not available'
+            in ' '.join(process.stderr.split())), process.stderr
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "FasterCap")
+def test_output_that_aliases_the_fastercap_result_is_rejected(tmp_path):
+    # NOTE: rejected before FasterCap runs, which needs no executable then (#804)
+    destination = tmp_path / 'nfet_li1__nfet_li1' / 'nfet_li1_FasterCap_Result.pb.json'
+    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--fastercap',
+                                            '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
+                                            '--out-dir', str(tmp_path), '--pex-result-format', 'json',
+                                            '--out-netlist', str(destination)])
+    assert code == 1, output
+    assert (f"--out-netlist {destination} would overwrite the FasterCap result {destination} of the run"
+            in ' '.join(output.split()))
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "PEX25D")
+@pytest.mark.parametrize('option', ['--out-file', '--out-scene'])
+def test_pex25d_output_that_aliases_its_lvs_database_is_a_usage_error(option: str, tmp_path):
+    # A hard link to a copy of the LVS database, which pex25d would overwrite otherwise
+    lvs_database = tmp_path / 'nfet_li1.lvsdb.gz'
+    shutil.copyfile(lvsdb_fixture_path('sky130A', NFET_GDS_PATH), lvs_database)
+    destination = tmp_path / ('nfet_li1.pex25d' if option == '--out-file' else 'nfet_li1.pex25d.scene.pb')
+    os.link(lvs_database, destination)
+    original = lvs_database.read_bytes()
+    code, output = run_cli(KpexCLI().main, ['kpex', 'pex25d', '--pdk', 'sky130A', '--lvsdb', str(lvs_database),
+                                            '--out-dir', str(tmp_path / 'out'), option, str(destination)])
+    assert code == ExitCode.USAGE, output
+    assert f"{option} {destination} would overwrite --lvsdb {lvs_database}" in ' '.join(output.split())
+    assert lvs_database.read_bytes() == original
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "VACASK")
+@pytest.mark.parametrize('alias', [True, False], ids=['hard-link', 'distinct'])
+def test_vacask_options_file_that_aliases_an_input_is_a_usage_error(tmp_path, alias: bool):
+    # NOTE: --out-netlist names the circuit, and beside it its options file, which a hard link can make an input
+    lvs_database = tmp_path / 'nfet_li1.lvsdb.gz'
+    shutil.copyfile(lvsdb_fixture_path('sky130A', NFET_GDS_PATH), lvs_database)
+    circuit_path, options_path = tmp_path / 'circuit.inc', tmp_path / 'circuit.options.inc'
+    if alias:
+        os.link(lvs_database, options_path)
+    original = lvs_database.read_bytes()
+    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'CC',
+                                            '--lvsdb', str(lvs_database), '--out-dir', str(tmp_path / 'out'),
+                                            '--netlist-format', 'vacask', '--out-netlist', str(circuit_path)])
+    assert lvs_database.read_bytes() == original
+    if alias:
+        assert code == ExitCode.USAGE, output
+        assert (f"the VACASK options file {options_path} of --out-netlist {circuit_path} would overwrite "
+                f"--lvsdb {lvs_database}") in ' '.join(output.split())
+        assert not circuit_path.exists()
+    else:
+        assert code == 0, output
+        assert circuit_path.is_file() and options_path.is_file()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "PEX25D")
+@pytest.mark.parametrize('scene', ['-', 'nfet_li1.pex25d.scene.pb'], ids=['standard-output', 'file'])
+def test_pex25d_standard_output_takes_one_artifact(tmp_path, scene: str):
+    # NOTE: '-' for --out-file and --out-scene: the second would follow the first, which no reader takes apart
+    scene_path = scene if scene == '-' else str(tmp_path / scene)
+    run = run_cli_process('kpex', ['pex25d', '--pdk', 'sky130A',
+                                   '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
+                                   '--out-dir', str(tmp_path / 'out'), '--out-file', '-', '--out-scene', scene_path],
+                          env={'COLUMNS': '300'})
+    if scene == '-':
+        assert run.returncode == ExitCode.USAGE, run.stderr
+        assert '--out-file - and --out-scene - would both write to standard output' in run.stderr, run.stderr
+        assert run.stdout == ''
+    else:
+        assert run.returncode == 0, run.stderr
+        assert read_pex25d_text(run.stdout.encode('utf-8'), '<stdout>').conductors, run.stderr
+        assert Path(scene_path).is_file()
 
 
 @allure.parent_suite("Unit Tests")

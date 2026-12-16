@@ -1,0 +1,202 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# One local Docker daemon. Hold the lock across preflight, dispatch and analysis.
+set -euo pipefail
+export LC_ALL=C COPYFILE_DISABLE=1
+umask 077
+cd -- "$(dirname -- "$0")"
+
+die() { echo "$*" >&2; exit 1; }
+usage() { die "Usage: ./batch build | preflight | pilot | run [--workers 1..8] | analyze | pack [directory]"; }
+action=${1:-}
+workers=1
+case "$action" in
+    run)
+        if [[ $# == 3 && $2 == --workers && $3 =~ ^[1-8]$ ]]; then
+            workers=$3
+        elif [[ $# == 1 ]]; then
+            workers=auto
+        else
+            usage
+        fi ;;
+    pack) (( $# <= 2 )) || usage ;;
+    build|preflight|pilot|analyze) [[ $# == 1 ]] || usage ;;
+    *) usage ;;
+esac
+mkdir .batch.lock || die "Batch locked. Check for running workers before removing .batch.lock"
+trap 'rmdir .batch.lock' EXIT
+reserve() {
+    local free
+    free=$(df -Pk "$1" | awk 'END {print $4}')
+    [[ $free =~ ^[0-9]+$ && $free -ge $2 ]] || die "Require $2 KiB free on $1"
+}
+checksum() {
+    if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi
+}
+if [[ $action == pack ]]; then
+    [[ -d results ]] || die "No results directory"
+    dest=$(cd -- "${2:-.}" && pwd -P)
+    [[ $dest/ != "$(pwd -P)/results/"* ]] || die "Choose a destination outside results"
+    size=$(du -sk results | cut -f1)
+    reserve "$dest" "$((size * 2 + 12 * 1024 * 1024))"
+    folder=$(mktemp -d "$dest/calibration-XXXXXXXX")
+    tar -czf "$folder/results.tar.gz" results
+    echo "$folder"
+    (cd "$folder" && checksum results.tar.gz | tee results.tar.gz.sha256)
+    exit
+fi
+checksum -c SHA256SUMS >/dev/null
+# A previous extraction can leave stale wheels and workflows alongside
+# the verified inputs. Never send these to pip or schedule their solves.
+expected=$(awk '$2 ~ /^(wheels|workflows)\// {print $2}' SHA256SUMS | sort)
+actual=$(printf '%s\n' wheels/*.whl workflows/*.pb.json | sort)
+[[ $actual == "$expected" ]] || die "Unexpected wheels or workflows. Extract the bundle in an empty directory"
+[[ $PWD != *,* ]] || die "Docker bind paths must not contain commas"
+read -r os arch version root < <(docker info --format '{{.OSType}} {{.Architecture}} {{.CgroupVersion}} {{.DockerRootDir}}')
+case "$os/$arch" in
+    linux/x86_64|linux/amd64) platform=linux/amd64 ;;
+    linux/aarch64|linux/arm64) platform=linux/arm64 ;;
+    *) die "Expected Linux amd64 or arm64 Docker daemon, got $os/$arch" ;;
+esac
+worker_gib=5
+limits=(--memory "${worker_gib}g" --memory-swap "${worker_gib}g")
+case "$version" in
+    1) limits+=(--memory-swappiness 0) ;;
+    2) ;;
+    *) die "Expected cgroup v1 or v2" ;;
+esac
+host=$(uname -s)
+echo "$host host, Docker $platform, cgroup v$version"
+case "$host" in
+    Darwin)
+        volume=${DOCKER_DISK:-"$HOME/Library/Containers/com.docker.docker/Data/vms/0/data/Docker.raw"}
+        [[ -f $volume ]] || die "Set DOCKER_DISK to the Docker Desktop disk image"
+        spare=1 ;;
+    Linux)
+        [[ $root == /* ]] || die "Cannot determine Docker storage location"
+        # Docker's own directory is often private. Check its enclosing mount.
+        volume=$(awk -v path="$root/" 'index(path,$2"/")==1 && length($2)>length(best) {best=$2}
+            END {print best ? best : "/"}' /proc/mounts)
+        spare=12 ;;
+    *) die "Expected a Linux or macOS host" ;;
+esac
+if [[ $action == build ]]; then
+    base=$(awk '$1=="FROM" {print $2; exit}' Dockerfile)
+    needed=48
+    if docker image inspect "$base" >/dev/null 2>&1; then needed=18; fi
+    reserve "$volume" "$((needed * 1024 * 1024))"
+    tar --format=ustar -czf - Dockerfile wheels/*.whl | docker build --platform "$platform" --iidfile .batch-image.new -
+    mv .batch-image.new .batch-image
+    exit
+fi
+[[ -f .batch-image ]] || die "Run ./batch build first"
+image=$(<.batch-image)
+[[ $image =~ ^sha256:[a-f0-9]{64}$ ]] || die "Invalid Docker image ID"
+reserve "$volume" "$((12 * 1024 * 1024))"
+reserve . "$((12 * 1024 * 1024))"
+
+# Size against the Docker VM on macOS, never the Mac's physical RAM.
+# Query inside the selected image without running the solver entrypoint.
+probe=$(docker run --rm --platform "$platform" --network none --read-only --cap-drop ALL \
+    --memory 128m --memory-swap 128m --entrypoint /bin/bash "$image" -ec '
+        grep "^MemAvailable:" /proc/meminfo
+        df -Pk /
+        lscpu -p=CPU,CORE,SOCKET')
+mem=$(awk '$1=="MemAvailable:" {print $2}' <<<"$probe")
+disk=$(awk '$NF=="/" {print $4}' <<<"$probe")
+[[ $disk =~ ^[0-9]+$ && $disk -ge $((12 * 1024 * 1024)) ]] || die "Require 12 GiB free in Docker"
+[[ $mem =~ ^[0-9]+$ ]] || die "Cannot determine Docker memory availability"
+cpus=()
+while read -r cpu; do cpus+=("$cpu"); done < <(
+    awk -F, '/^[0-9]+,/ && !used[$3,$2]++ {print $1}' <<<"$probe")
+capacity=$(( (mem / 1024 / 1024 - spare) / worker_gib ))
+if (( capacity > ${#cpus[@]} )); then capacity=${#cpus[@]}; fi
+if (( capacity > 8 )); then capacity=8; fi
+if [[ $host == Darwin && $capacity -gt 1 ]]; then capacity=1; fi
+if (( capacity < 0 )); then capacity=0; fi
+echo "${#cpus[@]} cores, $((mem / 1024)) MiB available, worker limit $capacity"
+if [[ $workers == auto ]]; then workers=$capacity; fi
+(( workers >= 1 && workers <= capacity )) || die "Insufficient resources for requested workers and $spare GiB reserve"
+
+mkdir -p results
+session=$(mktemp -d results/session-XXXXXXXX)
+prefix="kpex-$(id -u)-${session##*/}"
+cancel() {
+    trap - INT TERM HUP
+    touch "$session/stop"
+    for ((slot=0; slot<workers; slot++)); do
+        docker stop -t 5 "$prefix-$slot" >/dev/null 2>&1 || true
+    done
+    wait || true
+    exit 130
+}
+trap cancel INT TERM HUP
+
+container() {
+    local slot=$1 study=$2
+    shift 2
+    [[ ! -e $session/stop ]] || return 1
+    docker run --rm --cgroupns=private --platform "$platform" --name "$prefix-$slot" --user "$(id -u):$(id -g)" \
+        --cpuset-cpus "${cpus[slot]}" "${limits[@]}" --network none --read-only \
+        --tmpfs /tmp:rw,exec,nosuid,size=256m,mode=1777 --cap-drop ALL --security-opt=no-new-privileges \
+        --mount "type=bind,src=$PWD/workflows,dst=/workflows,readonly" \
+        --mount "type=bind,src=$PWD/results/$study,dst=/out" \
+        "$image" "/workflows/$study.pb.json" /out "$image" "$@"
+}
+
+studies=()
+for file in workflows/*.pb.json; do
+    study=${file##*/}
+    study=${study%.pb.json}
+    [[ $study =~ ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$ ]] || die "Expected NAME.pb.json workflows"
+    studies+=("$study")
+    mkdir -p "results/$study"
+    echo "Checking $study with cgroup v$version"
+    container 0 "$study" preflight > "$session/$study.log"
+    grep -v '^Pending ' "$session/$study.log"
+done
+if [[ $action == preflight ]]; then exit; fi
+
+# Keep one geometry on the same core through its ordered refinements.
+# Finish the first coarse task alone before allowing parallel work.
+solve() {
+    local slot=$1 study=$2 task=$3
+    echo "$(date -u +%FT%TZ) $study $task $4 $5 on CPU ${cpus[slot]}"
+    if ! container "$slot" "$study" solve "$task"; then
+        touch "$session/stop"
+        return 1
+    fi
+}
+lane() {
+    local slot=$1 study=$2 kind task geometry level
+    while read -r kind task geometry level; do
+        [[ $kind == Pending && $task != "$pilot" ]] || continue
+        (( (10#${task:1:4} - 1) % workers == slot )) || continue
+        solve "$slot" "$study" "$task" "$geometry" "$level" || return 1
+    done < "$session/$study.log"
+}
+if [[ $action == run || $action == pilot ]]; then
+    for study in "${studies[@]}"; do
+        pilot=
+        if grep -q '^0/' "$session/$study.log"; then
+            read -r pilot geometry level < <(awk '$1=="Pending" {print $2,$3,$4; exit}' "$session/$study.log")
+            solve 0 "$study" "$pilot" "$geometry" "$level"
+        fi
+        if [[ $action == pilot ]]; then continue; fi
+        pids=()
+        for ((slot=0; slot<workers; slot++)); do
+            lane "$slot" "$study" &
+            pids+=("$!")
+        done
+        failed=0
+        for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+        (( !failed )) || die "Batch stopped. Inspect results/$study/attempts and rerun to resume"
+    done
+fi
+if [[ $action == pilot ]]; then exit; fi
+# A scientific rejection in one workflow must not suppress the other report.
+failed=0
+for study in "${studies[@]}"; do
+    container 0 "$study" analyze || failed=1
+done
+exit "$failed"

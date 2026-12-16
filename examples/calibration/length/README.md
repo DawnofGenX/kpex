@@ -1,5 +1,9 @@
 # Repeat a finite-length calibration study
 
+For independent solves on a Linux server or a Mac with Docker Desktop, use
+the [batch launcher](../../../scripts/calibration_batch/README.md) with the
+same workflow specification.
+
 Generate an editable workflow without preparing geometry or running solvers:
 
 ```sh
@@ -22,11 +26,17 @@ Targets:
 - `collect`, `study`, `qualify` and `fit` are offline stages
 - `all` executes the complete sequence and stops on a failed stage
 
-Use GNU Make 3.81 or later with a POSIX shell and KPEX on the Python path. Solves require
-an enclosing Linux cgroup with a hard memory cap at most the specification's limit and
-zero swap. For the example, configure the container with `--memory=5g --memory-swap=5g`.
-The workflow verifies these limits before solving and always uses one job and one thread.
-It does not provision a container or silently fall back to an unbounded host run.
+Use GNU Make 3.81 or later with a POSIX shell and KPEX on the Python path.
+Run `make limits` in the Linux container before solving. The hard memory cap
+covers the entire Makefile process tree and must be at most `memory_limit_bytes`.
+For this example, start the container with `--memory=5g --memory-swap=5g`.
+
+- On `cgroup v2`, verify that `memory.swap.max` is zero
+- On `cgroup v1`, also pass `--memory-swappiness=0` and use a host with swap disabled
+
+The generated Makefile checks the limits before solving and uses one job and
+one thread. Only the supervised batch launcher monitors swap throughout each
+task and can run on a `cgroup v1` host with swap enabled.
 
 Successful stages have checksums of their declared evidence. Repeating a target verifies
 those bytes and reuses the result. Failed or interrupted stages retain their output without

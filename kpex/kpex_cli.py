@@ -60,8 +60,10 @@ from .common.artifacts import (
     ArtifactError, ProtobufEncoding, artifact_path, artifact_reference, sha256_file, verify_artifacts,
 )
 from .common.connectivity_snapshot import read_connectivity_snapshot, write_connectivity_snapshot
-from .common.pex_result import read_pex_result, remove_pex_result, write_pex_result
-from .common.path_validation import FileValidationResult, same_file, validate_files
+from .common.pex_result import input_artifacts, read_pex_result, remove_pex_result, write_pex_result
+from .common.path_validation import (
+    FileValidationResult, output_alias_problems, same_file, validate_files, write_destination
+)
 from .env import EnvVar, Env
 from .extraction_engine import ExtractionEngine
 from .fastercap.fastercap_input_builder import FasterCapInputBuilder
@@ -110,9 +112,10 @@ from .netlist.spice_hierarchy import SpiceEvaluationError
 from .netlist.spice_netlist import SpiceNetlist
 from .netlist.spice_reader import SpiceReader, SpiceReaderError
 from .netlist.spice_syntax import read_subcircuit_ports
-from .netlist.vacask_writer import VacaskWriterError
+from .netlist.vacask_writer import VacaskWriterError, vacask_output_paths
 from .pex25d.artifact import (
     CANONICAL_SUFFIX,
+    STDIO_PATH,
     ArtifactFormat,
     ArtifactKind,
     ArtifactNamingError,
@@ -212,6 +215,10 @@ from .version import __version__
 # ------------------------------------------------------------------------------------
 
 PROGRAM_NAME = "kpex"
+
+# The options of 'kpex pex25d' that name the files of its artifacts, '-' for standard output, and their attributes
+PEX25D_OUTPUT_OPTIONS: Final[Tuple[Tuple[str, str], ...]] = (('--out-file', 'pex25d_file_path'),
+                                                             ('--out-scene', 'pex25d_scene_path'))
 
 
 class ArgumentValidationError(Exception):
@@ -837,13 +844,6 @@ class KpexCLI:
                 if extracting:
                     parser_extract.error(f'--from-result writes netlists without extracting, '
                                          f'not with {", ".join(extracting)}')
-                # --out-result is written before the result is read, even for an unsuccessful run.
-                for option, destination in (('--out-result', args.out_result_path),
-                                            ('--out-netlist', args.output_netlist_path),
-                                            ('--out_spice', args.output_spice_path)):
-                    if destination and same_file(Path(args.from_result_path), Path(destination)):
-                        parser_extract.error(f'{option} {destination} would overwrite '
-                                             f'--from-result {args.from_result_path}')
                 try:
                     ProtobufEncoding.of_path(Path(args.from_result_path))
                 except ArtifactError as exc:
@@ -861,6 +861,16 @@ class KpexCLI:
             parser = parser_extract if args.command == 'extract' else parser_pex25d
             parser.error("--port-labels top needs --gds, also with --lvsdb, "
                          "as the LVS database has flattened its labels")
+        # NOTE: before the first write, to --out-result, also of a run that fails (see main);
+        #       the files of the run are checked once validate_args knows them (#804)
+        problems = output_alias_problems(KpexCLI.output_files(args), KpexCLI.input_files(args))
+        standard_output = KpexCLI.standard_output_options(args)
+        if len(standard_output) > 1:
+            problems.append(f"{' and '.join(standard_output)} would both write to standard output")
+        if problems:
+            parser = parser_extract if args.command == 'extract' else parser_pex25d
+            parser.error('\n'.join(problems))
+        args.out_result_checked = not KpexCLI.out_result_may_alias_run_files(args)
 
         # The engine switches only exist on 'extract'. Defaulting them here keeps
         # the shared validation and logging paths free of subcommand checks.
@@ -1209,11 +1219,6 @@ class KpexCLI:
                       "--out-scene (the resolved PEX25DScene), or both.")
                 found_errors = True
 
-            if args.pex25d_file_path is not None \
-                    and args.pex25d_file_path == args.pex25d_scene_path:
-                error("--out-file and --out-scene point at the same destination")
-                found_errors = True
-
             # Resolved here rather than at write time so that a mistyped output
             # name fails now, and not after a multi-minute LVS run.
             args.pex25d_file_spec = None
@@ -1251,6 +1256,16 @@ class KpexCLI:
         needs_lvs = getattr(args, 'input_mode', None) == InputMode.GDS and \
                     (args.command != 'extract' or
                      (args.run_fastcap or args.run_fastercap or args.run_2_5D) and args.from_result_path is None)
+
+        # NOTE: unknown with --from-result if the arguments fail before its result is read: then --out-result
+        #       stays unwritten, as it could be one of them (#804)
+        result_files = KpexCLI.result_files(args, needs_lvs) if hasattr(args, 'output_dir_path') else None
+        if result_files is not None:
+            if not args.out_result_checked:
+                args.out_result_checked = not output_alias_problems(KpexCLI.out_result_file(args), result_files)
+            for problem in output_alias_problems(KpexCLI.output_files(args), result_files):
+                error(problem)
+                found_errors = True
 
         exe_path_by_tool: Dict[Tool, str] = {}
         if needs_lvs:
@@ -1377,7 +1392,7 @@ class KpexCLI:
         expanded_netlist_csv_path = os.path.join(args.output_dir_path,
                                                  f"{args.effective_cell_name}_FasterCap_Expanded_Netlist.csv")
         reduced_netlist_path = os.path.join(args.output_dir_path, f"{args.effective_cell_name}_FasterCap_Reduced_Netlist.cir")
-        result_stem = os.path.join(args.output_dir_path, f"{args.effective_cell_name}_FasterCap_Result")
+        result_stem = self.fastercap_result_stem(args)
         result_path = result_stem + args.pex_result_format.suffix
 
         from .tool_version_constraints import FASTERCAP_NUMERICAL_REPORT
@@ -1912,6 +1927,116 @@ class KpexCLI:
         self.run_result.add_file(FileKind.CONNECTIVITY_SNAPSHOT, str(path), engine=ExtractionEngine.K25D)
         args.rcx25_inputs.connectivity_snapshot.CopyFrom(reference)
         return connectivity_netlist(snapshot)
+
+    @staticmethod
+    def fastercap_result_stem(args: argparse.Namespace) -> str:
+        """
+        :return: the path of the saved result of FasterCap, without the suffix of its encoding
+        """
+        return os.path.join(args.output_dir_path, f"{args.effective_cell_name}_FasterCap_Result")
+
+    @staticmethod
+    def out_result_file(args: argparse.Namespace) -> List[Tuple[str, Path]]:
+        """
+        :return: the result file that --out-result names, if any, described by the option
+        """
+        path = args.out_result_path
+        return [] if path is None else [(f'--out-result {path}', write_destination(path))]
+
+    @staticmethod
+    def output_files(args: argparse.Namespace) -> List[Tuple[str, Path]]:
+        """
+        :return: the files that options name for the run to write, each described, but standard output
+                 (see standard_output_options)
+        """
+        files = KpexCLI.out_result_file(args)
+        # NOTE: --out_spice is the former name of --out-netlist, which validate_args sets to it
+        #       (and rejects both, before the netlists are written)
+        spice_path = getattr(args, 'output_spice_path', None)
+        option, netlist_path = ('--out_spice', spice_path) if spice_path else \
+            ('--out-netlist', getattr(args, 'output_netlist_path', None))
+        if netlist_path:
+            files.append((f'{option} {netlist_path}', Path(netlist_path)))
+            if getattr(args, 'netlist_format', None) == NetlistFormat.VACASK:
+                _, options_path = vacask_output_paths(netlist_path)
+                files.append((f'the VACASK options file {options_path} of {option} {netlist_path}',
+                              Path(options_path)))
+        for option, attribute in PEX25D_OUTPUT_OPTIONS:
+            path = getattr(args, attribute, None)
+            if path is not None and path != STDIO_PATH:
+                files.append((f'{option} {path}', Path(path)))
+        return files
+
+    @staticmethod
+    def standard_output_options(args: argparse.Namespace) -> List[str]:
+        """
+        :return: the options that write to standard output, each with its value
+        """
+        return [f'{option} {STDIO_PATH}' for option, attribute in PEX25D_OUTPUT_OPTIONS
+                if getattr(args, attribute, None) == STDIO_PATH]
+
+    @staticmethod
+    def input_files(args: argparse.Namespace) -> List[Tuple[str, Path]]:
+        """
+        :return: the files that options name for the run to read, each described by its option
+        """
+        inputs = (('--gds', args.gds_path), ('--lvsdb', args.lvsdb_path), ('--schematic', args.schematic_path),
+                  ('--tech-catalog', args.tech_catalog_path),
+                  ('--check-device-caps', getattr(args, 'device_capacitance_reference_path', None)),
+                  ('--magicrc', getattr(args, 'magicrc_path', None)),
+                  ('--from-result', getattr(args, 'from_result_path', None)))
+        return [(f'{option} {path}', Path(path)) for option, path in inputs if path]
+
+    @staticmethod
+    def out_result_may_alias_run_files(args: argparse.Namespace) -> bool:
+        """
+        :return: whether --out-result could name a file of the run that validate_args knows only: with
+                 --from-result, any artifact that its result names, else a file of a run directory, which lies
+                 below --out-dir, but can be a symbolic link to elsewhere (#804); also if --out-dir can't be
+                 listed to find these links (#812)
+        """
+        if args.out_result_path is None:
+            return False
+        if getattr(args, 'from_result_path', None) is not None:
+            return True
+        out_dir = Path(args.output_dir_base_path)
+        destination = write_destination(args.out_result_path)
+        # NOTE: same_file, also for another spelling of an existing directory, e.g. its case on macOS
+        if any(same_file(parent, out_dir) for parent in destination.parents):
+            return True
+        if not out_dir.is_dir():
+            return False
+        try:
+            run_dirs = [run_dir for run_dir in out_dir.iterdir() if run_dir.is_dir()]
+        except OSError:
+            return True  # NOTE: e.g. a directory that the run may write and search, but not list
+        return any(same_file(destination.parent, run_dir) for run_dir in run_dirs)
+
+    @classmethod
+    def result_files(cls, args: argparse.Namespace, needs_lvs: bool) -> Optional[List[Tuple[str, Path]]]:
+        """
+        :param needs_lvs: whether the run writes its LVS database, which its results refer to
+        :return: the results of the run and the files they refer to, each described: with --from-result,
+                 the artifacts of that result, which the run reads, unknown before it is read; else the results
+                 that the run writes
+        """
+        if getattr(args, 'from_result_path', None) is not None:
+            if args.saved_result is None:
+                return None
+            result_dir = Path(args.from_result_path).parent
+            return [(f'the artifact {artifact.path} of --from-result {args.from_result_path}',
+                     result_dir / artifact.path) for artifact in input_artifacts(args.saved_result)]
+        files = []
+        if args.run_2_5D:
+            path = cls.kpex_2_5d_result_stem(args) + args.pex_result_format.suffix
+            files.append((f'the 2.5D extraction result {path} of the run', Path(path)))
+        if args.run_fastercap:
+            path = cls.fastercap_result_stem(args) + args.pex_result_format.suffix
+            files.append((f'the FasterCap result {path} of the run', Path(path)))
+        if needs_lvs:
+            path = cls.run_lvs_database_path(args)
+            files.append((f'the LVS database {path} of the run', Path(path)))
+        return files
 
     @staticmethod
     def rcx25_extraction_settings_of(args: argparse.Namespace) -> RCX25ExtractionSettings:
@@ -2574,7 +2699,8 @@ class KpexCLI:
             result.technology_selection = tech_info.selection.to_json()
         run_dir = getattr(args, 'output_dir_path', None)
         result.run_dir = os.path.abspath(run_dir) if run_dir is not None else None
-        result.out_result_path = args.out_result_path
+        # NOTE: not before validate_args checked it, if it could be a file of the run (see parse_args)
+        result.out_result_path = args.out_result_path if args.out_result_checked else None
 
     def main(self, argv: List[str]):
         env = Env.from_os_environ()
@@ -2607,6 +2733,7 @@ class KpexCLI:
                 return
             self.identify_run(argv, args)
             # NOTE: to --out-result, which so fails before the run, not after it
+            written_early = args.out_result_checked
             if not self.run_result.write(announce=False):
                 sys.exit(ExitCode.USAGE)
 
@@ -2615,6 +2742,8 @@ class KpexCLI:
                 self.setup_logging(args, stack)
             finally:
                 self.identify_run(argv, args)  # NOTE: with the cell and the run directory, as far as they are known
+            if not written_early and not self.run_result.write(announce=False):
+                sys.exit(ExitCode.USAGE)
             warn_deprecated_options(args)
             tech_info: TechInfo = args.tech_info  # NOTE: loaded by validate_args
 

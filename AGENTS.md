@@ -21,10 +21,16 @@
 
 ## Scope
 
-- One concern per branch. File verified user-facing defects as issues after checking for
-  duplicates. Fix unrelated defects in separate PRs. Closely related defects may share a PR
-  when they need the same change. Reference every issue and use `Fixes #N` for each resolved
-  issue. FasterCap changes get their own PR. PDK fix branches stay data-only.
+- Prefer small PRs with one concern per branch. Keep independent bug fixes in separate PRs.
+- For the calibration effort, keep study documentation and evidence together in one PR
+  and group related enhancements by topic. Add focused commits to the relevant open PR
+  and update its description as the work evolves. Consolidate repeated explanations.
+- When a PR supersedes another, carry forward the changes that still apply and close the
+  obsolete PR with a comment linking to its replacement. Keep superseded changes and their
+  reversals out of the replacement's commit history.
+- File verified user-facing defects as issues after checking for duplicates. Reference every
+  issue and use `Fixes #N` for each resolved issue. FasterCap changes get their own PR.
+  PDK fix branches stay data-only.
 - No public API (protocols, entry-point groups, options, modules) without a caller and a
   test. Plugin API `v1` is provisional (colleagues are testing it) and may still change;
   once Martin declares it stable, breaking changes need a `v2`.
@@ -184,8 +190,14 @@
   that reasoning concise and specific to the failure modes. Do not add a generic checklist
   or irrelevant edge cases to every test.
 - For exploratory or large field-solver runs, reuse the existing resource guard.
-  Verify a hard memory limit and disabled swap for the entire process tree before
-  launching. If either limit cannot be verified, stop before solving.
+  Verify a hard memory limit for the entire process tree before launching. Require
+  disabled swap except for the monitored Docker batch workers described below.
+  Stop before solving if the required controls cannot be verified.
+- On `cgroup v1`, guarded Docker batch workers may run with host swap enabled.
+  Require equal memory and memory-plus-swap caps, zero swappiness and zero swap
+  usage at startup. Sample the whole cgroup every 200 ms and at exit. Stop on
+  any observed swap use or missing accounting. Unguarded `make` runs still
+  require host swap disabled on `cgroup v1`.
 - Start with a coarse mesh and run one solve at a time with `--jobs 1` and
   `--threads-per-job 1`. Keep sampled RSS and a wall-clock deadline as additional
   safeguards. Preserve the resource log and any result stopped by a limit.
@@ -228,6 +240,8 @@
   copy. For a change that should become several commits, stage it and propose the split.
   Proposed commit messages are welcome as a starting point. Don't commit or push unless
   asked; never commit scratch files.
+- When answering a pre-review, the author of an open PR may commit and push fixes to its
+  branch. Never merge.
 - Martin keeps WIP stashes: never chain `git stash push`/`pop`. Test staged changes via
   `git checkout-index -a --prefix=<dir>/` or a temporary worktree.
 - Branch names describe the change. Do not include identifiers of the assistant, model,
@@ -244,6 +258,8 @@
   commits, name what they have in common rather than repeating the first subject.
 - Propose a label with every PR text, for its category in the generated release notes:
   `bug`, `enhancement`, `documentation` or `breaking-change`. The labeler adds the PDK.
+- Open PRs as ready for review by default. Use draft status only for a PR that is knowingly
+  incomplete, not merely because its CI is still pending
 - Every PR references an issue: `Fixes #N` when it resolves the issue (GitHub closes it on
   merge), `Part of #N` when it covers only part of it. Without an issue, file one first.
 - Before creating an issue or PR in any repository outside the `iic-jku` GitHub
