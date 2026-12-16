@@ -33,7 +33,7 @@ import pytest
 from kpex.common.artifacts import read_message
 from kpex.calibration.makefile import generate_makefile
 from kpex_protobuf.kpex.calibration.coefficients_pb2 import SubstrateTarget
-from kpex_protobuf.kpex.calibration.patterns_pb2 import TRAINING, VALIDATION
+from kpex_protobuf.kpex.calibration.patterns_pb2 import PatternSetSpecification, TRAINING, VALIDATION
 from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationRefinementAxis as Axis
 from kpex_protobuf.kpex.calibration.workflow_pb2 import CalibrationWorkflowFit, CalibrationWorkflowSpecification
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import ElectrostaticBoundaryConditions as Boundary
@@ -42,10 +42,11 @@ from tests.common.numeric_assertions import approx
 ROOT = Path(__file__).resolve().parents[2] / 'examples/calibration/sky130-substrate'
 
 
-def test_substrate_workflow_selects_explicit_pair_and_independent_rectangle_terms(tmp_path: Path):
+@pytest.mark.parametrize('workflow', ['workflow-palace.pb.json', 'workflow-wide-palace.pb.json'])
+def test_substrate_workflow_selects_explicit_pair_and_independent_rectangle_terms(tmp_path: Path, workflow: str):
     controls_type = pytest.importorskip('klayout_pex_plugins.palace.options').CalibrationControls
-    specification = read_message(ROOT / 'workflow-palace.pb.json', CalibrationWorkflowSpecification())
-    generate_makefile(ROOT / 'workflow-palace.pb.json', tmp_path / 'workflow')
+    specification = read_message(ROOT / workflow, CalibrationWorkflowSpecification())
+    generate_makefile(ROOT / workflow, tmp_path / 'workflow')
     assert specification.pdk == 'sky130A'
     assert specification.solver == 'palace'
     assert specification.fit.method == CalibrationWorkflowFit.SUBSTRATE
@@ -57,9 +58,25 @@ def test_substrate_workflow_selects_explicit_pair_and_independent_rectangle_term
     assert set(target.substrate.parameters) == {SubstrateTarget.AREA, SubstrateTarget.PERIMETER}
     training = [p for p in specification.patterns.patterns if p.role == TRAINING]
     holdouts = [p for p in specification.patterns.patterns if p.role == VALIDATION]
-    assert {(p.width_um, p.length_um) for p in training} == {
-        ('2', '4'), ('2', '10'), ('4', '4'), ('4', '10'), ('6', '8'), ('6', '12')}
-    assert {(p.width_um, p.length_um) for p in holdouts} == {('3', '9'), ('5', '6')}
+    sizes = {(int(p.width_um), int(p.length_um)) for p in training}
+    held_out = {(int(p.width_um), int(p.length_um)) for p in holdouts}
+    if workflow == 'workflow-wide-palace.pb.json':
+        assert sizes == {(16, 16), (16, 32), (16, 36), (24, 24), (16, 48), (36, 36)}
+        assert held_out == {(20, 28), (28, 32)}
+        # The wide study isolates the area and perimeter terms with equal-perimeter
+        # and equal-area pairs. Keep all numerical controls identical across studies.
+        narrow = read_message(ROOT / 'workflow-palace.pb.json', CalibrationWorkflowSpecification())
+        assert specification.runs == narrow.runs
+        assert specification.cases[0].refinements == narrow.cases[0].refinements
+        pilot = read_message(ROOT / 'wide-pilot-patterns.pb.json', PatternSetSpecification())
+        expected = PatternSetSpecification()
+        expected.CopyFrom(specification.patterns)
+        del expected.patterns[1:]
+        assert pilot == expected
+        assert pilot.patterns[0].id == 'plate_16x16'
+    else:
+        assert sizes == {(2, 4), (2, 10), (4, 4), (4, 10), (6, 8), (6, 12)}
+        assert held_out == {(3, 9), (5, 6)}
     for pattern in specification.patterns.patterns:
         assert pattern.substrate.layer == 'met1'
         assert list(pattern.target_ids) == [target.id]
@@ -72,6 +89,12 @@ def test_substrate_workflow_selects_explicit_pair_and_independent_rectangle_term
     normalized = design / np.linalg.norm(design, axis=0)
     assert np.linalg.matrix_rank(normalized) == 3
     assert np.linalg.cond(normalized) < 30
+    if workflow == 'workflow-wide-palace.pb.json':
+        # The signed worst-case perturbation of each fitted parameter uses
+        # the absolute row sum of the least-squares inverse on training data.
+        response = np.abs(np.linalg.pinv(design)).sum(axis=1) * specification.fit.residual_budget_f
+        assert response[0] == approx(0.0778e-18, rel=5e-5)
+        assert response[1] == approx(0.9811e-18, rel=5e-5)
     assert {c.case_id for c in specification.cases} == {p.id for p in specification.patterns.patterns}
     for case in specification.cases:
         pair, = case.coupling_pairs

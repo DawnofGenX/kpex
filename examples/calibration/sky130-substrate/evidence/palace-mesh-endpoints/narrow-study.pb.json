@@ -1,0 +1,257 @@
+{
+  "cases": [
+    {
+      "case_id": "plate_6x8",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "plate_6x8--midstep",
+      "refinements": [
+        {
+          "axis": "INITIAL_MESH_SIZE",
+          "collection_ids": [
+            "plate_6x8--edge-750",
+            "plate_6x8--mesh-coarse",
+            "plate_6x8--midstep"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "plate_6x8--check-domain-small",
+            "plate_6x8--check-domain-medium",
+            "plate_6x8--check-domain-16",
+            "plate_6x8--midstep"
+          ]
+        },
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "plate_6x8--check-solver-coarse",
+            "plate_6x8--check-solver-medium",
+            "plate_6x8--midstep"
+          ]
+        },
+        {
+          "axis": "EXTERIOR_PADDING",
+          "collection_ids": [
+            "plate_6x8--check-exterior-4",
+            "plate_6x8--check-exterior-8",
+            "plate_6x8--check-exterior-12",
+            "plate_6x8--midstep"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "plate_6x12",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "plate_6x12--midstep",
+      "refinements": [
+        {
+          "axis": "INITIAL_MESH_SIZE",
+          "collection_ids": [
+            "plate_6x12--edge-750",
+            "plate_6x12--mesh-coarse",
+            "plate_6x12--midstep"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "plate_6x12--check-domain-small",
+            "plate_6x12--check-domain-medium",
+            "plate_6x12--check-domain-16",
+            "plate_6x12--midstep"
+          ]
+        },
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "plate_6x12--check-solver-coarse",
+            "plate_6x12--check-solver-medium",
+            "plate_6x12--midstep"
+          ]
+        },
+        {
+          "axis": "EXTERIOR_PADDING",
+          "collection_ids": [
+            "plate_6x12--check-exterior-4",
+            "plate_6x12--check-exterior-8",
+            "plate_6x12--check-exterior-12",
+            "plate_6x12--midstep"
+          ]
+        }
+      ]
+    }
+  ],
+  "collections": [
+    {
+      "collection": {
+        "path": "collected/plate_6x8--edge-750/collection.pb.json",
+        "sha256": "b0c1f4551cbb6bcd26a76b5b8bde6b5581131cf3b6f59b8f72cad0ba02368af9"
+      },
+      "id": "plate_6x8--edge-750"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x8--mesh-coarse/collection.pb.json",
+        "sha256": "41856812d146c423e6091903f238a3c1f85c66bc680c79481c8539247450f0c3"
+      },
+      "id": "plate_6x8--mesh-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x8--midstep/collection.pb.json",
+        "sha256": "f96f5542075689b6e97195de0f5da4de872d8e56753cae0a4b3c2181d45775d5"
+      },
+      "id": "plate_6x8--midstep"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x8--check-domain-small/collection.pb.json",
+        "sha256": "febdf04243c0b4b12a732977461367da07f269264ffc574c4696802cfef8efbd"
+      },
+      "id": "plate_6x8--check-domain-small"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x8--check-domain-medium/collection.pb.json",
+        "sha256": "ce386a5d76c863eb8fb04c36bf00e15beb12692fc2dac5cd8071f0612f3a5a73"
+      },
+      "id": "plate_6x8--check-domain-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x8--check-domain-16/collection.pb.json",
+        "sha256": "bfada212a7246c814734cfbb257dd030536b71688ea8e06d0a1e3ce05ca28681"
+      },
+      "id": "plate_6x8--check-domain-16"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x8--check-solver-coarse/collection.pb.json",
+        "sha256": "94105dc552083fd6ba8ce97ea77f5c0f60b7bf86650e7dd67bfe02e95c6de3e2"
+      },
+      "id": "plate_6x8--check-solver-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x8--check-solver-medium/collection.pb.json",
+        "sha256": "56f918e909e432f686c104b1b2f380ce7ceca5b6858929c408f90bc21d35df15"
+      },
+      "id": "plate_6x8--check-solver-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x8--check-exterior-4/collection.pb.json",
+        "sha256": "7b4792afba7af128ff3c57389a44af597b274e0ac844f602fd22bb43208d064b"
+      },
+      "id": "plate_6x8--check-exterior-4"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x8--check-exterior-8/collection.pb.json",
+        "sha256": "fb66fc6f694a4a4acdc1a960a2e187463576535cdd753e04e129a9005df8357e"
+      },
+      "id": "plate_6x8--check-exterior-8"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x8--check-exterior-12/collection.pb.json",
+        "sha256": "1249bfd1c738dbcbe27f9a5212471af21ac9c98f56b4054d5c161e914fd6ff27"
+      },
+      "id": "plate_6x8--check-exterior-12"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--edge-750/collection.pb.json",
+        "sha256": "8e05d491bdccaee5eec06f8d42d3603300438222155dc8740cf5bc96f26ddf24"
+      },
+      "id": "plate_6x12--edge-750"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--mesh-coarse/collection.pb.json",
+        "sha256": "645fb7f37fe1da298126c769e0645cc74987321f2ad83327e06b352091be61b9"
+      },
+      "id": "plate_6x12--mesh-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--midstep/collection.pb.json",
+        "sha256": "a741047f020ce39788253c5a3750cfb21a10da34b4b6388b5623e44ef634b264"
+      },
+      "id": "plate_6x12--midstep"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--check-domain-small/collection.pb.json",
+        "sha256": "4a4043c54d6e42d394db8118a4209b3eb85f3c6dcad62cb292edb9828a5c4425"
+      },
+      "id": "plate_6x12--check-domain-small"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--check-domain-medium/collection.pb.json",
+        "sha256": "e79cd47d8b0890fce9d5e0358b1aab86fa5cfb528028544f5a831218c0863de7"
+      },
+      "id": "plate_6x12--check-domain-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--check-domain-16/collection.pb.json",
+        "sha256": "a483e1200d00c0cb5cd6f0358a77ff3b7361a4373153bb224fbe27e27094d749"
+      },
+      "id": "plate_6x12--check-domain-16"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--check-solver-coarse/collection.pb.json",
+        "sha256": "4336dd40cf88fa19fee38e0dd37f0086f5ff922f87653bc28524f300814dc7fd"
+      },
+      "id": "plate_6x12--check-solver-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--check-solver-medium/collection.pb.json",
+        "sha256": "b00a3a6df44509924f8274a83fe13607a367a7867b938b317fbc69aede012e7a"
+      },
+      "id": "plate_6x12--check-solver-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--check-exterior-4/collection.pb.json",
+        "sha256": "7da58b0878d9a91c8b1bc74b154c41a7c57ef6b27fcd6b04164be3ec547d2665"
+      },
+      "id": "plate_6x12--check-exterior-4"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--check-exterior-8/collection.pb.json",
+        "sha256": "d6df2c6fd16f53c7977eafda12561a1c6be8ffbf1dae33c5a5b15d5873fe4ecf"
+      },
+      "id": "plate_6x12--check-exterior-8"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--check-exterior-12/collection.pb.json",
+        "sha256": "847961be488ac6fd0b9f7ce456d71167834036170ca84d52d24eda2b32e0a726"
+      },
+      "id": "plate_6x12--check-exterior-12"
+    }
+  ],
+  "schema_version": 1,
+  "tolerance": {
+    "absolute_floor_f": 2e-18,
+    "relative_tolerance": 0.02
+  }
+}

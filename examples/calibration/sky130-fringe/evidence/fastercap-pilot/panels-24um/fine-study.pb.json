@@ -1,0 +1,60 @@
+{
+  "cases": [
+    {
+      "case_id": "w138_r046_oN023_l004",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "panel-60",
+      "refinements": [
+        {
+          "axis": "ADAPTIVE_MESH_REFINEMENT",
+          "collection_ids": [
+            "panel-70",
+            "panel-65",
+            "panel-60"
+          ]
+        }
+      ]
+    }
+  ],
+  "collections": [
+    {
+      "collection": {
+        "path": "collected/panel-70/collection.pb.json",
+        "sha256": "e6b901f54ab4f99c8e8e87773b25a34d10a567e4c459bc2b751ffade090587e1"
+      },
+      "id": "panel-70"
+    },
+    {
+      "collection": {
+        "path": "collected/panel-65/collection.pb.json",
+        "sha256": "9942784cad1a4c9af8e295ee1ebf4af15c13d24b5a3800a0d14aebac7ad93981"
+      },
+      "id": "panel-65"
+    },
+    {
+      "collection": {
+        "path": "collected/panel-60/collection.pb.json",
+        "sha256": "e30946d9596b9e7975b18eacc017d8219e31bf0d1c290330ab7ff009b5ef235f"
+      },
+      "id": "panel-60"
+    }
+  ],
+  "schema_version": 1,
+  "tolerance": {
+    "absolute_floor_f": 2e-18,
+    "relative_tolerance": 0.02
+  }
+}

@@ -1,0 +1,108 @@
+{
+  "cases": [
+    {
+      "case_id": "w138_r046_oN023_l004",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "panel-60",
+      "refinements": [
+        {
+          "axis": "ADAPTIVE_MESH_REFINEMENT",
+          "collection_ids": [
+            "panel-200",
+            "panel-150",
+            "panel-125",
+            "domain-24",
+            "panel-90",
+            "panel-80",
+            "panel-70",
+            "panel-65",
+            "panel-60"
+          ]
+        }
+      ]
+    }
+  ],
+  "collections": [
+    {
+      "collection": {
+        "path": "collected/panel-200/collection.pb.json",
+        "sha256": "695c5b98e5469b10393e6ed5acb2efc84e0a319d6527d72c4257f4f3039b5d92"
+      },
+      "id": "panel-200"
+    },
+    {
+      "collection": {
+        "path": "collected/panel-150/collection.pb.json",
+        "sha256": "580109b40427b3100c404072ffd03106cb3e2b2b11c9151284b6d07d1784f3af"
+      },
+      "id": "panel-150"
+    },
+    {
+      "collection": {
+        "path": "collected/panel-125/collection.pb.json",
+        "sha256": "e5de3061e19be98556cb5df2056d6aea2e0ce63e984d7ab84b57205176b91282"
+      },
+      "id": "panel-125"
+    },
+    {
+      "collection": {
+        "path": "collected/domain-24/collection.pb.json",
+        "sha256": "c944a8c0f2bfba2bd6c89b64c423fe3ff96f8e808bb980ec30c4249f33382437"
+      },
+      "id": "domain-24"
+    },
+    {
+      "collection": {
+        "path": "collected/panel-90/collection.pb.json",
+        "sha256": "20146874094d3f45bb2c0d114ea9a838652a353e20fdd0160905395ee18e73c6"
+      },
+      "id": "panel-90"
+    },
+    {
+      "collection": {
+        "path": "collected/panel-80/collection.pb.json",
+        "sha256": "d88e2480b0f699e0bccce3ef0ce5d1e8ec020113d9bdaf78607bd08ea8ad1f72"
+      },
+      "id": "panel-80"
+    },
+    {
+      "collection": {
+        "path": "collected/panel-70/collection.pb.json",
+        "sha256": "e6b901f54ab4f99c8e8e87773b25a34d10a567e4c459bc2b751ffade090587e1"
+      },
+      "id": "panel-70"
+    },
+    {
+      "collection": {
+        "path": "collected/panel-65/collection.pb.json",
+        "sha256": "9942784cad1a4c9af8e295ee1ebf4af15c13d24b5a3800a0d14aebac7ad93981"
+      },
+      "id": "panel-65"
+    },
+    {
+      "collection": {
+        "path": "collected/panel-60/collection.pb.json",
+        "sha256": "e30946d9596b9e7975b18eacc017d8219e31bf0d1c290330ab7ff009b5ef235f"
+      },
+      "id": "panel-60"
+    }
+  ],
+  "schema_version": 1,
+  "tolerance": {
+    "absolute_floor_f": 2e-18,
+    "relative_tolerance": 0.02
+  }
+}

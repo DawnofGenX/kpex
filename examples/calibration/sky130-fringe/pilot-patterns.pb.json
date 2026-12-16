@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "grid_um": "0.0001",
+  "domain_margin_um": "16",
+  "patterns": [
+    {
+      "id": "w138_r046_oN023_l004",
+      "role": "TRAINING",
+      "width_um": "1.38",
+      "length_um": "4",
+      "target_ids": [
+        "met1_to_met2",
+        "met2_to_met1"
+      ],
+      "fixed_input_ids": [
+        "met2_met1_overlap"
+      ],
+      "directional_fringe": {
+        "edge_layer": "met1",
+        "receiver_layer": "met2",
+        "receiver_width_um": "0.46",
+        "lateral_offset_um": "-0.23"
+      }
+    }
+  ],
+  "targets": [
+    {
+      "id": "met1_to_met2",
+      "sideoverlap": {
+        "edge": {
+          "canonical_layer": "met1",
+          "process_profile": "met1"
+        },
+        "receiver": {
+          "canonical_layer": "met2",
+          "process_profile": "met2"
+        }
+      }
+    },
+    {
+      "id": "met2_to_met1",
+      "sideoverlap": {
+        "edge": {
+          "canonical_layer": "met2",
+          "process_profile": "met2"
+        },
+        "receiver": {
+          "canonical_layer": "met1",
+          "process_profile": "met1"
+        }
+      }
+    }
+  ],
+  "fringe_scale_mode": "HALO_NORMALIZED",
+  "fixed_inputs": [
+    {
+      "id": "met2_met1_overlap",
+      "overlap": {
+        "top": {
+          "canonical_layer": "met2",
+          "process_profile": "met2"
+        },
+        "bottom": {
+          "canonical_layer": "met1",
+          "process_profile": "met1"
+        }
+      }
+    }
+  ]
+}

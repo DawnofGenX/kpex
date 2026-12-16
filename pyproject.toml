@@ -61,7 +61,10 @@ include = [
     { path = "examples/calibration/length/workflow.pb.json", format = "sdist" },
     { path = "examples/calibration/length/README.md", format = "sdist" },
     { path = "scripts/calibration_batch/*", format = "sdist" },
-    { path = "examples/calibration/sky130-overlap/**/*", format = "sdist" },
+    # Ship workflow specifications and guides without solver archives.
+    { path = "examples/calibration/sky130-overlap/*.md", format = "sdist" },
+    { path = "examples/calibration/sky130-overlap/*.pb.json", format = "sdist" },
+    { path = "examples/calibration/sky130-overlap/evidence/*/workflow.pb.json", format = "sdist" },
     "kpex",
     "pdk/**/*",
     # NOTE: build-backend (backend-path) is needed to build a wheel from the sdist

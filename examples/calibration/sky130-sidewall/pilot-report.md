@@ -1,9 +1,9 @@
 # Coarse SKY130 `met1` sidewall pilot
 
-The [pilot specification](pilot-patterns.pb.json) prepared one nominal
+The [historical 16 µm pilot specification](pilot-patterns-16um.pb.json) prepared one nominal
 `sky130A` `met1` wire pair, each `1 µm` wide and `4 µm` long, at a
 `0.28 µm` drawn gap and a `16 µm` physical stack margin. FasterCap used
-an open exterior and the [documented coarse controls](README.md#pilot-and-full-run).
+an open exterior and the [original coarse controls](README.md#reproduce-the-earlier-16-µm-pilot).
 
 ## Native capacitance matrix
 
@@ -29,9 +29,10 @@ The minimum eigenvalue of the symmetric part of the native matrix was
 `373.926588 aF`. The two skipped dielectric interfaces had equal relative
 permittivity on both sides, `4.1` and `4.0` respectively.
 
-This one coarse result measures reciprocity at one setting. Mesh, physical stack
-extent and linear solver convergence remain untested. No coefficient fit or
-numerical qualification was performed, and the shipped coefficients are unchanged.
+This coarse run checked reciprocity at one setting. The
+[combined pilot study](pilot-qualification.md) later checked mesh,
+physical stack extent and linear solver tolerance. The pilot alone
+cannot determine a sidewall coefficient.
 
 ## Solver and resource use
 
@@ -73,8 +74,6 @@ interpreter name for the recorded command.
 [SHA-256 hashes](evidence/fastercap-coarse/SHA256SUMS) cover these archived files.
 
 The compact archive omits the prepared scene and technology snapshot, exported
-solver inputs, run manifest and execution checkpoint. To run `kpex calibrate collect`,
-regenerate the complete preparation and solve directories with the
-[documented pilot commands](README.md#pilot-and-full-run), or use an intact
-saved run. Offline collection of the intact run reproduced its original
-collection byte for byte.
+solver inputs, run manifest and execution checkpoint. For `kpex calibrate collect`,
+use the intact `mesh-16` run in the [initial mesh archive](mesh-comparison.md#offline-replay).
+Offline collection of that run reproduced its original collection byte for byte.

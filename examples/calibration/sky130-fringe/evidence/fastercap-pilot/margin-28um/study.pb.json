@@ -1,0 +1,68 @@
+{
+  "cases": [
+    {
+      "case_id": "w138_r046_oN023_l004",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "margin-28",
+      "refinements": [
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "retry-margin-16",
+            "margin-20",
+            "panel-60",
+            "margin-28"
+          ]
+        }
+      ]
+    }
+  ],
+  "collections": [
+    {
+      "collection": {
+        "path": "collected/retry-margin-16/collection.pb.json",
+        "sha256": "f8df4f6fb02c4a6c8cde40f1c93bb2a0f4c94a6faaa753442cab64a64100a2ea"
+      },
+      "id": "retry-margin-16"
+    },
+    {
+      "collection": {
+        "path": "collected/margin-20/collection.pb.json",
+        "sha256": "dd9bbed451f6a48ee400530a401aeb1b011e14d8195dbe4d74843d08250f1652"
+      },
+      "id": "margin-20"
+    },
+    {
+      "collection": {
+        "path": "collected/panel-60/collection.pb.json",
+        "sha256": "e30946d9596b9e7975b18eacc017d8219e31bf0d1c290330ab7ff009b5ef235f"
+      },
+      "id": "panel-60"
+    },
+    {
+      "collection": {
+        "path": "collected/margin-28/collection.pb.json",
+        "sha256": "fb79cf8f591f533d36117a1f7f84df88455eb35647887d2fc8fb4d2b3a5321a3"
+      },
+      "id": "margin-28"
+    }
+  ],
+  "schema_version": 1,
+  "tolerance": {
+    "absolute_floor_f": 2e-18,
+    "relative_tolerance": 0.02
+  }
+}

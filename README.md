@@ -56,10 +56,16 @@ releases still require `klayout-pex` and belong in a separate environment.
 
 After that, you should be able to run `kpex --help`.
 
-New calibration runs require `FasterCap 6.4.0` or later for its numerical corrections.
-Ordinary extraction warns when an older version is used. Existing `6.3` numerical reports
-remain collectable with their recorded solver version and original precision. Recompute
-calibration measurements with the corrected solver before using them to fit coefficients.
+## Capacitance calibration
+
+The [nominal `sky130A` walkthrough](examples/calibration/README.md) replays saved
+3D results and fits the `met1` sidewall row offline. The optional end-to-end
+catalog export requires the original solver inputs.
+
+New calibration solves with `FasterCap` require version `6.4.0` or later for its
+numerical corrections. Ordinary extraction warns when an older version is used.
+Existing `6.3` numerical reports remain collectable at their recorded precision.
+Recompute those measurements with the corrected solver before fitting coefficients.
 
 ## Port labels
 

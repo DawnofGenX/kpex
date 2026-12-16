@@ -8,12 +8,29 @@ testdata/tech_sources/gf180-resistance/*.csv -text
 testdata/tech_sources/gf180-resistance/*.tech -text
 
 # Keep recorded solver evidence byte-identical to its archived SHA-256 receipts.
+examples/calibration/sky130-fringe/evidence/fastercap-pilot/** -text
+examples/calibration/sky130-fringe/evidence/palace-grounded-fringe/** -text
+examples/calibration/sky130-substrate/evidence/palace-stack-margins/** -text
+examples/calibration/full-archives.sha256 -text
 examples/calibration/sky130-overlap/evidence/palace-eight-rectangles/** -text
+examples/calibration/sky130-overlap/evidence/palace-grounded-pilot/** -text
+examples/calibration/sky130-overlap/evidence/palace-28um/** -text
+examples/calibration/sky130-overlap/evidence/palace-common-mesh/** -text
+examples/calibration/sky130-overlap/evidence/palace-grounded-rectangles/** -text
 examples/calibration/sky130-overlap/evidence/fixed-stack-comparison/** -text
 # Native logs retain their original trailing blank lines.
 examples/calibration/sky130-overlap/evidence/fixed-stack-comparison/**/solver.log -whitespace
 
 examples/calibration/sky130-substrate/evidence/palace-eight-rectangles/** -text
+examples/calibration/sky130-substrate/evidence/palace-wide-pilot/** -text
+examples/calibration/sky130-substrate/evidence/palace-grounded-pilot/** -text
+examples/calibration/sky130-substrate/evidence/palace-mesh-endpoints/** -text
+examples/calibration/sky130-substrate/evidence/palace-surface-probes/** -text
+examples/calibration/sky130-substrate/evidence/palace-grounded-rectangles/** -text
 examples/calibration/sky130-sidewall/evidence/fastercap-coarse/** -text
 examples/calibration/sky130-sidewall/evidence/fastercap-coarse/solver-log.txt -whitespace
 examples/calibration/sky130-sidewall/evidence/fastercap-initial-mesh/** -text
+examples/calibration/sky130-sidewall/evidence/fastercap-pilot-qualification/** -text
+examples/calibration/sky130-sidewall/evidence/fastercap-enlarged-margin/** -text
+examples/calibration/sky130-sidewall/evidence/fastercap-reference-32um/** -text
+examples/calibration/sky130-sidewall/evidence/fastercap-full-study/** -text

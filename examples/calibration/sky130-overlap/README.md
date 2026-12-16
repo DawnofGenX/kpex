@@ -1,12 +1,20 @@
 # Qualify a SKY130 overlap experiment
 
-These inputs compare equally sized, fully aligned `sky130A` `met1` and `met2` plates.
-They exercise the calibration framework for [#684](https://github.com/iic-jku/kpex/issues/684); they do not supply accepted
-replacement coefficients. The installed overlap coefficient remains `147.570 aF/µm²`.
-The [pilot report](pilot-report.md) retains the results obtained with its recorded
-packages and boundary conditions. The executable Palace workflow below now separates
-physical stack extent from numerical exterior padding; that changed problem needs
-fresh qualification. Neither study establishes agreement with silicon.
+This study for [#684](https://github.com/iic-jku/kpex/issues/684) compares
+equally sized, fully aligned `sky130A` `met1` and `met2` plates.
+The installed overlap coefficient remains `147.570 aF/µm²`.
+
+The [grounded `Palace` study](grounded-rectangle-study.md) qualifies all
+eight rectangles and fits `147.300 aF/µm²`. Keep the installed coefficient.
+Changing the enclosing surfaces shifts the estimate by more than its
+difference from the table, and applying only the area term increases
+the production error on both holdouts.
+
+Use the [grounded study workflow](evidence/palace-grounded-rectangles/workflow.pb.json)
+for the `28 µm` stack margin and `0.603 µm` target edge size.
+The examples below retain the original `16 µm` margin for comparisons
+across solvers. The [grounded pilot](grounded-pilot.md) reached the
+memory guard at that workflow's `0.30 µm` target edge size.
 
 ## Experiment
 
@@ -130,16 +138,23 @@ kpex calibrate solve --manifest overlap-pilot/manifest.json \
   --out-dir overlap-pilot-coarse
 ```
 
-Replace `mesh-coarse` with `mesh-medium` and `reference`, choosing a new output directory
-for every run. Direct `calibrate solve` does not enforce a memory cap: run these commands
-inside the same verified containment and process-tree guard as the generated workflow.
+The [original pilot](grounded-pilot.md#order-three-mesh-refinement)
+also attempted `mesh-medium` and `reference` at `16 µm`. For the full
+[grounded study](grounded-rectangle-study.md#reproduction), use its
+own workflow and surface probes. Choose a fresh output directory for each run.
+Direct `calibrate solve` does not enforce a memory cap. Use the same
+verified containment and process-tree guard as for the generated workflow.
 
 The two surface-placement probes use `surface-nearer.pb.json` and
 `surface-farther.pb.json` in this directory. They multiply every enclosing clearance
 by `0.75` or `1.25`, with the physical scene and reference solver controls unchanged.
-Use either file as `--solver-options` with `--solver palace` and the same pilot
-manifest, writing a fresh output directory. Their results are separate diagnostics
-and do not replace the required refinement axes.
+Both files specify the original `0.30 µm` reference. To reproduce the
+placement checks, set `mesh_scale` in copies of both files to `1.25`
+for the [`16 µm` pilot](grounded-pilot.md#enclosing-surface-placement)
+or `2` for the [`28 µm` pilot](grounded-pilot-28um.md#enclosing-surface-placement).
+Use each copy as `--solver-options` with `--solver palace` and the matching
+pilot manifest. These probes are separate diagnostics outside the required
+refinement axes.
 
 ## Resource and acceptance limits
 
@@ -153,8 +168,8 @@ and do not replace the required refinement axes.
 
 The archived Palace pilot was `STABILIZED` for its finite zero-normal-flux problem
 and `24 µm` physical reference margin, including the `0.4.1` rerun. That result
-does not qualify the new grounded, padded workflow. Begin with fresh pilot evidence
-and do not reuse an old acceptance result for the changed boundary conditions.
+does not qualify the grounded, padded workflow. Review the
+[grounded measurements](grounded-rectangle-study.md) separately.
 The retained KQCircuits pilot has a failed
 domain solve and a qualification-reporting defect, detailed in the [pilot report](pilot-report.md).
 
@@ -181,7 +196,7 @@ Surface-charge capacitance is obtained from electric flux divided by the recorde
 excitation voltage; the voltage must not be assumed to be `1 V`.
 
 
-## Qualified eight-rectangle study
+## Earlier zero-normal-flux study
 
 The [complete Palace overlap study](eight-rectangle-study.md) qualifies all eight
 rectangles and reports an accepted six-training/two-holdout fit. Holdout errors are
@@ -288,9 +303,10 @@ when one would retain that row.
 
 The report records the base and candidate selections, the specification
 digest, and each fit's decision, evidence digests and row values. The
-committed [eight-rectangle evidence](eight-rectangle-study.md) supports
-historical fit replay from native CSVs. Export requires the complete study
-archive referenced in those records.
+[grounded study](grounded-rectangle-study.md#offline-replay) includes the
+collections and specification needed for export. The earlier
+[zero-normal-flux study](eight-rectangle-study.md) supports historical
+fit replay from native CSVs.
 
 ## Refitting fringe with a proposed overlap
 
