@@ -863,7 +863,7 @@ It has, flat, with integer coordinates in database units:
 Each ring is simple, and each hole lies strictly inside its outer ring, touching no other ring, unlike the
 cutlines to holes that layouts have. The exporter merges each polygon to that form on its own, which keeps
 how the frontend divides the area of a net. Where a hole touches another ring at a point, it divides the
-polygon into triangles of its points instead.
+polygon further, along edges between its points, so that each part keeps its exact area.
 
 The geometry has no technology data: which LVS layers the extraction takes, how those of one drawing
 layer combine and whether they mark the plates of capacitor devices, the technology decides as the

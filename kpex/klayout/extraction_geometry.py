@@ -28,7 +28,8 @@ and the layer regions that the capacitance extraction of the 2.5D engine takes f
 
 from __future__ import annotations
 
-from functools import cached_property
+from collections import Counter
+from functools import cached_property, cmp_to_key
 import hashlib
 from typing import Dict, Final, Iterable, List, Optional, Sequence, Tuple
 
@@ -50,6 +51,9 @@ from kpex_protobuf.kpex.layout.extraction_geometry_pb2 import ExtractionGeometry
 
 # NOTE: the position of the gate among the terminals of a MOSFET, which its type fixes (see DeviceClass.Type)
 MOSFET_GATE_TERMINAL_INDEX: Final[int] = 1
+
+# NOTE: a point of a ring, in grid units
+GridPoint = Tuple[int, int]
 
 # NOTE: KLayout's integer coordinates are 32 bits
 KLAYOUT_COORDINATE_MIN: Final[int] = -2 ** 31
@@ -165,7 +169,7 @@ def geometry_and_connectivity(pex_context: KLayoutExtractionContext,
 def simple_polygons(polygon: kdb.Polygon) -> List[kdb.Polygon]:
     """
     :param polygon: as the layout has it, e.g. with its holes as cutlines of its outer ring, which retrace them
-    :return: polygons of its area, of no other points, each with rings as Polygon2D requires them: simple,
+    :return: polygons that divide its area, of its points only, each with rings as Polygon2D requires them: simple,
              with holes strictly inside the outer ring, which touch no other ring (see planar_shapes.proto)
     """
     if polygon.is_box():
@@ -173,15 +177,81 @@ def simple_polygons(polygon: kdb.Polygon) -> List[kdb.Polygon]:
     pieces = []
     # NOTE: with min_coherence, parts of the polygon that touch at a point become polygons of their own. A hole
     #       that touches the outer ring, or another hole, at a point becomes one ring with it, which passes the point
-    #       twice: their triangles, of the points of the polygon, are simple
-    for merged in kdb.Region(polygon).merged(True, 0).each():
-        rings = [list(merged.each_point_hull()), *(list(merged.each_point_hole(hole))
-                                                   for hole in range(merged.holes()))]
-        if all(len(set(ring)) == len(ring) for ring in rings):
+    #       twice: cut out of the polygon, its fan at one of these passes leaves it passing the point once less.
+    #       Each fan takes area of the polygon's own points, so that cutting them out ends
+    pending = list(kdb.Region(polygon).merged(True, 0).each())
+    while pending:
+        merged = pending.pop(0)
+        fan = repeated_point_fan(merged)
+        if fan is None:
             pieces.append(merged)
         else:
-            pieces.extend(merged.delaunay().each())
+            pieces.append(fan)
+            pending[:0] = (kdb.Region(merged) - kdb.Region(fan)).merged(True, 0).each()
     return pieces
+
+
+def repeated_point_fan(polygon: kdb.Polygon) -> Optional[kdb.Polygon]:
+    """
+    :param polygon: merged, as KLayout orients its rings: the polygon lies to the right of their edges
+    :return: where its rings pass a point more than once, the part of the polygon next to the point at one of these
+             passes, of less than a half turn: the triangles of the point and each two neighbors of the points of
+             the polygon that it sees there, in the order of their angle. As neither another point nor an edge lies
+             between them, the fan is part of the polygon, and its edges meet those of the polygon at points
+             of both only. None for rings that pass each point once
+    """
+    rings: List[List[GridPoint]] = [[(point.x, point.y) for point in polygon.each_point_hull()],
+                                    *([(point.x, point.y) for point in polygon.each_point_hole(hole)]
+                                      for hole in range(polygon.holes()))]
+    passes = Counter(point for ring in rings for point in ring)
+    edges = [(ring[index - 1], ring[index]) for ring in rings for index in range(len(ring))]
+    for ring in rings:
+        for index, apex in enumerate(ring):
+            if passes[apex] < 2:
+                continue
+            # NOTE: the polygon lies clockwise from the edge after the pass to that before it. As the angles of
+            #       the passes of a point add up to less than a full turn, one of them is less than a half turn
+            after, before = _offset(apex, ring[(index + 1) % len(ring)]), _offset(apex, ring[index - 1])
+            if _cross(after, before) >= 0:
+                continue
+            seen = [point for point in passes
+                    if point != apex and _cross(after, _offset(apex, point)) <= 0
+                    and _cross(_offset(apex, point), before) <= 0 and _sees(apex, point, edges)]
+            seen.sort(key=cmp_to_key(lambda first, second: _cross(_offset(apex, first), _offset(apex, second))))
+            return kdb.Polygon([kdb.Point(*point) for point in (apex, *seen)])
+    return None
+
+
+def _sees(start: GridPoint, end: GridPoint, edges: Sequence[Tuple[GridPoint, GridPoint]]) -> bool:
+    """
+    :return: whether no edge crosses the segment between the points, and no point of an edge lies between them
+    """
+    direction = _offset(start, end)
+    for first, second in edges:
+        for point in (first, second):
+            offset = _offset(start, point)
+            if _cross(direction, offset) == 0 and 0 < _dot(direction, offset) < _dot(direction, direction):
+                return False
+        edge = _offset(first, second)
+        if _cross(direction, _offset(start, first)) * _cross(direction, _offset(start, second)) < 0 and \
+                _cross(edge, _offset(first, start)) * _cross(edge, _offset(first, end)) < 0:
+            return False
+    return True
+
+
+def _offset(start: GridPoint, end: GridPoint) -> GridPoint:
+    return end[0] - start[0], end[1] - start[1]
+
+
+def _cross(first: GridPoint, second: GridPoint) -> int:
+    """
+    :return: positive if the second vector turns counterclockwise from the first, negative if clockwise
+    """
+    return first[0] * second[1] - first[1] * second[0]
+
+
+def _dot(first: GridPoint, second: GridPoint) -> int:
+    return first[0] * second[0] + first[1] * second[1]
 
 
 def polygon_message(polygon: kdb.Polygon) -> Polygon2D:

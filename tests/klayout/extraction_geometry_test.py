@@ -227,7 +227,10 @@ def with_holes(x0: int, y0: int, x1: int, y1: int, *holes: Tuple[int, ...]) -> k
 # NOTE: the rings that Polygon2D has no form for: those that retrace a cutline, or touch or cross themselves, and the
 #       holes that touch the outer ring or each other, at a point or along an edge, each first with a corner and
 #       then with an edge of the other ring (in the middle of an edge, which merging splits, but no ring shares);
-#       also diagonal edges, whose triangles must not need other points, and an area of none
+#       also an area of none. Where a hole touches another ring at a point, the polygon is divided along edges
+#       between its points: with oblique edges, at acute angles, and where a part next to the point has corners of
+#       another hole, or three holes meet, which any division by other points (e.g. a triangulation that adds
+#       points to edges, whose coordinates are rounded to the grid) would change the area of
 @pytest.mark.parametrize('source,pieces,added', [
     (kdb.Polygon(kdb.Box(0, 0, 10, 20)), 1, set()),
     (kdb.Polygon(kdb.Box(0, 0, 0, 20)), 0, set()),
@@ -242,14 +245,22 @@ def with_holes(x0: int, y0: int, x1: int, y1: int, *holes: Tuple[int, ...]) -> k
     (with_holes(0, 0, 100, 100, (10, 10, 50, 10, 50, 50, 10, 50), (50, 50, 90, 50, 90, 90, 50, 90)), None, set()),
     (with_holes(0, 0, 100, 100, (10, 10, 50, 10, 50, 50, 10, 50), (30, 50, 70, 90, 20, 90)), None, set()),
     (with_holes(0, 0, 100, 100, (10, 10, 50, 10, 50, 50, 10, 50), (50, 10, 90, 10, 90, 50, 50, 50)), 1, set()),
+    (with_holes(0, 0, 1000, 1001, (422, 0, 564, 177, 952, 836)), None, set()),
+    (with_holes(0, 0, 11, 1001, (1, 0, 3, 132, 6, 751)), None, set()),
+    (with_holes(0, 0, 1000, 1001, (100, 100, 377, 103, 301, 409), (377, 103, 801, 512, 555, 700)), None, set()),
+    (with_holes(0, 0, 100, 100, (50, 0, 60, 30, 40, 30), (70, 5, 80, 5, 75, 10)), None, set()),
+    (with_holes(0, 0, 100, 100, (50, 50, 90, 50, 70, 70), (50, 50, 30, 70, 10, 50), (50, 50, 40, 10, 60, 10)), None,
+     set()),
 ], ids=['box', 'box without area', 'polygon without area', 'cutline to a hole', 'parts touching at a corner',
         'crossing edges', 'hole along the outer ring', 'hole touching the outer ring at a corner',
         'hole touching an edge of the outer ring', 'diagonal hole touching an edge of the outer ring',
-        'holes touching at a corner', 'hole touching an edge of another', 'holes along each other'])
+        'holes touching at a corner', 'hole touching an edge of another', 'holes along each other',
+        'oblique hole touching an edge of the outer ring', 'acute hole touching an edge of the outer ring',
+        'oblique holes touching at a corner', 'touching hole next to another', 'three holes meeting at a point'])
 def test_simple_polygons_have_the_area_and_points_of_their_polygon(source: kdb.Polygon, pieces: Optional[int],
                                                                    added: Set[Tuple[int, int]]):
     """
-    :param pieces: the number of polygons, or None for triangles of the polygon
+    :param pieces: the number of polygons, or None for several, which no single polygon could be
     :param added: the points of the polygons that the source has not, where its edges cross
     """
     def points(polygon: kdb.Polygon) -> Set[Tuple[int, int]]:
@@ -258,12 +269,15 @@ def test_simple_polygons_have_the_area_and_points_of_their_polygon(source: kdb.P
 
     result = simple_polygons(source)
 
-    # NOTE: by area, as an XOR with nothing is the other region as it is, also a polygon of no area
+    # NOTE: the sum of their exact areas, as the union of overlapping polygons can be that of the source, and by the
+    #       area of an XOR, as one with nothing is the other region as it is, also a polygon of no area
+    assert sum(polygon.area2() for polygon in result) == \
+        sum(polygon.area2() for polygon in kdb.Region(source).merged().each())
     assert (kdb.Region(result) ^ kdb.Region(source)).area() == 0
     if pieces is not None:
         assert len(result) == pieces
     else:
-        assert len(result) > 1 and all(polygon.num_points() == 3 and polygon.holes() == 0 for polygon in result)
+        assert len(result) > 1
     assert set().union(*map(points, result)) - points(source) == added
     for polygon in result:
         problems = ring_problems([(point.x, point.y) for point in polygon.each_point_hull()],
