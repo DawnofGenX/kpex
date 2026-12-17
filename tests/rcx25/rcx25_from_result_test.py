@@ -39,7 +39,7 @@ import os
 from pathlib import Path
 import re
 import shutil
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, MutableSequence, Optional, Sequence, Tuple
 from unittest import mock
 
 import allure
@@ -61,7 +61,7 @@ from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import Connectivi
 from kpex_protobuf.kpex.layout.extraction_geometry_pb2 import ExtractionGeometry
 from kpex_protobuf.kpex.r.r_network_pb2 import RNetwork, RNode
 from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
-from kpex_protobuf.kpex.result.pex_result_pb2 import PEXResult, RCX25ExtractionSettings
+from kpex_protobuf.kpex.result.pex_result_pb2 import ExclusionOutcome, PEXResult, RCX25ExtractionSettings
 from tests.common.cli_runner import run_cli
 from tests.common.file_system import LISTING_CAN_BE_DENIED, directory_the_os_creates, file_tree, without_listing
 from tests.common.klayout_resistor_networks import Resistor, ResistorNetwork
@@ -1081,13 +1081,51 @@ def test_invalid_terminal_cannot_bypass_extracted_resistance(tmp_path: Path, nfe
 def test_result_inconsistent_with_its_snapshot_writes_no_netlist(tmp_path: Path, nfet_result: Path,
                                                                   change: Callable[[PEXResult], None], message: str):
     copy = saved_copy(tmp_path, nfet_result, change)
-    with mock.patch('kpex.kpex_cli.connectivity_netlist') as rebuild:
-        run = extract_again(tmp_path / 'again', NFET, copy, '--mode', 'RC')
-    rebuild.assert_not_called()
+    assert_inconsistent_snapshot(tmp_path, NFET, copy, message, '--mode', 'RC')
+
+
+def assert_inconsistent_snapshot(tmp_path: Path, design: Design, copy: Path, message: str, *arguments: str):
+    with mock.patch('kpex.kpex_cli.connectivity_netlist', side_effect=AssertionError('rebuilt an inconsistent result')):
+        run = extract_again(tmp_path / 'again', design, copy, *arguments)
     output = ' '.join(run.output.split())
     assert run.code == ExitCode.DIAGNOSTIC_ERRORS, output
     assert message in output and 'the result is inconsistent with its connectivity snapshot' in output, output
     assert not run.written(), output
+
+
+def test_replay_rejects_swapped_terminals_on_same_net(tmp_path: Path, plain_extraction: Callable[..., Run]):
+    # The drain and bulk both connect to VSS, but only the drain sees the extracted resistance.
+    direct = plain_extraction(A21O, '--mode', 'RC')
+    assert_same_netlists(direct, extract_again(tmp_path / 'control', A21O, direct.result_path, '--mode', 'RC'))
+
+    def move_drain_to_bulk(result: PEXResult):
+        terminal = next(node.device_terminal for node in _network(result, 'VSS').nodes
+                        if node.device_terminal.device_id == 1 and node.device_terminal.name == 'D')
+        assert terminal.terminal_id == 2
+        terminal.terminal_id = 3
+
+    copy = saved_copy(tmp_path, direct.result_path, move_drain_to_bulk)
+    assert_inconsistent_snapshot(tmp_path, A21O, copy, 'terminal 3 is B, the result names it D', '--mode', 'RC')
+
+
+@pytest.mark.parametrize('cell,mode,names', [
+    ('cut_block_x2_wired_in_top', 'R', lambda outcome: outcome.nets_only_named_by_cut_cells),
+    ('cut_plate_with_fill', 'CC', lambda outcome: outcome.floating_net_names),
+])
+def test_replay_rejects_unknown_exclusion_net(tmp_path: Path, plain_extraction: Callable[..., Run],
+                                               cell: str, mode: str,
+                                               names: Callable[[ExclusionOutcome], MutableSequence[str]]):
+    # Losing a cut-cell label can add a port. A missing floating net can change which nets are grounded.
+    design = Design(PDKName.IHP_SG13G2, ('test_patterns', cell + '.gds.gz'))
+    args = ('--mode', mode, '--gds', design.gds_path, '--exclusion-markers', 'ignore', '--cut', 'block=X')
+    direct = plain_extraction(design, *args)
+    assert_same_netlists(direct, extract_again(tmp_path / 'control', design, direct.result_path, *args))
+
+    def change(result: PEXResult):
+        names(result.top_cell_extraction_result.rcx25_extraction.exclusion_outcome)[0] = 'GHOST'
+
+    copy = saved_copy(tmp_path, direct.result_path, change)
+    assert_inconsistent_snapshot(tmp_path, design, copy, 'the connectivity snapshot has no net GHOST', *args)
 
 
 def test_result_of_another_cell_is_rejected(tmp_path: Path, nfet_result: Path):

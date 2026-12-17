@@ -365,7 +365,8 @@ kpex extract --pdk sky130A --2.5D --mode RC --gds inv.gds --schematic inv.spice 
   `<cell>_k25d_pex_geometry.pb` and the LVS database of an extraction without `--lvsdb`, which are not
   read, but whose SHA256 is still checked
 - Before rebuilding the netlist, KPEX checks the cell, substrate, nets, device terminals and
-  excluded devices against the saved connectivity snapshot. A mismatch stops replay before any netlist is written
+  exclusion references against the saved connectivity snapshot. A mismatch stops replay before
+  any netlist is written
 - The netlists are those of the extraction with the same options, byte for byte apart from the date
 - It writes neither the report nor the result, and takes neither `--magic`, `--fastercap`, `--fastcap`,
   `--check-device-caps` nor `--report-caps`

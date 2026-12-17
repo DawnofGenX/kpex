@@ -293,6 +293,7 @@ def stale_result_problems(result: PEXResult, snapshot: ConnectivitySnapshot) -> 
     cell = result.top_cell_extraction_result
     top = next(circuit for circuit in snapshot.circuits if circuit.id == snapshot.top_circuit_id)
     devices = {device.id: device for device in top.devices}
+    classes = {device_class.id: device_class for device_class in snapshot.device_classes}
     net_ids: Dict[str, int] = {}
     substrate_net_name = snapshot.new_substrate_net_name
     for net in top.nets:
@@ -323,13 +324,25 @@ def stale_result_problems(result: PEXResult, snapshot: ConnectivitySnapshot) -> 
                     or device.terminal_net_ids[terminal.terminal_id] != net_id):
                 problems.append(f"the device {terminal.device_id} of the connectivity snapshot has no terminal "
                                 f"{terminal.name} on the net {network.net_name}")
+                continue
+            # Terminals on the same logical net can attach to different resistance nodes.
+            expected = classes[device.device_class_id].terminal_names[terminal.terminal_id]
+            if terminal.name != expected:
+                problems.append(f"on device {terminal.device_id} of the connectivity snapshot, "
+                                f"terminal {terminal.terminal_id} is {expected}, the result names it {terminal.name}")
     for capacitance in capacitances.capacitances:
         for reference in (capacitance.node_a, capacitance.node_b):
             if reference.net_name not in net_ids and reference.net_name != capacitances.substrate_net_name:
                 problems.append(f"the connectivity snapshot has no net {reference.net_name} of a capacitance")
-    for device_id in cell.rcx25_extraction.exclusion_outcome.removed_device_ids:
+    outcome = cell.rcx25_extraction.exclusion_outcome
+    for device_id in outcome.removed_device_ids:
         if device_id not in devices:
             problems.append(f"the connectivity snapshot has no device {device_id} that the exclusions removed")
+    for names, source in ((outcome.floating_net_names, "a floating net"),
+                          (outcome.nets_only_named_by_cut_cells, "a net named only by cut cells")):
+        for name in names:
+            if name not in net_ids:
+                problems.append(f"the connectivity snapshot has no net {name} listed as {source} in the exclusions")
     return list(dict.fromkeys(problems))
 
 
