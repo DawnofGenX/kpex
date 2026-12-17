@@ -1,0 +1,2 @@
+c0001-r01 stopped, see /tmp/pytest-of-runner/pytest-0/test_only_publish_after_final_0/attempts/c0001-r01-a6e72f1e32e647afbcb2682b489b0c9c
+sample
