@@ -266,8 +266,13 @@ in another Unicode normalization on macOS:
   or LVS database
 - a file that the result of `--from-result` refers to
 
-It exits with code 2 for the files of the command line, and with 1 for the others, which it knows
-only from the saved result or the run directory. Standard output, `-`, takes one artifact:
+The directory of `--out-result` and its ancestors must also leave these files and the run's logs
+free. For example, `--out-result out/kpex_plain.log/run.json` would prevent the next run with
+`--out-dir out` from opening its log.
+
+It exits with code 2 for files named on the command line and the initial logs in `--out-dir`,
+and with 1 for collisions known only from the saved result or the run directory.
+Standard output, `-`, takes one artifact:
 `--out-file -` or `--out-scene -`, not both.
 
 ### Preparing calibration patterns
@@ -709,8 +714,8 @@ It is written:
   finds no directory for, e.g. a file, a symbolic link to nothing or a missing directory
 - but with `--from-result`, whose result names the files that it refers to, or below `--out-dir`,
   also in a run directory that links to elsewhere, or if `--out-dir` can't be listed to find such
-  links, where it could be a file of the run, to `--out-result` only once the arguments are checked:
-  not if they fail before they name these files, nor if it is one of them
+  links, only once the arguments identify the files of the run. The same check precedes creation
+  of missing directories so they cannot take the names of those files
 - at the start of each stage, so that a run killed by the OS (e.g. for its memory) leaves the
   stage it was in, with `exit_code` `null`
 - when the run ends, also if it fails

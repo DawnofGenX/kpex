@@ -982,6 +982,110 @@ def test_netlist_cannot_replace_default_result_file(tmp_path: Path, option: str)
 
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File")
+def test_out_result_may_name_default_metadata_but_not_generated_netlist(tmp_path: Path):
+    run_dir = tmp_path / 'nfet_li1__nfet_li1'
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, tmp_path, '--out-result', str(run_dir / RESULT_FILE_NAME))
+    assert code == 0, output
+    netlist = run_dir / 'nfet_li1_k25d_pex_netlist.spice'
+    original = netlist.read_bytes()
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, tmp_path, '--out-result', str(netlist))
+    assert code == 1, output
+    assert f'--out-result {netlist} would overwrite' in ' '.join(output.split())
+    assert netlist.read_bytes() == original
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('name, subdir', [('kpex_plain.log', ''), ('kpex.log', 'nested')])
+def test_out_result_below_log_is_rejected_and_retry_succeeds(tmp_path: Path, name: str, subdir: str):
+    # The preliminary log moves into the run directory. Recreating its old name as a directory breaks
+    # the next run even if this one succeeds (#819).
+    out_dir = tmp_path / 'out'
+    log = out_dir / name
+    destination = log / subdir / 'run.json'
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, out_dir, '--out-result', str(destination))
+    assert code == ExitCode.USAGE, output
+    assert f'--out-result {destination} would use the file {log} as a directory' in ' '.join(output.split())
+    assert not log.exists()
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, out_dir)
+    assert code == 0, output
+    assert (out_dir / 'nfet_li1__nfet_li1' / name).is_file()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('name', ['kpex.log', RESULT_FILE_NAME, 'nfet_li1_k25d_pex_result.pb',
+                                  'nfet_li1_k25d_pex_connectivity.pb', 'nfet_li1_k25d_pex_geometry.pb',
+                                  'nfet_li1_k25d_pex_geometry.pb.json', 'nfet_li1_k25d_pex_netlist.spice',
+                                  'nfet_li1_k25d_pex_netlist_reduced.options.inc', 'nfet_li1_l2n_internal.oas'])
+def test_out_result_cannot_create_directories_at_run_files(tmp_path: Path, name: str):
+    # The cell and its files are known only after reading the database. A rerun removes both encodings.
+    out_dir = tmp_path / 'out'
+    reserved = out_dir / 'nfet_li1__nfet_li1' / name
+    destination = reserved / 'nested' / 'run.json'
+    with mock.patch.object(KpexCLI, 'run_extraction', side_effect=AssertionError('runs')):
+        code, output = rc_run_from_lvsdb(NFET_GDS_PATH, out_dir, '--out-result', str(destination),
+                                         '--reduce', 'floating', '--netlist-format', 'vacask')
+    assert code == 1, output
+    assert f'--out-result {destination} would use the file {reserved} as a directory' in ' '.join(output.split())
+    assert not reserved.is_dir()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+def test_out_result_below_netlist_outside_output_directory(tmp_path: Path):
+    netlist = tmp_path / 'circuit.spice'
+    destination = netlist / 'results' / 'run.json'
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, tmp_path / 'out', '--out-netlist', str(netlist),
+                                     '--out-result', str(destination))
+    assert code == ExitCode.USAGE, output
+    assert f'--out-result {destination} would use the file {netlist} as a directory' in ' '.join(output.split())
+    assert not netlist.exists()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('target_exists', [True, False])
+def test_out_result_directory_in_linked_run_directory(tmp_path: Path, target_exists: bool):
+    # The target lies outside --out-dir. Only a higher ancestor of the result is the linked run directory.
+    out_dir, linked = tmp_path / 'out', tmp_path / 'linked'
+    out_dir.mkdir()
+    if target_exists:
+        linked.mkdir()
+    (out_dir / 'nfet_li1__nfet_li1').symlink_to(linked, target_is_directory=True)
+    geometry = linked / 'nfet_li1_k25d_pex_geometry.pb'
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, out_dir, '--out-result', str(geometry / 'nested' / 'run.json'))
+    assert code == 1, output
+    assert linked.exists() == target_exists
+    assert not geometry.exists()
+    linked.mkdir(exist_ok=True)
+    destination = linked / 'results' / 'nested' / 'run.json'
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, out_dir, '--out-result', str(destination))
+    assert code == 0, output
+    assert geometry.is_file()
+    assert json.loads(destination.read_text(encoding='utf-8')) == run_result(linked)
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+def test_out_result_checks_parent_reference_before_run_directory_exists(tmp_path: Path):
+    # On POSIX a missing directory followed by '..' is invalid even if the run would create it later (#814).
+    out_dir = tmp_path / 'out'
+    out_dir.mkdir()
+    run_dir = out_dir / 'nfet_li1__nfet_li1'
+    destination = run_dir / '..' / 'run.json'
+    traversable = destination.parent.is_dir()
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, out_dir, '--out-result', str(destination))
+    if traversable:
+        assert code == 0, output
+        assert json.loads(destination.read_text(encoding='utf-8')) == run_result(run_dir)
+    else:
+        assert code == ExitCode.USAGE, output
+        assert list(out_dir.iterdir()) == []
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
 def test_outputs_that_alias_each_other_are_a_usage_error(tmp_path):
     # NOTE: --out-result is written first, and then at each stage, over the netlist
     out_result_path = tmp_path / 'run.json'

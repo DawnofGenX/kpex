@@ -145,16 +145,13 @@ def create_directory(path: str) -> Path:
     return Path(os.path.realpath(path, strict=True))
 
 
-def create_file_directory(path: str) -> Path:
+def check_file_spelling(path: str):
     """
-    Creates the directory of a file that a run writes, by the path as given, as the OS takes it: the directories
-    missing at its end, as os.makedirs does, but none that the path leaves again with '..', where POSIX finds no
-    directory, and the run may need a file by that name (#814)
+    Checks the spelling before any missing directory can be created, even by another output of the run.
 
-    :return: the file, in its directory as the OS found or created it (see write_destination)
     :raise OSError: if the path names a directory, e.g. with a separator or '.' at its end, which Path drops, if a
                     '..' follows a name that the OS finds no directory for, e.g. a file, a symbolic link to nothing
-                    or a missing directory, or if the OS can't create the directory
+                    or a missing directory
     """
     directory, name = os.path.split(path)
     if name in ('', os.curdir, os.pardir):
@@ -164,6 +161,17 @@ def create_file_directory(path: str) -> Path:
         prefix = os.path.join(*parts[:index + 1])
         if part == os.pardir and not os.path.isdir(prefix):
             raise NotADirectoryError(errno.ENOTDIR, f"'{os.pardir}' follows no directory", prefix)
+
+
+def create_file_directory(path: str) -> Path:
+    """
+    Creates only the directories missing at the end of the path, none that it leaves again with '..' (#814).
+
+    :return: the file, in its directory as the OS found or created it (see write_destination)
+    :raise OSError: for an invalid spelling or if the OS can't create the directory
+    """
+    check_file_spelling(path)
+    directory, name = os.path.split(path)
     directory = directory or os.curdir
     # NOTE: not for one that exists, as os.makedirs would create a missing name before a '..' at its end, which
     #       Windows drops with it

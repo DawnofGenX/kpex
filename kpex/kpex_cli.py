@@ -66,8 +66,8 @@ from .common.connectivity_snapshot import read_connectivity_snapshot, write_conn
 from .common.extraction_geometry import write_extraction_geometry
 from .common.pex_result import input_artifacts, read_pex_result, remove_pex_result, write_pex_result
 from .common.path_validation import (
-    FileValidationResult, create_directory, create_file_directory, output_alias_problems, same_file, validate_files,
-    write_destination
+    FileValidationResult, check_file_spelling, create_directory, create_file_directory, output_alias_problems,
+    same_file, validate_files, write_destination
 )
 from .env import EnvVar, Env
 from .extraction_engine import ExtractionEngine
@@ -221,6 +221,7 @@ from .version import __version__
 # ------------------------------------------------------------------------------------
 
 PROGRAM_NAME = "kpex"
+CLI_LOG_NAMES: Final[Tuple[str, str]] = ('kpex_plain.log', 'kpex.log')
 
 # The options of 'kpex pex25d' that name the files of its artifacts, '-' for standard output, and their attributes
 PEX25D_OUTPUT_OPTIONS: Final[Tuple[Tuple[str, str], ...]] = (('--out-file', 'pex25d_file_path'),
@@ -869,8 +870,11 @@ class KpexCLI:
                          "as the LVS database has flattened its labels")
         # NOTE: before the first write, to --out-result, also of a run that fails (see main);
         #       the files of the run are checked once validate_args knows them (#804)
-        outputs = KpexCLI.out_result_file(args) + KpexCLI.other_output_files(args)
-        problems = output_alias_problems(outputs, KpexCLI.input_files(args))
+        outputs = KpexCLI.other_output_files(args)
+        inputs = KpexCLI.input_files(args)
+        problems = output_alias_problems(KpexCLI.out_result_file(args) + outputs, inputs)
+        problems.extend(KpexCLI.out_result_problems(args, (path for _, path in inputs + outputs),
+                                                   directories_only=True))
         standard_output = KpexCLI.standard_output_options(args)
         if len(standard_output) > 1:
             problems.append(f"{' and '.join(standard_output)} would both write to standard output")
@@ -909,6 +913,16 @@ class KpexCLI:
         def input_file_stem(path: str):
             # could be *.gds, or *.gds.gz, so remove all extensions
             return os.path.basename(path).split(sep='.')[0]
+
+        def create_run_directory(run_dir_id: str):
+            # A dangling link is not a run directory. Don't let --out-result create its target (#819).
+            directory = os.path.join(args.output_dir_base_path, run_dir_id)
+            try:
+                os.makedirs(directory, exist_ok=True)
+            except OSError as exc:
+                error(f"Can't create the run directory {directory}: {exc}")
+                raise ArgumentValidationError(str(exc)) from exc
+            args.output_dir_path = directory
 
         # Resolve cheap scenario names and capabilities before touching the layout or LVS database.
         try:
@@ -1132,8 +1146,7 @@ class KpexCLI:
                         info(f"Found cell {args.cell_name} in GDS {args.gds_path} (only top cell)")
                     else:  # there are other cells => extract the top cell to a tmp layout
                         run_dir_id = f"{input_file_stem(args.gds_path)}__{args.effective_cell_name}"
-                        args.output_dir_path = os.path.join(args.output_dir_base_path, run_dir_id)
-                        os.makedirs(args.output_dir_path, exist_ok=True)
+                        create_run_directory(run_dir_id)
                         args.effective_gds_path = os.path.join(args.output_dir_path,
                                                                f"{args.cell_name}_exported.gds.gz")
                         info(f"Found cell {args.cell_name} in GDS {args.gds_path}, "
@@ -1210,8 +1223,7 @@ class KpexCLI:
                 case _:
                     raise NotImplementedError(f"Unknown input mode {args.input_mode}")
 
-            args.output_dir_path = os.path.join(args.output_dir_base_path, run_dir_id)
-            os.makedirs(args.output_dir_path, exist_ok=True)
+            create_run_directory(run_dir_id)
             if args.input_mode == InputMode.GDS:
                 args.effective_schematic_path = os.path.join(args.output_dir_path,
                                                              f"{args.effective_cell_name}_dummy_schematic.spice")
@@ -1268,22 +1280,28 @@ class KpexCLI:
         #       stays unwritten, as it could be one of them (#804)
         result_files = KpexCLI.result_files(args, needs_lvs) if hasattr(args, 'output_dir_path') else None
         if result_files is not None:
+            # A rerun removes both encodings, even though it only writes one.
+            protected = KpexCLI.files_of_run(args, needs_lvs, both_encodings=True) \
+                if args.saved_result is None else result_files
+            metadata = KpexCLI.run_directory(args) / RESULT_FILE_NAME
             # NOTE: decides whether a run that fails writes it (see identify_run), also if main wrote it before
             problems = output_alias_problems(KpexCLI.out_result_file(args), result_files)
+            if not args.out_result_checked and not problems:
+                paths = [metadata, *(path for _, path in protected)]
+                problems.extend(KpexCLI.out_result_problems(args, paths, directories_only=True))
+                problems.extend(KpexCLI.out_result_problems(args, KpexCLI.other_run_files(args, needs_lvs)))
+                if not problems:
+                    KpexCLI.prepare_out_result(args, create=True)
             args.out_result_checked = not problems
             # Only --out-result may name the run's own copy, which is written again after the netlists (#810).
-            metadata = KpexCLI.run_directory(args) / RESULT_FILE_NAME
             problems.extend(output_alias_problems(KpexCLI.other_output_files(args),
                                                   [*result_files, (f'the result file {metadata} of the run', metadata)]))
+            if args.saved_result is None:
+                # NOTE: e.g. an input in a run directory, whose name its own gives
+                problems.extend(output_alias_problems(protected, KpexCLI.input_files(args)))
             for problem in problems:
                 error(problem)
                 found_errors = True
-            if getattr(args, 'from_result_path', None) is None:
-                # NOTE: e.g. an input in a run directory, whose name its own gives
-                for problem in output_alias_problems(KpexCLI.files_of_run(args, needs_lvs, both_encodings=True),
-                                                     KpexCLI.input_files(args)):
-                    error(problem)
-                    found_errors = True
 
         exe_path_by_tool: Dict[Tool, str] = {}
         if needs_lvs:
@@ -2038,11 +2056,39 @@ class KpexCLI:
         return [(f'{option} {path}', Path(path)) for option, path in inputs if path]
 
     @staticmethod
+    def out_result_problems(args: argparse.Namespace, files: Iterable[Path], *, directories_only: bool = False
+                            ) -> List[str]:
+        """Check the result and all its parents, or only the parents for files checked by output_alias_problems."""
+        if args.out_result_path is None:
+            return []
+        destination = write_destination(args.out_result_path)
+        problems = []
+        for file in files:
+            if not directories_only and same_file(destination, file):
+                problems.append(f'--out-result {args.out_result_path} would overwrite the file {file}')
+            elif any(same_file(parent, file) for parent in destination.parents):
+                problems.append(f'--out-result {args.out_result_path} would use the file {file} as a directory')
+        return problems
+
+    @staticmethod
+    def prepare_out_result(args: argparse.Namespace, *, create: bool):
+        """Check the original spelling even when creation must wait for the cell name (#814, #819)."""
+        if args.out_result_path is None:
+            return
+        try:
+            if create:
+                create_file_directory(args.out_result_path)
+            else:
+                check_file_spelling(args.out_result_path)
+        except OSError as exc:
+            error(f"--out-result {args.out_result_path!r}: can't write the result file there: {exc}")
+            sys.exit(ExitCode.USAGE)
+
+    @staticmethod
     def out_result_may_alias_run_files(args: argparse.Namespace) -> bool:
         """
-        :param args: once --out-dir is created and resolved, and the directory of --out-result created (see main),
-                     as only then the run directories can be listed, and the paths of both found (#811, #814)
-        :return: whether --out-result could name a file of the run that validate_args knows only: with
+        :param args: once --out-dir is created and resolved, so that its run directories can be listed (#811)
+        :return: whether --out-result or a parent could name a file known only to validate_args: with
                  --from-result, any artifact that its result names, else a file of a run directory, which lies
                  below --out-dir, but can be a symbolic link to elsewhere (#804); also if --out-dir can't be
                  listed to find these links (#812)
@@ -2057,10 +2103,44 @@ class KpexCLI:
         if any(same_file(parent, out_dir) for parent in destination.parents):
             return True
         try:
-            run_dirs = [run_dir for run_dir in out_dir.iterdir() if run_dir.is_dir()]
-        except OSError:
+            # A missing link target could itself be created by --out-result.
+            run_dirs = (entry for entry in out_dir.iterdir() if entry.is_dir() or entry.is_symlink())
+            return any(same_file(parent, run_dir) for run_dir in run_dirs for parent in destination.parents)
+        except (OSError, RuntimeError):
             return True  # NOTE: e.g. a directory that the run may write and search, but not list
-        return any(same_file(destination.parent, run_dir) for run_dir in run_dirs)
+
+    @classmethod
+    def other_run_files(cls, args: argparse.Namespace, needs_lvs: bool) -> Iterator[Path]:
+        """Files of the run apart from its metadata and saved results."""
+        directory = cls.run_directory(args)
+        for name in CLI_LOG_NAMES:
+            yield directory / name
+        if needs_lvs:
+            yield directory / f'{args.effective_cell_name}_lvs.log'
+            yield directory / f'{args.effective_cell_name}_extracted.cir'
+        if args.saved_result is None and (args.run_2_5D or args.run_fastercap or args.run_fastcap):
+            yield from cls.extraction_layout_paths(args)
+        if args.run_2_5D:
+            if args.saved_result is None:
+                yield Path(cls.kpex_2_5d_output_path(args, 'report.rdb.gz'))
+            yield Path(cls.kpex_2_5d_output_path(args, 'netlist.csv'))
+            netlist = cls.kpex_2_5d_output_path(args, 'netlist.spice')
+            yield Path(netlist)
+            if args.reduce_mode != ReductionMode.NONE:
+                netlist = reduced_netlist_path(netlist)
+                yield Path(netlist)
+            if args.netlist_format != NetlistFormat.SPICE:
+                converted = Path(netlist).with_suffix(args.netlist_format.file_extension)
+                yield converted
+                if args.netlist_format == NetlistFormat.VACASK:
+                    yield Path(vacask_output_paths(converted)[1])
+
+    @classmethod
+    def extraction_layout_paths(cls, args: argparse.Namespace) -> Tuple[Path, Path, Path, Path]:
+        directory = cls.run_directory(args)
+        cell = args.effective_cell_name
+        return (directory / f'{cell}_l2n_extracted.oas', directory / f'{cell}_l2n_internal.oas',
+                directory / f'{cell}_unnamed_LVS_layers.gds.gz', directory / f'{cell}_nonempty_LVS_layers.gds.gz')
 
     @classmethod
     def result_files(cls, args: argparse.Namespace, needs_lvs: bool) -> Optional[List[Tuple[str, Path]]]:
@@ -2601,8 +2681,8 @@ class KpexCLI:
             self.run_result.add_file(FileKind.LOG, log_path)
 
         # setup preliminary logger
-        cli_log_path_plain = os.path.join(args.output_dir_base_path, f"kpex_plain.log")
-        cli_log_path_formatted = os.path.join(args.output_dir_base_path, f"kpex.log")
+        cli_log_path_plain, cli_log_path_formatted = (os.path.join(args.output_dir_base_path, name)
+                                                     for name in CLI_LOG_NAMES)
         formatter = logging.Formatter('[%(asctime)s] [%(levelname)s]    %(message)s')
         file_handler_plain = register_log_file_handler(cli_log_path_plain, None)
         file_handler_formatted = register_log_file_handler(cli_log_path_formatted, formatter)
@@ -2811,19 +2891,15 @@ class KpexCLI:
                 # NOTE: without writing --out-result, as for the usage errors of parse_args
                 error(f"--out-dir {args.output_dir_base_path!r}: can't create the directory: {exc}")
                 sys.exit(ExitCode.USAGE)
-            # NOTE: so is the directory of --out-result, which write_destination only then finds where the OS does.
-            #       Before, it took '..' after a file or a symbolic link to nothing for a step back, and the result
-            #       file replaced a file in a directory that the path doesn't reach, or a directory link that it
-            #       names (#814)
-            if args.out_result_path is not None:
-                try:
-                    create_file_directory(args.out_result_path)
-                except OSError as exc:
-                    error(f"--out-result {args.out_result_path!r}: can't write the result file there: {exc}")
-                    sys.exit(ExitCode.USAGE)
-            # NOTE: to --out-result, which so fails before the run, not after it, unless it could be a file of the run,
-            #       which validate_args checks then (#804)
+            # The logs start here and move to the run directory once validate_args knows it (#819).
+            logs = (Path(args.output_dir_base_path) / name for name in CLI_LOG_NAMES)
+            problems = self.out_result_problems(args, logs)
+            if problems:
+                for problem in problems:
+                    error(problem)
+                sys.exit(ExitCode.USAGE)
             args.out_result_checked = not self.out_result_may_alias_run_files(args)
+            self.prepare_out_result(args, create=args.out_result_checked)
             self.identify_run(argv, args)
             written_early = args.out_result_checked
             if not self.run_result.write(announce=False):
@@ -3012,11 +3088,9 @@ class KpexCLI:
             names = [l.lvs_layer_name for l in layer_info.source_layers]
             info(f"{gds_pair} -> ({' '.join(names)})")
 
-        gds_path = os.path.join(args.output_dir_path, f"{args.effective_cell_name}_l2n_extracted.oas")
-        pex_context.annotated_layout.write(gds_path)
-
-        gds_path = os.path.join(args.output_dir_path, f"{args.effective_cell_name}_l2n_internal.oas")
-        pex_context.lvsdb.internal_layout().write(gds_path)
+        extracted, internal, unnamed, nonempty = self.extraction_layout_paths(args)
+        pex_context.annotated_layout.write(str(extracted))
+        pex_context.lvsdb.internal_layout().write(str(internal))
 
         def dump_layers(cell: str,
                         layers: List[KLayoutExtractedLayerInfo],
@@ -3034,19 +3108,17 @@ class KpexCLI:
             write_output_file(layout.write, layout_dump_path)
 
         if len(pex_context.unnamed_layers) >= 1:
-            layout_dump_path = os.path.join(args.output_dir_path, f"{args.effective_cell_name}_unnamed_LVS_layers.gds.gz")
             dump_layers(cell=args.effective_cell_name,
                         layers=pex_context.unnamed_layers,
-                        layout_dump_path=layout_dump_path)
+                        layout_dump_path=str(unnamed))
 
         if len(pex_context.extracted_layers) >= 1:
-            layout_dump_path = os.path.join(args.output_dir_path, f"{args.effective_cell_name}_nonempty_LVS_layers.gds.gz")
             nonempty_layers = [l \
                                for layers in pex_context.extracted_layers.values() \
                                for l in layers.source_layers]
             dump_layers(cell=args.effective_cell_name,
                         layers=nonempty_layers,
-                        layout_dump_path=layout_dump_path)
+                        layout_dump_path=str(nonempty))
         else:
             error("No extracted layers found")
             sys.exit(1)
