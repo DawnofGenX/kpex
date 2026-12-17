@@ -44,7 +44,7 @@ from kpex_protobuf.kpex.calibration.candidate_pb2 import (
 from kpex_protobuf.kpex.calibration.coefficients_pb2 import HALO_NORMALIZED
 from kpex_protobuf.kpex.calibration.overlap_fit_pb2 import CalibrationOverlapFitReport
 from kpex_protobuf.kpex.calibration.production_comparison_pb2 import (
-    CalibrationProductionComparison, GAP_HOLDOUT, GEOMETRY_HOLDOUT, LENGTH_HOLDOUT,
+    CalibrationProductionComparison, GAP_HOLDOUT, GEOMETRY_HOLDOUT, LENGTH_HOLDOUT, OFFSET_HOLDOUT,
 )
 from kpex_protobuf.kpex.calibration.qualification_pb2 import (
     CalibrationQualificationCaseResult, CalibrationQualificationReport, CalibrationQualificationStatus,
@@ -60,6 +60,7 @@ ROOT = EXAMPLES / 'combined-review'
 OVERLAP = EXAMPLES / 'sky130-overlap/evidence/palace-grounded-rectangles'
 SIDEWALL = EXAMPLES / 'sky130-sidewall/evidence/fastercap-full-study'
 SUBSTRATE = EXAMPLES / 'sky130-substrate/evidence/palace-grounded-rectangles'
+FRINGE = EXAMPLES / 'sky130-fringe/evidence/palace-common-reference'
 
 
 @pytest.fixture(scope='module')
@@ -136,7 +137,10 @@ def _check_prediction(holdout: CalibrationProductionComparison, case: Calibratio
         changes = [abs(delta.signed_delta_f) for axis in case.refinements for step in axis.changes[-2:]
                    for delta in step.entries if delta.entry == value.entry]
         assert value.maximum_refinement_change_f == approx(max(changes))
-        if changed_mutual and 'subs' not in pair:
+        if changed_mutual and 'subs' not in pair and holdout.case.dimensions_grid.lateral_offset > 0:
+            # Across a gap, overlap changes the fringe integration weights alone.
+            assert value.base_residual_f < value.candidate_residual_f < 0
+        elif changed_mutual and 'subs' not in pair:
             assert value.candidate_residual_f < value.base_residual_f < 0
         else:
             assert value.base_coupling_f == value.candidate_coupling_f
@@ -144,7 +148,7 @@ def _check_prediction(holdout: CalibrationProductionComparison, case: Calibratio
 
 
 def _check_rows(overlap: CalibrationCandidateFit, wire: CalibrationCandidateFit,
-                plate: CalibrationCandidateFit, fitted_overlap: float):
+                plate: CalibrationCandidateFit, fringe: CalibrationCandidateFit, fitted_overlap: float):
     # A correct catalog must also have an accurate semantic diff, including
     # the signed offset and the two distinct substrate units on retained rows.
     applied, = overlap.rows
@@ -160,6 +164,17 @@ def _check_rows(overlap: CalibrationCandidateFit, wire: CalibrationCandidateFit,
     assert (sidewall.coefficient_af, sidewall.separation_offset_um) == (45.56, 0.268)
     substrate = plate.rows[0].base_coefficients.substrate
     assert (substrate.area_capacitance_af_per_um2, substrate.perimeter_capacitance_af_per_um) == (26.009, 36.253)
+    assert fringe.decision == CalibrationCandidateFit.RETAIN_BASE_COEFFICIENTS
+    assert fringe.retention_reasons and len(fringe.rows) == 2
+    assert {row.target.id: row.base_coefficients.sideoverlap.capacitance_af_per_um for row in fringe.rows} == {
+        'met1_to_met2': 47.24, 'met2_to_met1': 57.285,
+    }
+    assert all(row.base_coefficients == row.candidate_coefficients for row in fringe.rows)
+    assert to_attofarads(fringe.fringe.overlap_coefficient_f_per_um2) == fitted_overlap
+    dependency = fringe.fringe.overlap_dependency
+    assert dependency.study_sha256 == overlap.study_sha256
+    assert dependency.qualification_sha256 == overlap.qualification_sha256
+    assert dependency.fit_sha256 == overlap.fit_sha256
 
 
 def test_combined_holdouts(reviews: Path, fitted_overlap: float, tmp_path: Path):
@@ -168,6 +183,9 @@ def test_combined_holdouts(reviews: Path, fitted_overlap: float, tmp_path: Path)
         for size in ('narrow', 'wide'):
             for name in ('study', 'qualification', 'fit-substrate'):
                 archive.extract(f'{size}/{name}.pb.json', tmp_path, filter='data')
+    with tarfile.open(FRINGE / 'native.tar.xz', 'r:xz') as archive:
+        for path in ('study-144.pb.json', 'qualification/qualification.pb.json', 'refitted/fit-fringe.pb.json'):
+            archive.extract(f'fringe/{path}', tmp_path, filter='data')
     spec_path = ROOT / 'candidate-specification.pb.json'
     spec = read_message(spec_path, CalibrationCandidateSpecification())
     base = TechInfo.from_catalog(PDK.SKY130A.config.tech_catalog_path, None, scenario_id='nominal')
@@ -181,8 +199,8 @@ def test_combined_holdouts(reviews: Path, fitted_overlap: float, tmp_path: Path)
             assert selection == tech.selection.to_proto()
         assert report.specification_sha256 == sha256_file(spec_path)
         assert [f.input for f in report.fits] == list(spec.fits)
-        overlap, wire, plate = report.fits
-        _check_rows(overlap, wire, plate, fitted_overlap)
+        overlap, wire, plate, fringe = report.fits
+        _check_rows(overlap, wire, plate, fringe, fitted_overlap)
         sources = report.candidate.datasets.capacitance.provenance.sources
         assert [s.sha256 for s in sources if s.id.startswith('calibration-fit-')] == [overlap.fit_sha256]
         # Holdout IDs are local to the fit. Narrow plates deliberately share
@@ -191,12 +209,19 @@ def test_combined_holdouts(reviews: Path, fitted_overlap: float, tmp_path: Path)
         wires = {f'met1_g{gap}nm_l12um' for gap in (280, 560, 840, 1680)}
         wires.update(f'met1_g560nm_l{length}um' for length in (4, 8, 16))
         plates = rectangles if size == 'narrow' else {'plate_20x28', 'plate_28x32'}
+        edges = {'w138_r046_oN023_l012', 'w046_r138_o115_l012', 'w069_r138_oN046_l012'}
+        edges.update(f'w046_r069_oN092_l{length:03d}' for length in (4, 8, 12, 16))
+        entries = [c for fit in report.fits for h in fit.holdout_comparisons for c in h.couplings]
+        assert len(entries) == 100
+        assert sum(c.base_coupling_f != c.candidate_coupling_f for c in entries) == 18
         for decision, directory, ids, fit_path, qualification in [
             (overlap, OVERLAP, rectangles, 'fit-overlap.pb.json', 'qualification.pb.json'),
             (wire, SIDEWALL, wires, 'fit/fit-sidewall.pb.json', 'qualification/qualification.pb.json'),
             (plate, tmp_path / size, plates, 'fit-substrate.pb.json', 'qualification.pb.json'),
+            (fringe, tmp_path / 'fringe', edges, 'refitted/fit-fringe.pb.json', 'qualification/qualification.pb.json'),
         ]:
-            assert decision.study_sha256 == sha256_file(directory / 'study.pb.json')
+            study = 'study-144.pb.json' if decision is fringe else 'study.pb.json'
+            assert decision.study_sha256 == sha256_file(directory / study)
             assert decision.fit_sha256 == sha256_file(directory / fit_path)
             assert decision.qualification_sha256 == sha256_file(directory / qualification)
             assert decision.residual_budget_f == approx(1e-17)
@@ -211,7 +236,13 @@ def test_combined_holdouts(reviews: Path, fitted_overlap: float, tmp_path: Path)
             assert {h.case.id for h in decision.holdout_comparisons} == ids
             for holdout in decision.holdout_comparisons:
                 dimensions = {GEOMETRY_HOLDOUT}
-                if decision is wire:
+                if decision is fringe:
+                    dimensions = set()
+                    if holdout.case.id.endswith('_l012'):
+                        dimensions.add(LENGTH_HOLDOUT)
+                    if holdout.case.id.startswith('w046_r069_oN092_'):
+                        dimensions.add(OFFSET_HOLDOUT)
+                elif decision is wire:
                     dimensions = set()
                     if holdout.case.id.endswith('_l12um'):
                         dimensions.add(LENGTH_HOLDOUT)
@@ -221,9 +252,10 @@ def test_combined_holdouts(reviews: Path, fitted_overlap: float, tmp_path: Path)
                 assert holdout.HasField('conductor_b') == (decision is not plate)
                 case = cases[holdout.case.id]
                 assert case.primary_derivation == (SURFACE_CHARGE if decision is wire else FIELD_ENERGY)
-                _check_prediction(holdout, case, base, candidate, tmp_path, changed_mutual=decision is overlap)
+                _check_prediction(holdout, case, base, candidate, tmp_path,
+                                  changed_mutual=decision is overlap or decision is fringe)
         if common is None:
-            common = overlap, wire, report.candidate.resolved_technology_sha256
+            common = overlap, wire, fringe, report.candidate.resolved_technology_sha256
             assert displacement_review(bundle) == (ROOT / 'displacement.md').read_text(encoding='utf-8')
         else:
-            assert common == (overlap, wire, report.candidate.resolved_technology_sha256)
+            assert common == (overlap, wire, fringe, report.candidate.resolved_technology_sha256)

@@ -3,8 +3,8 @@
 # Run from the source checkout with the same Python environment as KPEX.
 set -eu
 umask 077
-if [ "$#" -ne 2 ]; then
-    echo "Usage: $0 SUBSTRATE_RESULTS_TAR_GZ NEW_DIRECTORY" >&2
+if [ "$#" -ne 3 ]; then
+    echo "Usage: $0 SUBSTRATE_RESULTS_TAR_GZ FRINGE_RESULTS_TAR_GZ NEW_DIRECTORY" >&2
     exit 2
 fi
 : "${KPEX_CALIBRATION_ARCHIVES:?Set the path to the original study archives}"
@@ -12,7 +12,8 @@ examples=examples/calibration
 review=$examples/combined-review
 substrate=$examples/sky130-substrate/evidence/palace-grounded-rectangles
 batch=$1
-out=$2
+fringe_batch=$2
+out=$3
 mkdir "$out"
 available=$(df -Pk "$out" | awk 'END {print $4}')
 case "$available" in
@@ -30,6 +31,13 @@ if [ "${digest%% *}" != 179446d6a4901a53ee938bd88391e36d578386e90c6d88739f1c828c
     exit 1
 fi
 (cd "$substrate" && shasum -a 256 -c SHA256SUMS)
+fringe=$examples/sky130-fringe/evidence/palace-common-reference
+digest=$(shasum -a 256 < "$fringe_batch")
+if [ "${digest%% *}" != 24a81f2abedea9f8d9acd3fe8d8f2dd163d50f108be9be893ed39a67cc6b9d25 ]; then
+    echo 'Unexpected fringe batch digest' >&2
+    exit 1
+fi
+(cd "$fringe" && shasum -a 256 -c SHA256SUMS)
 # Check each required archive against the trusted list in this checkout.
 unpack() {
     name=$1.tar.xz
@@ -58,6 +66,11 @@ cp -R "$sidewall/study.pb.json" "$sidewall/qualification" "$sidewall/fit" "$out/
 
 # Only completed collections enter the study. Ignore all attempts, even if
 # a worker wrote a collection before the supervisor stopped it.
+tar -xf "$fringe_batch" -C "$out" results/fringe/evidence/completed
+mv "$out/results/fringe/evidence" "$out/fringe"
+# Keep the original task IDs. Only the common 144 measurements enter the fit.
+tar -xf "$fringe/native.tar.xz" -C "$out" fringe/study-144.pb.json \
+    fringe/qualification/qualification.pb.json fringe/refitted/fit-fringe.pb.json
 tar -xf "$batch" -C "$out" results/narrow/evidence/completed results/wide/evidence/completed
 for size in narrow wide; do
     study=$out/$size

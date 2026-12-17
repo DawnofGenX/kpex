@@ -1,9 +1,9 @@
 # Review a nominal `sky130A` capacitance candidate
 
 The [combined review](combined-review/README.md) applies the accepted
-overlap fit alongside the retained sidewall and substrate rows. Both
-review catalogs leave the shipped default unchanged. The two mutual
-plate holdouts get worse when only the overlap coefficient changes.
+overlap fit alongside the retained sidewall, substrate and directional
+fringe rows. The overlap change increases the worst mutual error for
+both plates and fringe layouts. Keep the shipped default.
 
 Start with the [compact checks](#check-the-compact-evidence) to inspect
 the decisions offline. The [Makefile walkthrough](#prepare-the-study)
@@ -57,8 +57,8 @@ A missing or changed original fails the check. Unset the variable to
 return to compact evidence.
 
 [Rebuilding both combined candidates](combined-review/README.md#rebuild-both-candidates-from-complete-collections)
-also requires the full substrate batch return, which is separate from
-the 37 archives. The following walkthrough uses only the three full
+also requires the full substrate and fringe batch returns, separate
+from the 37 archives. The following walkthrough uses only the three full
 sidewall study archives and requires no field solver.
 
 ## Prepare the study
@@ -202,9 +202,10 @@ exceed `10 aF` at the reference and both probe placements in each range.
 The [stack margin extension](sky130-substrate/stack-margins.md)
 raises the narrow minimum to `11.938 aF` at `64 µm` and the wide minimum
 to `16.624 aF` at `128 µm`. The [grounded fringe study](sky130-fringe/grounded-study.md)
-stabilized 13 of 16 layouts. The other three pass two finer mesh sequences.
-The original seven stabilized training layouts alone require at least
-`104.321 aF` of worst error with the nominal overlap.
+stabilized all 16 layouts at a common `0.540 µm` reference using
+144 measurements. Both fringe fits exceed the budget.
+Even the best possible pair of coefficients misses at least one of the
+nine training cases by more than `126 aF`.
 
 The compact 64-solve archives used zero normal flux. They support historical
 fit checks from native CSVs, including the [accepted overlap](sky130-overlap/eight-rectangle-study.md)

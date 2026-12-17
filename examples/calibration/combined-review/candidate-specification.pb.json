@@ -14,6 +14,11 @@
       "qualification_path": "qualification.pb.json",
       "study_path": "study.pb.json",
       "substrate_fit_path": "fit-substrate.pb.json"
+    },
+    {
+      "fringe_fit_path": "../fringe/refitted/fit-fringe.pb.json",
+      "qualification_path": "../fringe/qualification/qualification.pb.json",
+      "study_path": "../fringe/study-144.pb.json"
     }
   ],
   "schema_version": 1
