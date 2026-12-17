@@ -52,8 +52,7 @@ def _with_side_halo(selected: TechInfo, side_halo_um: float) -> TechInfo:
     """Apply the effective halo to a separate payload, leaving the catalog identity reproducible."""
     if not math.isfinite(side_halo_um) or side_halo_um <= 0:
         raise ArtifactError(f"Side halo must be finite and > 0 µm, got {side_halo_um}")
-    if side_halo_um == selected.tech.process_parasitics.side_halo:
-        return selected
+    # A cached table can still refer to trial coefficients after the payload has been restored.
     effective = deepcopy(selected.tech)
     effective.process_parasitics.side_halo = side_halo_um
     return TechInfo(effective, selected.dielectric_filter, selection=selected.selection)
