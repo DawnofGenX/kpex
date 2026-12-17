@@ -199,6 +199,25 @@ def layer_region(source_layers: Sequence[Tuple[LVSLayerName, kdb.Region]],
             return shapes
 
 
+def _terminal_region_on_conductor(terminal_shapes: kdb.Region,
+                                  net_shapes_by_gds_pair: Mapping[GDSPair, kdb.Region]
+                                  ) -> Optional[Tuple[GDSPair, kdb.Region]]:
+    """
+    Choose one conductor on the terminal's net, in process order from the bottom up.
+    Only when no conductor overlaps, compare the strips of one database unit where they abut.
+    """
+    def largest_overlap(shapes: kdb.Region) -> Optional[Tuple[GDSPair, kdb.Region]]:
+        best: Optional[Tuple[float, GDSPair, kdb.Region]] = None
+        for gds_pair, net_shapes in net_shapes_by_gds_pair.items():
+            overlap = shapes & net_shapes
+            area = overlap.area()
+            if area > 0 and (best is None or area > best[0]):
+                best = (area, gds_pair, overlap)
+        return None if best is None else (best[1], best[2])
+
+    return largest_overlap(terminal_shapes) or largest_overlap(terminal_shapes.sized(1))
+
+
 @dataclass
 class KLayoutExtractedLayerInfo:
     index: int
@@ -1138,16 +1157,7 @@ class KLayoutExtractionContext:
                     iter.next()
             net_shapes_by_gds_pair[gds_pair] = net_shapes
 
-        def largest_overlap(shapes: kdb.Region) -> Optional[Tuple[GDSPair, kdb.Region]]:
-            best: Optional[Tuple[float, GDSPair, kdb.Region]] = None
-            for gds_pair, net_shapes in net_shapes_by_gds_pair.items():
-                overlap = shapes & net_shapes
-                area = overlap.area()
-                if area > 0 and (best is None or area > best[0]):
-                    best = (area, gds_pair, overlap)
-            return None if best is None else (best[1], best[2])
-
-        return largest_overlap(terminal_shapes) or largest_overlap(terminal_shapes.sized(1))
+        return _terminal_region_on_conductor(terminal_shapes, net_shapes_by_gds_pair)
 
     def label_layers(self) -> Iterator[Tuple[GDSPair, KLayoutExtractedLayerInfo]]:
         """
