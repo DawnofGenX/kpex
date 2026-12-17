@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_2a6b66cd9c831353_lvs_cache_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-17 22:31 +0000
+            created at 2026-12-17 22:32 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -128,7 +128,7 @@
     <p class="run"><span class="n"><a id="t46" href="#t46">46</a></span><span class="t"><span class="key">from</span> <span class="op">.</span><span class="nam">lvsdb_extractor</span> <span class="key">import</span> <span class="op">(</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t47" href="#t47">47</a></span><span class="t">    <span class="nam">KLayoutExtractionContext</span><span class="op">,</span> <span class="nam">LVSDBError</span><span class="op">,</span> <span class="nam">extracted_lvs_layer_names</span><span class="op">,</span> <span class="nam">layer_region</span><span class="op">,</span> <span class="nam">net_polygons</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t48" href="#t48">48</a></span><span class="t"><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t49" href="#t49">49</a></span><span class="t"><span class="key">from</span> <span class="nam">kpex_protobuf</span><span class="op">.</span><span class="nam">kpex</span><span class="op">.</span><span class="nam">connectivity</span><span class="op">.</span><span class="nam">connectivity_snapshot_pb2</span> <span class="key">import</span> <span class="nam">ConnectivitySnapshot</span><span class="op">,</span> <span class="nam">DeviceClass</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t49" href="#t49">49</a></span><span class="t"><span class="key">from</span> <span class="nam">kpex_protobuf</span><span class="op">.</span><span class="nam">kpex</span><span class="op">.</span><span class="nam">connectivity</span><span class="op">.</span><span class="nam">connectivity_snapshot_pb2</span> <span class="key">import</span> <span class="nam">ExtractionConnectivity</span><span class="op">,</span> <span class="nam">DeviceClass</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t50" href="#t50">50</a></span><span class="t"><span class="key">from</span> <span class="nam">kpex_protobuf</span><span class="op">.</span><span class="nam">kpex</span><span class="op">.</span><span class="nam">geometry</span><span class="op">.</span><span class="nam">planar_shapes_pb2</span> <span class="key">import</span> <span class="nam">Point2D</span><span class="op">,</span> <span class="nam">Polygon2D</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t51" href="#t51">51</a></span><span class="t"><span class="key">from</span> <span class="nam">kpex_protobuf</span><span class="op">.</span><span class="nam">kpex</span><span class="op">.</span><span class="nam">layout</span><span class="op">.</span><span class="nam">extraction_geometry_pb2</span> <span class="key">import</span> <span class="nam">ExtractionGeometry</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t52" href="#t52">52</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
@@ -146,7 +146,7 @@
     <p class="pln"><span class="n"><a id="t64" href="#t64">64</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t65" href="#t65">65</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t66" href="#t66">66</a></span><span class="t"><span class="key">def</span> <span class="nam">export_extraction_geometry</span><span class="op">(</span><span class="nam">pex_context</span><span class="op">:</span> <span class="nam">KLayoutExtractionContext</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t67" href="#t67">67</a></span><span class="t">                               <span class="nam">snapshot</span><span class="op">:</span> <span class="nam">ConnectivitySnapshot</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t67" href="#t67">67</a></span><span class="t">                               <span class="nam">snapshot</span><span class="op">:</span> <span class="nam">ExtractionConnectivity</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t68" href="#t68">68</a></span><span class="t">                               <span class="nam">snapshot_sha256</span><span class="op">:</span> <span class="nam">str</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t69" href="#t69">69</a></span><span class="t">                               <span class="nam">kpex_version</span><span class="op">:</span> <span class="nam">str</span><span class="op">)</span> <span class="op">-&gt;</span> <span class="nam">ExtractionGeometry</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t70" href="#t70">70</a></span><span class="t">    <span class="str">&quot;&quot;&quot;</span>&nbsp;</span><span class="r"></span></p>
@@ -565,7 +565,7 @@
     <p class="pln"><span class="n"><a id="t483" href="#t483">483</a></span><span class="t">&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t484" href="#t484">484</a></span><span class="t">    <span class="key">def</span> <span class="nam">__init__</span><span class="op">(</span><span class="nam">self</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t485" href="#t485">485</a></span><span class="t">                 <span class="nam">geometry</span><span class="op">:</span> <span class="nam">ExtractionGeometry</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run run2"><span class="n"><a id="t486" href="#t486">486</a></span><span class="t">                 <span class="nam">snapshot</span><span class="op">:</span> <span class="nam">ConnectivitySnapshot</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run run2"><span class="n"><a id="t486" href="#t486">486</a></span><span class="t">                 <span class="nam">snapshot</span><span class="op">:</span> <span class="nam">ExtractionConnectivity</span><span class="op">,</span>&nbsp;</span><span class="r"></span></p>
     <p class="run run2"><span class="n"><a id="t487" href="#t487">487</a></span><span class="t">                 <span class="nam">tech</span><span class="op">:</span> <span class="nam">TechInfo</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t488" href="#t488">488</a></span><span class="t">        <span class="str">&quot;&quot;&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t489" href="#t489">489</a></span><span class="t"><span class="str">        :param geometry: valid, of the snapshot (see validate_extraction_geometry)</span>&nbsp;</span><span class="r"></span></p>
@@ -658,7 +658,7 @@
             <a class="nav" href="z_2a6b66cd9c831353_lvs_cache_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-17 22:31 +0000
+            created at 2026-12-17 22:32 +0000
         </p>
     </div>
 </footer>
