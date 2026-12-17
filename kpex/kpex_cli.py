@@ -41,6 +41,7 @@ import rich.text
 from rich_argparse import RichHelpFormatter
 import shlex
 import shutil
+import stat
 import sys
 from typing import *
 
@@ -1346,10 +1347,11 @@ class KpexCLI:
                 KpexCLI.prepare_out_result(args, create=True)
             args.out_result_checked = not problems
             default_problems = output_alias_problems([default], inputs + protected + directories)
+            # Only --out-result may name the run's own copy, which is written again after the netlists (#810).
+            default_problems.extend(output_alias_problems(outputs, [default]))
             args.default_result_checked = not default_problems
             problems.extend(default_problems)
-            # Only --out-result may name the run's own copy, which is written again after the netlists (#810).
-            problems.extend(output_alias_problems(outputs, [*result_files, default]))
+            problems.extend(output_alias_problems(outputs, result_files))
             if args.saved_result is None:
                 # NOTE: e.g. an input in a run directory, whose name its own gives
                 problems.extend(output_alias_problems(result_files, inputs))
@@ -1434,14 +1436,26 @@ class KpexCLI:
         scene = builder.build_scene()
         scene_path = str(self.field_solver_scene_path(args))
         directory = os.path.dirname(scene_path)
+        metadata = [Path(path) for path in self.run_result.paths()]
+        protected = {path for file in metadata for path in (file, *file.parents)}
+
+        def check_output(path: Path):
+            # The exact panel and preview names become known only during export. Check any links that
+            # appeared since validation before opening a file through them.
+            if os.path.lexists(path):
+                for reserved in protected:
+                    if same_file(path, reserved):
+                        raise FasterCapError(f'{path} would overwrite {reserved}')
+
         rule('FasterCap Input File Generation')
         try:
             deck = FasterCapSceneExporter().export_deck(
-                scene, output_dir_path=directory,
+                scene, output_dir_path=directory, check_output=check_output,
                 options=dict(delaunay_amax=args.delaunay_amax, delaunay_b=args.delaunay_b,
                              geometry_check=args.geometry_check, write_stl=True))
         except ExportError as exc:
             raise FasterCapError(f'Cannot export physical FasterCap scene: {exc}') from exc
+        check_output(Path(scene_path))
         write(scene, scene_path)
         self.run_result.add_file(FileKind.PEX25D_SCENE, scene_path)
         # Preserve the existing location of the geometry preview artifacts.
@@ -1452,6 +1466,7 @@ class KpexCLI:
             if path.endswith('.stl'):
                 name = os.path.basename(path).removeprefix(FasterCapSceneExporter.default_prefix)
                 target = os.path.join(geometry_directory, name)
+                check_output(Path(target))
                 os.replace(path, target)
                 path = target
             paths.append(path)
@@ -2165,16 +2180,7 @@ class KpexCLI:
             scene = cls.field_solver_scene_path(args)
             yield scene
             yield from DeckPaths.of(scene.parent, FasterCapSceneExporter.default_prefix)
-            # The panel and preview names depend on the layout. Reserve their extensions in the two
-            # export directories before generating the mesh, including names used as directories.
-            if args.out_result_path is not None:
-                destination = write_destination(args.out_result_path)
-                for path in (destination, *destination.parents):
-                    suffix = Path(path.name.rstrip('. ')).suffix.casefold()
-                    if suffix in ('.geo', '.stl') and same_file(path.parent, scene.parent):
-                        yield path
-                    elif suffix == '.stl' and same_file(path.parent, cls.geometry_directory(args)):
-                        yield path
+            yield from cls.solver_geometry_files(args)
         for enabled, engine in ((args.run_fastercap, ExtractionEngine.FASTERCAP),
                                 (args.run_fastcap, ExtractionEngine.FASTCAP2)):
             if enabled:
@@ -2203,11 +2209,40 @@ class KpexCLI:
                 if args.netlist_format == NetlistFormat.VACASK:
                     yield Path(vacask_output_paths(converted)[1])
 
+    @classmethod
+    def solver_geometry_files(cls, args: argparse.Namespace) -> Iterator[Path]:
+        """Reserve layout-dependent panel and preview names and their links before meshing."""
+        for directory, suffixes in ((cls.field_solver_scene_path(args).parent, ('.geo', '.stl')),
+                                    (cls.geometry_directory(args), ('.stl',))):
+            if args.out_result_path is not None:
+                destination = write_destination(args.out_result_path)
+                for path in (destination, *destination.parents):
+                    if path.name.rstrip('. ').casefold().endswith(suffixes) and same_file(path.parent, directory):
+                        yield path
+            # A link in a previous deck can point at either result or a parent outside the deck.
+            try:
+                for path in directory.iterdir():
+                    if path.name.rstrip('. ').casefold().endswith(suffixes):
+                        entry = path.lstat()
+                        if stat.S_ISLNK(entry.st_mode) or entry.st_nlink > 1:
+                            yield path
+            except FileNotFoundError:
+                continue  # First export into this directory.
+            except OSError as exc:
+                message = f"Cannot check solver output paths in {directory}: {exc}"
+                error(message)
+                raise ArgumentValidationError(message) from exc
+
     @staticmethod
     def required_directories(files: Sequence[Tuple[str, Path]]) -> List[Tuple[str, Path]]:
         """A metadata file must not take the place of a directory needed by a later writer."""
         directories = {path.parent for _, path in files}
         directories.update(path.resolve().parent for _, path in files if path.is_symlink())
+        if os.name != 'nt':
+            # POSIX must also traverse the directories left again by '..', even when they don't exist
+            # yet and makedirs will create them. Windows removes these components before the lookup.
+            directories.update(step.parent for _, file in files if os.pardir in file.parts
+                               for step in file.parents if step.name == os.pardir)
         # Resolve before walking up so that a link followed by '..' goes where the writer does.
         required: Set[Path] = set()
         for directory in directories:

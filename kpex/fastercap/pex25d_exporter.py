@@ -38,7 +38,7 @@ from ..plugin_api.v1 import SceneCapability, require_scene_capabilities
 
 from dataclasses import dataclass, field, fields
 import os
-from typing import TYPE_CHECKING, Any, ClassVar, FrozenSet, List, Mapping, Optional
+from typing import TYPE_CHECKING, Any, Callable, ClassVar, FrozenSet, List, Mapping, Optional
 
 from ..plugin_api.v1 import ExportError, ExporterUnavailable, PEX25DSceneExporter
 from ..util.number_range import DELAUNAY_B, DELAUNAY_B_DEFAULT, NON_NEGATIVE_MICROMETERS, \
@@ -161,6 +161,7 @@ class FasterCapSceneExporter(PEX25DSceneExporter):
                     *,
                     output_dir_path: str,
                     prefix: str = '',
+                    check_output: Optional[Callable[[Path], None]] = None,
                     options: Optional[Mapping[str, Any]] = None) -> FasterCapDeck:
         """Build and write solver inputs, as export does, with the conductors written."""
         require_scene_capabilities(self, scene, self.name)
@@ -170,6 +171,7 @@ class FasterCapSceneExporter(PEX25DSceneExporter):
             raise ExportError(f"Invalid options for '{self.name}': {exc}") from exc
 
         generator = build_fastercap_model(scene, settings, self.name)
+        generator.check_output = check_output
 
         os.makedirs(output_dir_path, exist_ok=True)
         effective_prefix = prefix or self.default_prefix
@@ -179,11 +181,15 @@ class FasterCapSceneExporter(PEX25DSceneExporter):
             written.extend(generator.dump_stl(output_dir_path=output_dir_path,
                                               prefix=effective_prefix))
         paths = DeckPaths.of(Path(output_dir_path), effective_prefix)
+        if check_output is not None:
+            check_output(paths.body_names)
         body_map = write_solver_body_map(scene, paths.body_names)
         if body_map is not None:
             written.append(body_map)
         if scene.HasField('capacitance_accounting'):
             from ..pex25d.accounting import SceneCapacitanceMap
+            if check_output is not None:
+                check_output(paths.accounting)
             written.append(SceneCapacitanceMap(scene).write(paths.accounting))
         return FasterCapDeck(paths=written, conductor_ids=generator.conductor_names())
 

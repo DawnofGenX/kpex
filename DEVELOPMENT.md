@@ -273,7 +273,10 @@ leave the files themselves free. For example, `--out-result out/kpex_plain.log/r
 prevent the next run with `--out-dir out` from opening its log.
 
 The solver input directory reserves `.geo` and `.stl` names, and the geometry preview directory
-reserves `.stl` names. The layout determines the individual names only during export.
+reserves `.stl` names. Both directories must be readable to check for links from earlier runs.
+The layout determines the individual names only during export, when they are checked again.
+On POSIX, the directories a writer needs include those it traverses before `..`, for example
+`work` in `--cache-dir work/../cache`.
 
 It exits with code 2 for files named on the command line and the initial logs in `--out-dir`,
 and with 1 for collisions known only from the saved result or the run directory.

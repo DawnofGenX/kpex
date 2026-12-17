@@ -353,6 +353,7 @@ class FasterCapModelGenerator:
         self.materials = materials
         self.net_names = net_names
         self.group_by_conductor = group_by_conductor or {}
+        self.check_output: Optional[Callable[[Path], None]] = None
 
         # NOTE: without surfaces between the conductors of a group, whose coincident panels would be singular.
         #       The charge they'd have is the one between the parts of a net, which no netlist has
@@ -840,20 +841,24 @@ class FasterCapModelGenerator:
                 lst_file.append(f"C {fn}  {'%.12g' % k_outside}  0 0 0{collation_operator}")
 
         subproc(lst_fn)
-        with open(lst_fn, 'w', encoding='utf-8') as f:
+        with self._open_output(lst_fn) as f:
             f.write('\n'.join(lst_file))
             f.write('\n')
 
         return [lst_fn, *written]
 
-    @staticmethod
-    def _write_fastercap_geo(output_path: str,
+    def _open_output(self, path: str) -> TextIO:
+        if self.check_output is not None:
+            self.check_output(Path(path))
+        return open(path, 'w', encoding='utf-8')
+
+    def _write_fastercap_geo(self, output_path: str,
                              data: List[Triangle],
                              cond_number: int,
                              cond_name: Optional[str],
                              rename_conductor: bool):
         subproc(output_path)
-        with open(output_path, 'w', encoding='utf-8') as f:
+        with self._open_output(output_path) as f:
             f.write(f"0 GEO File\n")
             for t in data:
                 f.write(f"T {cond_number}")
@@ -1021,14 +1026,13 @@ class FasterCapModelGenerator:
 
         return written
 
-    @staticmethod
-    def _write_as_stl(file_name: str,
+    def _write_as_stl(self, file_name: str,
                       tris: List[Triangle]) -> bool:
         if len(tris) == 0:
             return False
 
         subproc(file_name)
-        with open(file_name, 'w', encoding='utf-8') as f:
+        with self._open_output(file_name) as f:
             f.write("solid stl\n")
             for t in tris:
                 f.write("  facet normal 0 0 0\n")

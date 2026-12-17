@@ -974,9 +974,12 @@ def test_result_writes_leave_every_reported_spice_netlist_readable(tmp_path: Pat
 @pytest.mark.parametrize('option', ['--out-netlist', '--out_spice'])
 def test_netlist_cannot_replace_default_result_file(tmp_path: Path, option: str):
     destination = tmp_path / 'nfet_li1__nfet_li1' / RESULT_FILE_NAME
+    destination.parent.mkdir()
+    destination.write_bytes(b'earlier output')
     code, output = rc_run_from_lvsdb(NFET_GDS_PATH, tmp_path, option, str(destination))
     assert code == 1, output
     assert f'{option} {destination} would overwrite the result file {destination}' in ' '.join(output.split())
+    assert destination.read_bytes() == b'earlier output'
     assert not (destination.parent / 'nfet_li1_k25d_pex_netlist.spice').exists()
 
 
@@ -1092,6 +1095,21 @@ def test_reported_netlist_follows_link_before_parent_where_os_does(tmp_path: Pat
         assert spice_netlist_ports(written['path']) == written['ports']
 
 
+def run_to_engine_validation(out_dir: Path, engine: str, *options: str) -> Tuple[int, str]:
+    args = ['kpex', 'extract', '--pdk', 'sky130A', engine, '--out-dir', str(out_dir), *options]
+    if engine == '--magic':
+        magicrc = out_dir / 'magicrc'
+        magicrc.touch()
+        args += ['--gds', NFET_GDS_PATH, '--magicrc', str(magicrc), '--magic-mode', 'CC']
+    else:
+        args += ['--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH)]
+    with mock.patch.dict(os.environ, {'KPEX_MAGIC_EXE': sys.executable, 'KPEX_FASTCAP_EXE': sys.executable,
+                                     'KPEX_FASTERCAP_EXE': sys.executable}), \
+            mock.patch('kpex.kpex_cli.check_tool_versions', return_value=True), \
+            mock.patch.object(KpexCLI, 'run_extraction', side_effect=AssertionError('runs')):
+        return run_cli(KpexCLI().main, args)
+
+
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File")
 @pytest.mark.parametrize('engine, relative', [
@@ -1112,24 +1130,75 @@ def test_result_directory_preserves_engine_outputs(tmp_path: Path, engine: str, 
     destination = tmp_path / 'nfet_li1__nfet_li1' / relative
     directory = relative.endswith('/')
     result = destination if directory else destination / 'run.json'
-    args = ['kpex', 'extract', '--pdk', 'sky130A', engine, '--out-dir', str(tmp_path),
-            '--out-result', str(result)]
-    if engine == '--magic':
-        magicrc = tmp_path / 'magicrc'
-        magicrc.touch()
-        args += ['--gds', NFET_GDS_PATH, '--magicrc', str(magicrc), '--magic-mode', 'CC']
-    else:
-        args += ['--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH)]
-    with mock.patch.dict(os.environ, {'KPEX_MAGIC_EXE': sys.executable, 'KPEX_FASTCAP_EXE': sys.executable,
-                                     'KPEX_FASTERCAP_EXE': sys.executable}), \
-            mock.patch('kpex.kpex_cli.check_tool_versions', return_value=True), \
-            mock.patch.object(KpexCLI, 'run_extraction', side_effect=AssertionError('runs')):
-        code, output = run_cli(KpexCLI().main, args)
+    code, output = run_to_engine_validation(tmp_path, engine, '--out-result', str(result))
     assert code == 1, output
     problem = f'would overwrite the directory {destination}' if directory else \
         f'would use the file {destination} as a directory'
     assert problem in ' '.join(output.split())
     assert not destination.exists()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('relative, collision', [
+    ('FasterCap_Input_Files/FasterCap_Input_1_outside=(void)_net=N.geo', 'parent'),
+    ('FasterCap_Input_Files/FasterCap_Input_1_outside=(void)_net=N.geo', 'default'),
+    ('FasterCap_Input_Files/FasterCap_Input_cond_N.stl', 'file'),
+    ('FasterCap_Input_Files/FasterCap_Input_cond_N.stl', 'hardlink'),
+    ('Geometries/cond_N.stl', 'parent'),
+])
+def test_result_preserves_linked_solver_outputs(tmp_path: Path, relative: str, collision: str):
+    # Neither the external target nor the default result has the suffix of the generated file.
+    out = tmp_path / 'out'
+    run = out / 'nfet_li1__nfet_li1'
+    generated = run / relative
+    generated.parent.mkdir(parents=True)
+    target = run / RESULT_FILE_NAME if collision == 'default' else tmp_path / 'external'
+    if collision == 'hardlink':
+        target.write_bytes(b'earlier preview')
+        generated.hardlink_to(target)
+    else:
+        generated.symlink_to(target)
+    result = target / 'subdir' / 'result.json' if collision == 'parent' else target
+    options = [] if collision == 'default' else ['--out-result', str(result)]
+    code, output = run_to_engine_validation(out, '--fastercap', *options)
+    assert code == 1, output
+    problem = 'would use' if collision == 'parent' else 'would overwrite'
+    assert f'{problem} the file {generated}' in ' '.join(output.split())
+    if collision == 'hardlink':
+        assert generated.samefile(target) and target.read_bytes() == b'earlier preview'
+    else:
+        assert generated.is_symlink() and not target.exists()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('name', ['1_outside=(void)_inside=oxide.geo', 'diel_oxide.stl'])
+def test_solver_output_linked_during_export_cannot_truncate_metadata(tmp_path: Path, name: str):
+    from kpex.fastercap.fastercap_model_generator import FasterCapModelGenerator, HDielKey, Point, Triangle
+
+    run = tmp_path / 'nfet_li1__nfet_li1'
+    path = run / 'FasterCap_Input_Files' / f'FasterCap_Input_{name}'
+    metadata = run / RESULT_FILE_NAME
+
+    def build(*args: Any) -> FasterCapModelGenerator:
+        # Enter the real writers with one triangle and a link that appeared after argument validation.
+        path.parent.mkdir(exist_ok=True)
+        path.symlink_to(metadata)
+        generator = FasterCapModelGenerator(0.001, 1.0, 0.1, 0.5, {'oxide': 4.0}, [])
+        generator.diel_data[HDielKey(None, 'oxide')] = [Triangle(Point(0, 0, 0), Point(1, 0, 0), Point(0, 1, 0))]
+        return generator
+
+    with mock.patch.dict(os.environ, KPEX_FASTERCAP_EXE=sys.executable), \
+            mock.patch('kpex.kpex_cli.check_tool_versions', return_value=True), \
+            mock.patch('kpex.fastercap.pex25d_exporter.build_fastercap_model', side_effect=build), \
+            mock.patch.object(KpexCLI, 'run_fastercap_extraction', side_effect=AssertionError('solver')):
+        code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--fastercap',
+                                                '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
+                                                '--out-dir', str(tmp_path)])
+    assert code == 1, output
+    assert f'{path} would overwrite' in ' '.join(output.split())
+    assert run_result(run)['exit_code'] == 1
 
 
 @allure.parent_suite("Unit Tests")

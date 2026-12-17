@@ -660,6 +660,27 @@ def test_result_preserves_lvs_cache_on_retry(tmp_path: Path, separate: bool, nam
     assert again.code == 0 and 'Cache hit' in again.output, again.output
 
 
+@pytest.mark.parametrize('default', [False, True])
+def test_result_preserves_cache_traversal_before_parent(tmp_path: Path, default: bool):
+    out = tmp_path / 'out'
+    result = out / 'nfet_li1__nfet_li1' / RESULT_FILE_NAME if default else tmp_path / 'meta'
+    cache = result / 'child' / '..' / '..' / 'cache'
+    options = ['--cache-lvs', 'y', '--cache-dir', str(cache)]
+    # On Windows the OS drops the names before '..'. On POSIX the writer must traverse both.
+    drops_names = (tmp_path / 'missing' / '..').is_dir()
+    extra = [] if default else ['--out-result', str(result)]
+    first = extract_with_its_lvs(out, *options, *extra)
+    if drops_names:
+        assert first.code == 0, first.output
+        assert result.is_file()
+    else:
+        assert first.code == 1, first.output
+        assert f'would overwrite the directory {result}' in ' '.join(first.output.split())
+        assert not result.exists()
+    retry = extract_with_its_lvs(out) if default else extract_with_its_lvs(out, *options)
+    assert retry.code == 0, retry.output
+
+
 @pytest.mark.parametrize('collision', ['database', 'directory', 'default'])
 def test_result_cannot_take_lvs_cache_directories(tmp_path: Path, collision: str):
     out_dir = tmp_path / 'out'
