@@ -44,7 +44,8 @@ from kpex.common.connectivity_snapshot import read_connectivity_snapshot, valida
 from kpex.common.pex_result import read_pex_result, stale_result_problems
 from kpex.rcx25.extraction_result import FEMTOFARADS_PER_FARAD, node_name_of, node_names_by_network, \
     rcx25_result_summary
-from kpex.rcx25.extraction_results import NetCoupleKey
+from kpex.rcx25.coupling import CouplingPolicy, CouplingPolicyError, apply_coupling_policy
+from kpex.rcx25._summary import DeviceTerminalKey, NetCoupleKey
 from kpex.rcx25.pex_mode import PEXMode
 from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import DeviceClass
 from kpex_protobuf.kpex.r.r_network_pb2 import RNetwork, RNode, RNodeRef
@@ -55,7 +56,6 @@ from tests.common.numeric_assertions import approx
 from tests.common.pdk_test_config import PDKName, PDKTestConfig
 from tests.common.saved_pex_result import rewrite_result
 from tests.common.saved_rcx25_result import SavedRCX25Result, rcx25_result, save_rcx25_result
-from tests.rcx25.rcx25_test_helpers import RCX25Extraction
 
 pytestmark = allure.parent_suite('Unit Tests')
 
@@ -294,6 +294,74 @@ def test_summary_keeps_the_resistors_of_the_networks(saved: SavedRCX25Result):
     assert summary.resistances == {NetCoupleKey('A', 'A.n2').normed(): 1.5, NetCoupleKey('B', 'B.n6').normed(): 1.5}
 
 
+def test_saved_summary_and_grounding_without_klayout(saved: SavedRCX25Result):
+    def distributed(result: PEXResult):
+        # The label a collides with net A. Both labels share a node, while the
+        # two ports of one device terminal put 1.5 and 3 ohms in parallel.
+        a = network(result, 'A')
+        pin, terminal = a.nodes
+        pin.node_kind, pin.node_name = RNode.KIND_PIN, 'a'
+        terminal.node_kind = RNode.KIND_DEVICE_TERMINAL
+        terminal.device_terminal.device_id = 7
+        terminal.device_terminal.terminal_id = 1
+        terminal.device_terminal.name = 'N'
+        a.nodes.add(node_id=3, node_kind=RNode.KIND_PIN, node_name='Q')
+        a.nodes.add(node_id=4, node_kind=RNode.KIND_EXCLUSION_PORT, node_name='P')
+        a.nodes.add(node_id=7, node_kind=RNode.KIND_DEVICE_TERMINAL, node_name='n7',
+                    device_terminal=terminal.device_terminal)
+        for start, end, resistance in [(1, 3, 0), (1, 7, 3), (4, 7, 2)]:
+            a.elements.add(element_id=len(a.elements) + 1, node_a=RNodeRef(node_id=start),
+                           node_b=RNodeRef(node_id=end), resistance=resistance)
+
+        # Only the branch below 0.001 fF merges. The intra-net capacitance
+        # stays on its nodes even when inter-net capacitance is grounded.
+        caps = capacitances(result)
+        caps[1].capacitance = 5e-16
+        for net, node_id, farads in [('B', 5, 5e-19), ('B', 6, 1e-18), ('A', 4, 2e-15)]:
+            caps.add(node_a=NodeReference(net_name='A', node_id=2),
+                     node_b=NodeReference(net_name=net, node_id=node_id), capacitance=farads)
+
+    rewrite_result(saved.path, distributed)
+    check = run_python_script(f"""
+import sys
+sys.modules['klayout'] = None
+from pathlib import Path
+from tests.rcx25.rcx25_saved_result_test import _check_saved_summary
+_check_saved_summary(Path({str(saved.path)!r}))
+""")
+    assert check.returncode == 0, check.stderr
+
+
+def _check_saved_summary(path: Path):
+    result = read_pex_result(path)
+    summary = rcx25_result_summary(result)
+    reference = result.top_cell_extraction_result.c_result.analytical_result.substrate_net_name
+    assert apply_coupling_policy(summary, CouplingPolicy.COUPLED, reference) is summary
+    # Declared ports protect A even if the caller considers it floating.
+    grounded = apply_coupling_policy(summary, CouplingPolicy.GROUNDED, reference, floating_net_names=['A'])
+    for view in (summary, grounded):
+        assert list(view.resistances.items()) == [
+            (NetCoupleKey('Q', 'a$1'), 0.001), (NetCoupleKey('A', 'Q'), 1),
+            (NetCoupleKey('A', 'P'), 2), (NetCoupleKey('B', 'B.n6'), 1.5)]
+        assert view.device_terminal_nodes == {DeviceTerminalKey(7, 1): 'A'}
+        assert view.label_ports == {'A': ['P', 'Q', 'a$1']}
+        assert view.exclusion_ports == {'A': ['P']}
+        assert view.net_by_node == {'A': 'A', 'Q': 'A', 'P': 'A', 'B': 'B', 'B.n6': 'B'}
+
+    assert list(summary.capacitances.items()) == [
+        (NetCoupleKey('A', 'B.n6'), 0.001), (NetCoupleKey('B', 'Q'), 1.0005), (NetCoupleKey('A', 'P'), 2),
+        (NetCoupleKey('A', 'VSUBS'), 0.5), (NetCoupleKey('B.n6', 'VSUBS'), 0)]
+    assert list(grounded.capacitances.items()) == [
+        (NetCoupleKey('A', 'VSUBS'), 0.501), (NetCoupleKey('B.n6', 'VSUBS'), 0.001),
+        (NetCoupleKey('B', 'VSUBS'), 1.0005), (NetCoupleKey('Q', 'VSUBS'), 1.0005), (NetCoupleKey('A', 'P'), 2)]
+
+    with pytest.raises(CouplingPolicyError, match='floating resistive nets.*B'):
+        apply_coupling_policy(summary, CouplingPolicy.GROUNDED, reference, floating_net_names=['B'])
+    capacitances(result)[0].node_a.node_id = 3
+    with pytest.raises(ArtifactError, match='on the netlist node Q as A, node 3, not as A, node 1'):
+        rcx25_result_summary(result)
+
+
 def _joined_nodes_of_a(result: PEXResult):
     # An element without resistance makes the two nodes of A one netlist node, of the lowest node ID 1
     network(result, 'A').elements[0].resistance = 0.0
@@ -358,6 +426,8 @@ def test_lvs_database_symlink_is_rejected(saved: SavedRCX25Result, tmp_path: Pat
 @allure.parent_suite('Integration Tests')
 @pytest.mark.parametrize('pex_mode', [PEXMode.R, PEXMode.C, PEXMode.CC, PEXMode.RC])
 def test_netlists_derive_from_the_saved_result(pex_mode: PEXMode):
+    from tests.rcx25.rcx25_test_helpers import RCX25Extraction
+
     # A cell with device terminals of several network nodes and nets coupled to the substrate
     extraction = RCX25Extraction(PDKTestConfig(PDKName.IHP_SG13G2), pex_mode, blackbox=True)
     cli = extraction.run_kpex('sg13g2_a21o_1', 'sg13g2_a21o_1.gds.gz')

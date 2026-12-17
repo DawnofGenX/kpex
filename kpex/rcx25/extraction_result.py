@@ -32,14 +32,12 @@ from __future__ import annotations
 import math
 from typing import Dict, Final, List, Optional, Sequence, TYPE_CHECKING
 
-from .extraction_results import (
-    ExtractionSummary, NetCoupleKey, NetworkNodeNames, label_port_names, summarize_networks,
+from ._summary import (
+    ExtractionSummary, NetCoupleKey, NetworkNodeNames, node_names_by_network, summarize_networks,
 )
-from .exclusion import ExclusionMarkerMode, Exclusions
 from .pex_mode import PEXMode
 from ..common.artifacts import ArtifactError
 from ..common.pex_result import PEX_RESULT_SCHEMA_VERSION
-from ..klayout.lvs_cache import file_fingerprint
 from ..types import NetName
 from ..version import __version__
 
@@ -49,6 +47,7 @@ from kpex_protobuf.kpex.result.pex_result_pb2 import (
 )
 
 if TYPE_CHECKING:
+    from .exclusion import ExclusionMarkerMode, Exclusions
     from kpex_protobuf.kpex.tech.tech_selection_pb2 import TechnologySelectionRecord
 
 # NOTE: the extraction has the capacitances in fF, the saved result in F, and the summary that the netlists
@@ -87,6 +86,8 @@ def port_label_policy_setting(port_labels: str) -> RCX25ExtractionSettings.PortL
 
 
 def exclusion_marker_mode_setting(mode: ExclusionMarkerMode) -> RCX25ExtractionSettings.ExclusionMarkerMode:
+    from .exclusion import ExclusionMarkerMode
+
     Mode = RCX25ExtractionSettings.ExclusionMarkerMode
     match mode:
         case ExclusionMarkerMode.IGNORE:
@@ -150,6 +151,8 @@ def extraction_inputs(*,
     Fingerprint the supplied inputs before they are read. When LVS runs, the caller adds
     the generated database to these inputs after LVS finishes and before reading it.
     """
+    from ..klayout.lvs_cache import file_fingerprint
+
     inputs = ExtractionInputs(technology=technology)
     if lvs_database_path is not None:
         inputs.lvs_database_input.CopyFrom(file_fingerprint(lvs_database_path))
@@ -158,12 +161,6 @@ def extraction_inputs(*,
     if schematic_path is not None:
         inputs.schematic.CopyFrom(file_fingerprint(schematic_path))
     return inputs
-
-
-def node_names_by_network(networks: Sequence[r_network_pb2.RNetwork]) -> Dict[NetName, NetworkNodeNames]:
-    port_names_by_net = label_port_names(networks)
-    return {network.net_name: NetworkNodeNames.from_network(network, port_names_by_net.get(network.net_name, {}))
-            for network in networks}
 
 
 def node_references(networks: Sequence[r_network_pb2.RNetwork]) -> Dict[NetName, NodeReference]:

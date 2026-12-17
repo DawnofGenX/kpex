@@ -32,7 +32,7 @@ import allure
 import pytest
 
 from kpex.rcx25.coupling import CouplingPolicy, CouplingPolicyError, apply_coupling_policy
-from kpex.rcx25.extraction_results import DeviceTerminalKey, ExtractionSummary, NetCoupleKey
+from kpex.rcx25._summary import DeviceTerminalKey, ExtractionSummary, NetCoupleKey
 
 pytestmark = [allure.parent_suite('Unit Tests'), allure.tag('RCX25', 'Capacitance Modes')]
 

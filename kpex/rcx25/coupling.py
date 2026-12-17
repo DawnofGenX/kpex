@@ -27,7 +27,7 @@
 from dataclasses import replace
 from typing import Collection
 
-from .extraction_results import ExtractionSummary, NetCoupleKey
+from ._summary import ExtractionSummary, NetCoupleKey
 from ..netlist.coupling import CouplingPolicy, CouplingPolicyError, ground_capacitances
 from ..types import NetName
 
