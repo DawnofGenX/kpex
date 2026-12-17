@@ -25,6 +25,7 @@
 """Standalone analytical extraction and netlist replay from one relocated input."""
 
 import io
+import json
 import os
 from pathlib import Path
 import shutil
@@ -356,15 +357,19 @@ def test_replay_never_writes_to_either_supplied_file(tmp_path: Path, relocated: 
     assert (source.read_bytes(), result.read_bytes()) == before
 
 
+def replay_directory_and_cell(output: Path, source: Path) -> Tuple[Path, str]:
+    cell = snapshot_top_circuit(read_pex_input(source).connectivity).name
+    return output / f'{source.stem}__{cell}', cell
+
+
 @pytest.mark.parametrize('name', [*CLI_LOG_NAMES, 'final-log', RESULT_FILE_NAME, 'report.rdb.gz', 'netlist.spice',
                                   'result.pb', 'result.pb.json'])
 def test_fresh_extraction_protects_input_from_run_files(tmp_path: Path, prepared_inputs: Callable[..., bytes],
                                                        name: str):
     source = tmp_path / 'input.pb'
     source.write_bytes(prepared_inputs())
-    cell = snapshot_top_circuit(read_pex_input(source).connectivity).name
     output = tmp_path / 'out'
-    directory = output / f'input__{cell}'
+    directory, cell = replay_directory_and_cell(output, source)
     directory.mkdir(parents=True)
     if name in CLI_LOG_NAMES:
         path = output / name
@@ -427,24 +432,100 @@ def test_unusable_input_in_two_file_replay(tmp_path: Path, relocated: Tuple[Path
     assert_rejected(refused, 'SHA256 mismatch' if state == 'stale' else '--from-pex-input')
 
 
-@pytest.mark.parametrize('name', [*CLI_LOG_NAMES, 'report.rdb.gz', 'netlist.spice', 'netlist.csv'])
+@pytest.mark.parametrize('name,fmt', [
+    *((name, 'spice') for name in CLI_LOG_NAMES),
+    ('report.rdb.gz', 'spice'), ('netlist.spice', 'spice'), ('netlist.csv', 'spice'),
+    ('netlist.dspf', 'dspf'), ('netlist.inc', 'vacask'), ('netlist.options.inc', 'vacask'),
+    ('copy.spice', 'spice'), ('copy.dspf', 'dspf'), ('copy.inc', 'vacask'), ('copy.options.inc', 'vacask'),
+])
 def test_linked_output_cannot_corrupt_a_different_previous_result(tmp_path: Path, relocated: Tuple[Path, Path],
-                                                                   name: str):
+                                                                 name: str, fmt: str):
     source, result = relocated
     before = result.read_bytes()
     output = tmp_path / 'out'
-    cell = snapshot_top_circuit(read_pex_input(source).connectivity).name
-    directory = output / f'moved__{cell}'
+    directory, cell = replay_directory_and_cell(output, source)
     directory.mkdir(parents=True)
-    path = output / name if name in CLI_LOG_NAMES else directory / f'{cell}_k25d_pex_{name}'
-    path.hardlink_to(result)
-    run = replay(output, source)
-    assert result.read_bytes() == before
-    if run.code:
-        assert_rejected(run, 'Unsafe preparation file')
+    options = ['--netlist-format', fmt]
+    if name.startswith('copy.'):
+        path = tmp_path / name
+        options.extend(['--out-netlist', str(tmp_path / name.replace('.options.inc', '.inc'))])
+    elif name in CLI_LOG_NAMES:
+        path = output / name
     else:
+        path = directory / f'{cell}_k25d_pex_{name}'
+    path.hardlink_to(result)
+    run = replay(output, source, *options)
+    assert result.read_bytes() == before
+    if name == 'netlist.spice':
         # Atomic replacement is safe if the original link is no longer the output.
+        assert run.code == 0, run.output
         assert not path.samefile(result)
+    else:
+        assert_rejected(run, 'Unsafe preparation file')
+
+
+@pytest.mark.parametrize('fmt,suffix,reemit', [
+    ('spice', 'csv', True), ('spice', 'spice', True),
+    ('dspf', 'dspf', False), ('vacask', 'inc', True), ('vacask', 'options.inc', True),
+    # The circuit name differs, but the writer derives the very same .options.inc file.
+    ('vacask', 'copy', False),
+    # A generated file must not also be the directory needed for the requested copy.
+    ('spice', 'csv/copy.spice', True),
+])
+def test_replay_rejects_netlist_copy_over_run_files(tmp_path: Path, relocated: Tuple[Path, Path],
+                                                    fmt: str, suffix: str, reemit: bool):
+    source, result = relocated
+    output = tmp_path / 'out'
+    directory, cell = replay_directory_and_cell(output, source)
+    destination = directory / f'{cell}_k25d_pex_netlist.{suffix}'
+    options = ('--from-result', str(result)) if reemit else ()
+    run = replay(output, source, *options, '--netlist-format', fmt, '--out-netlist', str(destination))
+    assert_rejected(run, 'would overwrite')
+    assert '--out-netlist' in run.output
+    assert not list(directory.glob('*_k25d_pex_netlist.*'))
+
+
+def test_replay_allows_distinct_copy_and_options_in_run_directory(tmp_path: Path, relocated: Tuple[Path, Path]):
+    source, result = relocated
+    output = tmp_path / 'out'
+    directory, _ = replay_directory_and_cell(output, source)
+    destination = directory / 'copy.inc'
+    run = replay(output, source, '--from-result', str(result), '--netlist-format', 'vacask',
+                 '--out-netlist', str(destination), '--out-result', str(directory / RESULT_FILE_NAME))
+    assert run.code == 0, run.output
+    assert destination.is_file() and (directory / 'copy.options.inc').is_file()
+    assert (directory / RESULT_FILE_NAME).is_file()
+
+
+@pytest.mark.skipif(os.name != 'posix', reason="POSIX follows a directory link before processing '..'")
+def test_metadata_identifies_pex_input_through_directory_link(tmp_path: Path, relocated: Tuple[Path, Path]):
+    source, _ = relocated
+    child = source.parent / 'child'
+    child.mkdir()
+    link = tmp_path / 'link'
+    link.symlink_to(child, target_is_directory=True)
+    supplied = link / '..' / source.name
+    assert supplied.samefile(source)
+    metadata = tmp_path / 'run.json'
+    run = replay(tmp_path / 'out', supplied, '--out-result', str(metadata))
+    assert run.code == 0, run.output
+    fingerprint = read_pex_result(run.result_path).inputs.pex_input
+    assert Path(fingerprint.path).samefile(source)
+    recorded = Path(json.loads(metadata.read_text(encoding='utf-8'))['inputs']['pex_input'])
+    assert recorded.is_absolute() and recorded.exists() and recorded.samefile(source)
+
+
+@pytest.mark.parametrize('option', ['--from-pex-input', '--from-result'])
+def test_looping_replay_source_is_an_input_error(tmp_path: Path, relocated: Tuple[Path, Path], option: str):
+    source, _ = relocated
+    loop = tmp_path / 'loop.pb'
+    loop.symlink_to(loop)
+    if option == '--from-pex-input':
+        run = replay(tmp_path / 'out', loop)
+    else:
+        run = replay(tmp_path / 'out', source, '--from-result', str(loop), '--out-result', str(tmp_path / 'run.json'))
+    assert_rejected(run, option)
+    assert str(loop) in ' '.join(run.output.split())
 
 
 def test_relocated_layout_input_needs_no_source_or_catalog(tmp_path: Path):

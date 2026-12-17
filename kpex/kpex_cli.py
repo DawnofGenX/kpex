@@ -998,6 +998,17 @@ class KpexCLI:
                 ProtobufEncoding.of_path(Path(args.from_pex_input_path))
             except (OSError, ArtifactError) as exc:
                 parser.error(f"--from-pex-input: {exc}")
+            # The output alias checks resolve both source paths before the readers check them.
+            # Diagnose link loops here, leaving missing files to the usual read diagnostics.
+            for name, source in (('--from-pex-input', args.from_pex_input_path),
+                                 ('--from-result', args.from_result_path)):
+                if source is not None:
+                    try:
+                        os.path.realpath(source, strict=True)
+                    except FileNotFoundError:
+                        pass
+                    except OSError as exc:
+                        parser.error(f"{name} {source}: {exc}")
         elif args.prepare_only:
             unsupported.extend(name for name, given in (
                 ('--out-netlist', args.output_netlist_path is not None or args.output_spice_path is not None),
@@ -1451,7 +1462,8 @@ class KpexCLI:
             default_problems.extend(output_alias_problems(outputs, [default]))
             args.default_result_checked = not default_problems
             problems.extend(default_problems)
-            problems.extend(output_alias_problems(outputs, result_files))
+            reserved = protected + directories if replay_path is not None else result_files
+            problems.extend(output_alias_problems(outputs, reserved))
             if pex_input:
                 _, path = pex_input[0]
                 if path.exists() or path.is_symlink():
@@ -1472,6 +1484,11 @@ class KpexCLI:
             if replay_path is not None or (pex_input and not args.prepare_only):
                 problems.extend(KpexCLI.unsafe_preparation_files(KpexCLI.in_place_2_5d_outputs(args)))
             if replay_path is not None:
+                # The requested copy writes in place even for SPICE. VACASK also names an options
+                # file. Neither destination may need a generated file as its parent directory.
+                problems.extend(KpexCLI.unsafe_preparation_files(path for _, path in outputs))
+                problems.extend(f"--out-netlist: {problem}" for problem in output_alias_problems(
+                    KpexCLI.required_directories(outputs), protected))
                 # Protect both result encodings and every output against the supplied files.
                 problems.extend(output_alias_problems(protected, inputs))
             elif args.saved_result is None:
@@ -2310,6 +2327,15 @@ class KpexCLI:
         if args.saved_result is None:
             yield Path(cls.kpex_2_5d_output_path(args, 'report.rdb.gz'))
         yield Path(cls.kpex_2_5d_output_path(args, 'netlist.csv'))
+        netlist = cls.kpex_2_5d_output_path(args, 'netlist.spice')
+        if args.reduce_mode != ReductionMode.NONE:
+            netlist = reduced_netlist_path(netlist)
+            yield Path(netlist)
+        if args.netlist_format != NetlistFormat.SPICE:
+            converted = Path(netlist).with_suffix(args.netlist_format.file_extension)
+            yield converted
+            if args.netlist_format == NetlistFormat.VACASK:
+                yield Path(vacask_output_paths(converted)[1])
 
     @classmethod
     def other_run_files(cls, args: argparse.Namespace, needs_lvs: bool) -> Iterator[Path]:
@@ -2338,16 +2364,8 @@ class KpexCLI:
             yield from cls.extraction_layout_paths(args)
         if args.run_2_5D:
             yield from cls.in_place_2_5d_outputs(args)
-            netlist = cls.kpex_2_5d_output_path(args, 'netlist.spice')
-            yield Path(netlist)
-            if args.reduce_mode != ReductionMode.NONE:
-                netlist = reduced_netlist_path(netlist)
-                yield Path(netlist)
-            if args.netlist_format != NetlistFormat.SPICE:
-                converted = Path(netlist).with_suffix(args.netlist_format.file_extension)
-                yield converted
-                if args.netlist_format == NetlistFormat.VACASK:
-                    yield Path(vacask_output_paths(converted)[1])
+            # KLayout replaces this file. Reduction and conversion write their files in place.
+            yield Path(cls.kpex_2_5d_output_path(args, 'netlist.spice'))
 
     @staticmethod
     def solver_output_entry(path: Path) -> Optional[os.stat_result]:
@@ -3140,7 +3158,8 @@ class KpexCLI:
         if getattr(args, 'from_result_path', None) is not None:
             result.inputs['pex_result'] = os.path.abspath(args.from_result_path)
         if getattr(args, 'from_pex_input_path', None) is not None:
-            result.inputs['pex_input'] = os.path.abspath(args.from_pex_input_path)
+            # Preserve '..' after directory links, as in the fingerprint of the file actually read.
+            result.inputs['pex_input'] = str(Path(args.from_pex_input_path).absolute())
         tech_info = getattr(args, 'tech_info', None)
         if tech_info is not None and tech_info.selection is not None:
             result.technology_selection = tech_info.selection.to_json()
