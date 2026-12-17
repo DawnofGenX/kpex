@@ -70,10 +70,28 @@ def is_unused_runner_feed(uri: str) -> bool:
             and not parsed.query and not parsed.fragment)
 
 
+def deb822_field_lines(lines: List[str], name: str) -> List[int]:
+    """Include folded values, skipping intervening comment lines as APT does."""
+    indices = []
+    in_field = False
+    for index, line in enumerate(lines):
+        if line.startswith("#"):
+            continue
+        if not line[0].isspace():
+            in_field = line.lower().startswith(name.lower() + ":")
+        if in_field:
+            indices.append(index)
+    return indices
+
+
 def rewrite_deb822_stanza(block: str, rewrite_uri: Callable[[str], str]) -> str:
-    enabled = re.search(r"^Enabled:(.*)$", block, re.MULTILINE | re.IGNORECASE)
-    if enabled and enabled[1].strip().lower() == "no":
-        return block
+    lines = block.splitlines(keepends=True)
+    enabled = deb822_field_lines(lines, "Enabled")
+    if enabled:
+        value = "".join(lines[i] for i in enabled).partition(":")[2].strip().lower()
+        # APT's StringToBool accepts several spellings of false.
+        if value in ("no", "false", "off", "disable", "without") or re.fullmatch(r"[+-]?0+", value):
+            return block
 
     removed = False
     retained = False
@@ -87,26 +105,22 @@ def rewrite_deb822_stanza(block: str, rewrite_uri: Callable[[str], str]) -> str:
         retained = True
         return match[1] + uri
 
-    # URI fields can span lines, with comments between them. Keep indentation
-    # on surviving URIs and drop empty continuations, which would end the stanza.
-    uri_field = False
-    lines = block.splitlines(keepends=True)
-    for index, line in enumerate(lines):
-        if line.lstrip().startswith("#"):
-            continue
+    # Drop empty continuations, which would end the stanza before Signed-By.
+    for index in deb822_field_lines(lines, "URIs"):
+        line = lines[index]
         continuation = line[0].isspace()
-        if not continuation:
-            uri_field = line.lower().startswith("uris:")
-        if uri_field:
-            start = 0 if continuation else len("URIs:")
-            values = re.sub(r"([ \t]*)(\S+)", rewrite_token, line[start:])
-            lines[index] = "" if continuation and not values.strip() else line[:start] + values
+        start = 0 if continuation else len("URIs:")
+        values = re.sub(r"([ \t]*)(\S+)", rewrite_token, line[start:])
+        lines[index] = "" if continuation and not values.strip() else line[:start] + values
 
     if removed and not retained:
         # Keep the original URIs and Signed-By when disabling a whole stanza.
-        if enabled:
-            return block[:enabled.start()] + "Enabled: no" + block[enabled.end():]
-        return "Enabled: no\n" + block
+        if not enabled:
+            return "Enabled: no\n" + block
+        lines = block.splitlines(keepends=True)
+        lines[enabled[0]] = "Enabled: no" + ("\n" if lines[enabled[0]].endswith("\n") else "")
+        for index in enabled[1:]:
+            lines[index] = ""
     return "".join(lines)
 
 
@@ -134,8 +148,12 @@ def rewrite_source(source: Path, text: str) -> Tuple[str, List[str], bool]:
         return "".join(blocks), archives, uses_mirrors
 
     def rewrite_deb(match: re.Match) -> str:
-        uri = rewrite_uri(match[2])
-        return match[1] + uri if uri else "# " + match.group()
+        # APT removes paired double quotes when reading a one-line URI.
+        uri = re.sub(r'"([^"]*)"', r"\1", match[2])
+        rewritten = rewrite_uri(uri)
+        if not rewritten:
+            return "# " + match.group()
+        return match.group() if rewritten == uri else match[1] + rewritten
 
     rewritten = re.sub(r"^([ \t]*deb(?:-src)?[ \t]+(?:\[[^\]\n]*\][ \t]+)?)(\S+)(?=[ \t])",
                        rewrite_deb, text, flags=re.MULTILINE)

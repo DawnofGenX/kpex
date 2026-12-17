@@ -103,17 +103,17 @@ def test_disable_only_unused_runner_feed_in_legacy_sources(apt_dir: Path, source
     source = apt_dir / source_name
     feed = f"deb [arch=amd64 signed-by=/usr/share/keyrings/runner.gpg] {RUNNER_FEED} noble main\n"
     other = (f"# {feed}"
-             f"deb [signed-by=/etc/apt/keyrings/elmer.gpg] {ELMER_PPA} noble main # {RUNNER_FEED}\n"
+             f'deb [signed-by=/etc/apt/keyrings/elmer.gpg] "{ELMER_PPA}" noble main # {RUNNER_FEED}\n'
              "deb https://packages.microsoft.com/repos/code stable main\n"
              "deb https://packages.microsoft.com.example.org/ubuntu/24.04/prod noble main\n")
-    src = "  deb-src http://packages.microsoft.com/ubuntu/26.04/prod/ resolute main"
+    src = '  deb-src "http://packages.microsoft.com/ubuntu/26.04/prod/" resolute main'
     source.write_text(feed + other + src, encoding="utf-8")
     for _ in range(2):
         configure_apt(apt_dir)
         assert source.read_text(encoding="utf-8") == f"# {feed}{other}# {src}"
 
 
-@pytest.mark.parametrize("enabled", ["", "Enabled: yes\n"])
+@pytest.mark.parametrize("enabled", ["", "Enabled: yes\n", "Enabled:\n yes\n"])
 def test_disable_only_unused_runner_stanza(apt_dir: Path, enabled: str):
     source = apt_dir / "sources.list.d/runner.sources"
     feed = (f"Types: deb\nURIs: {RUNNER_FEED}\nSuites: noble\nComponents: main\n"
@@ -126,6 +126,16 @@ def test_disable_only_unused_runner_stanza(apt_dir: Path, enabled: str):
     for _ in range(2):
         configure_apt(apt_dir)
         assert source.read_text(encoding="utf-8") == "\n" + disabled + "\n" + other + "\n" + disabled
+
+
+@pytest.mark.parametrize("value", ["\n no", "\n# comment\n NO", "false", "off", "0", "disable", "without"])
+def test_disabled_runner_stanza_is_untouched(apt_dir: Path, value: str):
+    source = apt_dir / "sources.list.d/disabled.sources"
+    original = (f"Types: deb\nURIs: {RUNNER_FEED}\nSuites: noble\nComponents: main\n"
+                f"Enabled: {value}\nSigned-By: /usr/share/keyrings/runner.gpg\n")
+    source.write_text(original, encoding="utf-8")
+    configure_apt(apt_dir)
+    assert source.read_text(encoding="utf-8") == original
 
 
 def test_remove_unused_uris_without_splitting_deb822_stanza(apt_dir: Path):
@@ -310,7 +320,12 @@ def test_native_apt_accepts_generated_sources_and_effective_limits(apt_dir: Path
     source.write_text("Types: deb\nURIs: http://us-west-2.ec2.archive.ubuntu.com/ubuntu/\n"
                       "Suites: noble noble-security\nComponents: main\nArchitectures: amd64\n"
                       "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n", encoding="utf-8")
-    (apt_dir / "sources.list").write_text(f"deb {RUNNER_FEED} noble main\n", encoding="utf-8")
+    (apt_dir / "sources.list").write_text(f'deb [arch=amd64] "{RUNNER_FEED}" noble main\n', encoding="utf-8")
+    # A leftover continuation after changing Enabled can make APT treat the source as active.
+    for enabled in ("yes", "no"):
+        (apt_dir / f"sources.list.d/{enabled}.sources").write_text(
+            f"Types: deb\nURIs: {RUNNER_FEED}\nSuites: noble\nComponents: main\nEnabled:\n {enabled}\n",
+            encoding="utf-8")
     (apt_dir / "sources.list.d/runner.sources").write_text(
         f"Types: deb\nURIs: {RUNNER_FEED}\n {ELMER_PPA}\nSuites: noble\nComponents: main\n"
         "Signed-By: /etc/apt/keyrings/elmer.gpg\n", encoding="utf-8")
@@ -318,6 +333,7 @@ def test_native_apt_accepts_generated_sources_and_effective_limits(apt_dir: Path
     config_dir = apt_dir / "apt.conf.d"
     config_dir.mkdir()
     (config_dir / "zz-retries").write_text('Acquire::Retries "99";\n', encoding="utf-8")
+    configure_apt(apt_dir)
     configure_apt(apt_dir)
     source.write_text(source.read_text(encoding="utf-8").replace(MIRROR_URI, f"mirror+file:{apt_dir}/apt-mirrors.txt"),
                       encoding="utf-8")
