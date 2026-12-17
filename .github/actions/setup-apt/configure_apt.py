@@ -22,11 +22,11 @@
 # --------------------------------------------------------------------------------
 #
 
-"""Keep runner APT authentication while adding independent archive mirrors."""
+"""Configure authenticated Ubuntu mirrors and disable the runner's unused package feed."""
 
 from pathlib import Path
 import re
-from typing import Dict, List, Tuple
+from typing import Callable, Dict, List, Tuple
 from urllib.parse import urlsplit
 
 MIRROR_URI = "mirror+file:/etc/apt/apt-mirrors.txt"
@@ -62,14 +62,90 @@ def is_ubuntu_archive(uri: str) -> bool:
             and not parsed.query and not parsed.fragment)
 
 
+def is_unused_runner_feed(uri: str) -> bool:
+    # KPEX installs nothing from this Ubuntu feed, but its 403 stops apt-get update (#820).
+    parsed = urlsplit(uri)
+    return (parsed.scheme in ("http", "https") and parsed.netloc.lower() == "packages.microsoft.com"
+            and re.fullmatch(r"/ubuntu/[0-9]{2}\.[0-9]{2}/prod/?", parsed.path) is not None
+            and not parsed.query and not parsed.fragment)
+
+
+def deb822_field_lines(lines: List[str], name: str) -> List[int]:
+    """Include folded values, skipping intervening comment lines as APT does."""
+    indices = []
+    in_field = False
+    for index, line in enumerate(lines):
+        if line.startswith("#"):
+            continue
+        if not line[0].isspace():
+            field, colon, _ = line.partition(":")
+            in_field = bool(colon) and field.rstrip().lower() == name.lower()
+            if in_field:
+                indices.clear()  # APT uses the last occurrence of a field.
+        if in_field:
+            indices.append(index)
+    return indices
+
+
+def deb822_disabled(value: str) -> bool:
+    # APT skips a leading newline only when a space follows it. A tab alone
+    # keeps the newline in the value passed to StringToBool.
+    # https://github.com/Debian/apt/blob/2.8.2/apt-pkg/tagfile.cc#L564-L568
+    value = value.rstrip().lstrip(" \t").lower()
+    if value.startswith("\n "):
+        value = value[1:].lstrip(" \t")
+    # The numeric conversion (strtol with base 0) skips all leading whitespace.
+    # https://github.com/Debian/apt/blob/2.8.2/apt-pkg/contrib/strutl.cc#L792-L808
+    return (value in ("no", "false", "off", "disable", "without")
+            or re.fullmatch(r"[+-]?(?:0[xb])?0+", value.lstrip()) is not None)
+
+
+def rewrite_deb822_stanza(block: str, rewrite_uri: Callable[[str], str]) -> str:
+    lines = block.splitlines(keepends=True)
+    enabled = deb822_field_lines(lines, "Enabled")
+    if enabled and deb822_disabled("".join(lines[i] for i in enabled).partition(":")[2]):
+        return block
+
+    removed = False
+    retained = False
+
+    def rewrite_token(match: re.Match) -> str:
+        nonlocal removed, retained
+        uri = rewrite_uri(match[2])
+        if not uri:
+            removed = True
+            return ""
+        retained = True
+        return match[1] + uri
+
+    # Drop empty continuations, which would end the stanza before Signed-By.
+    for index in deb822_field_lines(lines, "URIs"):
+        line = lines[index]
+        continuation = line[0].isspace()
+        start = 0 if continuation else line.index(":") + 1
+        values = re.sub(r"([ \t]*)(\S+)", rewrite_token, line[start:])
+        lines[index] = "" if continuation and not values.strip() else line[:start] + values
+
+    if removed and not retained:
+        # Keep the original URIs and Signed-By when disabling a whole stanza.
+        if not enabled:
+            return "Enabled: no\n" + block
+        lines = block.splitlines(keepends=True)
+        lines[enabled[0]] = "Enabled: no" + ("\n" if lines[enabled[0]].endswith("\n") else "")
+        for index in enabled[1:]:
+            lines[index] = ""
+    return "".join(lines)
+
+
 def rewrite_source(source: Path, text: str) -> Tuple[str, List[str], bool]:
-    """Change only active Ubuntu URI fields, preserving keys and source options."""
+    """Edit active sources only, preserving keys and source options."""
     archives: List[str] = []
     uses_mirrors = False
 
-    def rewrite_uri(match: re.Match) -> str:
+    def rewrite_uri(uri: str) -> str:
         nonlocal uses_mirrors
-        uri = match.group()
+        if is_unused_runner_feed(uri):
+            return ""
         if uri == MIRROR_URI:
             uses_mirrors = True
         if is_ubuntu_archive(uri):
@@ -78,30 +154,19 @@ def rewrite_source(source: Path, text: str) -> Tuple[str, List[str], bool]:
         return uri
 
     if source.suffix == ".sources":
-        # deb822 fields can span lines. Disabled stanzas and comments must not
-        # enable a repository or make a missing active Ubuntu source look valid.
-        blocks = re.split(r"(\n[ \t]*\n)", text)
-        for index, block in enumerate(blocks):
-            if re.search(r"^Enabled:[ \t]*no[ \t]*$", block, re.MULTILINE | re.IGNORECASE):
-                continue
-            uri_field = False
-            lines = block.splitlines(keepends=True)
-            for line_index, line in enumerate(lines):
-                if line.lstrip().startswith("#"):
-                    continue
-                if line[:1].isspace():
-                    if uri_field:
-                        lines[line_index] = re.sub(r"\S+", rewrite_uri, line)
-                    continue
-                field = re.match(r"URIs:[ \t]*", line, re.IGNORECASE)
-                uri_field = field is not None
-                if field:
-                    lines[line_index] = line[:field.end()] + re.sub(r"\S+", rewrite_uri, line[field.end():])
-            blocks[index] = "".join(lines)
+        # Preserve blank lines between stanzas and before the first field.
+        blocks = re.split(r"(^[ \t]*\n)", text, flags=re.MULTILINE)
+        for index in range(0, len(blocks), 2):
+            blocks[index] = rewrite_deb822_stanza(blocks[index], rewrite_uri)
         return "".join(blocks), archives, uses_mirrors
 
     def rewrite_deb(match: re.Match) -> str:
-        return match[1] + re.sub(r"\S+", rewrite_uri, match[2])
+        # APT removes paired double quotes when reading a one-line URI.
+        uri = re.sub(r'"([^"]*)"', r"\1", match[2])
+        rewritten = rewrite_uri(uri)
+        if not rewritten:
+            return "# " + match.group()
+        return match.group() if rewritten == uri else match[1] + rewritten
 
     rewritten = re.sub(r"^([ \t]*deb(?:-src)?[ \t]+(?:\[[^\]\n]*\][ \t]+)?)(\S+)(?=[ \t])",
                        rewrite_deb, text, flags=re.MULTILINE)
@@ -151,7 +216,7 @@ def configure_apt(apt_dir: Path):
         mirror_file.write_text(original + separator + "".join(additions), encoding="utf-8")
     for source, rewritten in changes.items():
         source.write_text(rewritten, encoding="utf-8")
-        print(f"Configured Ubuntu mirror transport in {source}")
+        print(f"Configured APT sources in {source}")
     config_dir = apt_dir / "apt.conf.d"
     config_dir.mkdir(exist_ok=True)
     # The current runner image writes zz-retries; sort after it so these bounds
