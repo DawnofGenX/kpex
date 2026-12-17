@@ -27,6 +27,8 @@ import math
 
 import klayout.db as kdb
 
+from ..klayout.connectivity_snapshot import ConnectivityNetlist
+from ..klayout.extraction_geometry import ExtractionGeometryRegions
 from ..klayout.lvsdb_extractor import DEVICE_CAPACITOR_PLATE_PROPERTY, KLayoutExtractionContext
 from ..log import (
     debug,
@@ -295,6 +297,8 @@ def warn_of_ports_without_nodes(exclusions: Exclusions, netlist_description: str
 class RCX25Extractor:
     def __init__(self,
                  pex_context: KLayoutExtractionContext,
+                 geometry: ExtractionGeometryRegions,
+                 connectivity: ConnectivityNetlist,
                  pex_mode: PEXMode,
                  scale_ratio_to_fit_halo: bool,
                  delaunay_amax: float,
@@ -305,10 +309,16 @@ class RCX25Extractor:
                  exclusions: Optional[Exclusions] = None,
                  device_capacitance_checks: Optional[DeviceCapacitanceChecks] = None):
         """
+        :param pex_context: of the resistance extraction and the exclusions
+        :param geometry: of the connectivity, the shapes of the capacitance extraction,
+                         from the same preparation as pex_context
+        :param connectivity: the netlist of the snapshot that the geometry is of
         :param report_caps: the report has each capacitance contribution with its shapes (see ExtractionReporter)
         :param exclusions: what a model has the parasitics of (see exclusion.py), after prepare_exclusions
         """
         self.pex_context = pex_context
+        self.geometry = geometry
+        self.connectivity = connectivity
         self.pex_mode = pex_mode
         self.scale_ratio_to_fit_halo = scale_ratio_to_fit_halo
         self.delaunay_amax = delaunay_amax
@@ -331,8 +341,8 @@ class RCX25Extractor:
         if not gds_pair:
             return None
 
-        shapes = self.pex_context.shapes_of_layer(gds_pair=gds_pair,
-                                                  mark_device_capacitor_plates=mark_device_capacitor_plates)
+        shapes = self.geometry.shapes_of_layer(gds_pair=gds_pair,
+                                               mark_device_capacitor_plates=mark_device_capacitor_plates)
         if not shapes:
             debug(f"Nothing extracted for layer {layer_name}")
 
@@ -347,19 +357,19 @@ class RCX25Extractor:
         NOTE: with --blackbox, its shapes are plates of the capacitor devices with a terminal on the substrate
               (e.g. a VPP cap), see DeviceCapacitorPlates
         """
-        dbu = self.pex_context.dbu
+        dbu = self.geometry.dbu
         side_halo_um = self.tech_info.tech.process_parasitics.side_halo
         # Cover the full fringe interval even when the halo ends between grid points.
-        rest = kdb.Region(self.pex_context.top_cell_bbox().enlarged(math.ceil(side_halo_um / dbu)))
+        rest = kdb.Region(self.geometry.layout_bounds.enlarged(math.ceil(side_halo_um / dbu)))
 
         # NOTE: the channels of the transistors aren't substrate the gate poly couples to,
         #       their capacitances are the transistor models' (#290)
-        rest -= self.pex_context.mos_channels
+        rest -= self.geometry.mos_channels
 
         substrate_region = kdb.Region()
         substrate_region.enable_properties()
 
-        plate_properties = {DEVICE_CAPACITOR_PLATE_PROPERTY: True} if self.pex_context.blackbox_devices else {}
+        plate_properties = {DEVICE_CAPACITOR_PLATE_PROPERTY: True} if self.geometry.blackbox_devices else {}
 
         def insert(region: kdb.Region, net_name: NetName):
             for polygon in region.each():
@@ -372,7 +382,7 @@ class RCX25Extractor:
             if gds_pair is None:
                 continue
             # NOTE: the well's LVS layer only, not the others of its GDS pair (e.g. the pwell around an isolated pwell)
-            wells = self.pex_context.shapes_of_layer(gds_pair=gds_pair, lvs_layer_names=[well_layer_name])
+            wells = self.geometry.shapes_of_layer(gds_pair=gds_pair, lvs_layer_names=[well_layer_name])
             if wells is None:
                 continue
             for well in wells.merged().each():  # NOTE: merged per net
@@ -380,23 +390,23 @@ class RCX25Extractor:
                 rest -= well_region
                 insert(well_region, well.property('net'))
 
-        insert(rest, self.pex_context.substrate_net_name)
+        insert(rest, self.connectivity.substrate_net_name)
         return substrate_region
 
     def extract(self) -> ExtractionResults:
         extraction_results = ExtractionResults()
 
         # TODO: for now, we always flatten and have only 1 cell
-        cell_name = self.pex_context.annotated_top_cell.name
+        cell_name = self.connectivity.top_cell_name
         extraction_report = ExtractionReporter(cell_name=cell_name,
-                                               dbu=self.pex_context.dbu,
+                                               dbu=self.geometry.dbu,
                                                report_caps=self.report_caps)
         # NOTE: in RC mode, the capacitances go onto the resistor network, by their geometry
         cell_extraction_results = CellExtractionResults(
             cell_name=cell_name,
             keep_capacitance_geometry=self.pex_mode == PEXMode.RC,
             substrate_layer_name=self.tech_info.internal_substrate_layer_name,
-            substrate_net_name=self.pex_context.substrate_net_name,
+            substrate_net_name=self.connectivity.substrate_net_name,
             substrate_well_layer_names=self.tech_info.substrate_well_layer_names,
             exclusions=self.exclusions
         )
@@ -422,8 +432,7 @@ class RCX25Extractor:
     def extract_cell(self,
                      results: CellExtractionResults,
                      report: ExtractionReporter):
-        netlist: kdb.Netlist = self.pex_context.lvsdb.netlist()
-        dbu = self.pex_context.dbu
+        dbu = self.geometry.dbu
 
         if self.exclusions is not None and not self.pex_mode.need_resistance():
             warn_of_ports_without_nodes(self.exclusions, f"--mode {self.pex_mode}")
@@ -460,7 +469,7 @@ class RCX25Extractor:
 
             # NOTE: with --blackbox, the plates of the capacitor devices are marked (see DeviceCapacitorPlates)
             all_layer_shapes = self.shapes_of_layer(layer_name,
-                                                    mark_device_capacitor_plates=self.pex_context.blackbox_devices)
+                                                    mark_device_capacitor_plates=self.geometry.blackbox_devices)
             if all_layer_shapes is not None:
                 all_layer_shapes.enable_properties()
 
@@ -492,7 +501,7 @@ class RCX25Extractor:
         # ------------------------------------------------------------------------
         # NOTE: before the capacitances, which go by the pieces of the nets with ports at exclusion markers (NetPiece)
         if self.pex_mode.need_resistance():
-            c: kdb.Circuit = netlist.top_circuit()
+            c: kdb.Circuit = self.pex_context.lvsdb.netlist().top_circuit()
             info(f"LVSDB: found {c.pin_count()}pins")
 
             # FIXME:
@@ -592,10 +601,10 @@ class RCX25Extractor:
             #       (e.g. the fingers of a MOM cap) are left to its model,
             #       and those to the substrate, if the substrate is a terminal of the device (e.g. of a VPP cap)
             device_capacitor_plates = DeviceCapacitorPlates.from_circuit(
-                circuit=self.pex_context.top_circuit,
+                circuit=self.connectivity.top_circuit,
                 device_class_names=self.tech_info.device_models.metal_capacitor_class_names,
                 checks=self.device_capacitance_checks
-            ) if self.pex_context.blackbox_devices else DeviceCapacitorPlates()
+            ) if self.geometry.blackbox_devices else DeviceCapacitorPlates()
 
             overlap_extractor = OverlapExtractor(
                 all_layer_names=all_layer_names,
@@ -615,7 +624,7 @@ class RCX25Extractor:
                 scale_ratio_to_fit_halo=self.scale_ratio_to_fit_halo,
                 tech_info=self.tech_info,
                 device_capacitor_plates=device_capacitor_plates,
-                mos_channels=self.pex_context.mos_channels,
+                mos_channels=self.geometry.mos_channels,
                 results=results,
                 report=report
             )

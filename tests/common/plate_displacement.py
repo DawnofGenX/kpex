@@ -29,9 +29,10 @@ from typing import Dict, Optional, Tuple
 import klayout.db as kdb
 import numpy as np
 
+from kpex.klayout.extraction_geometry import geometry_and_connectivity
 from kpex.klayout.lvsdb_extractor import KLayoutExtractionContext
 from kpex.rcx25.exclusion import Exclusions
-from kpex.rcx25.extraction_results import NetCoupleKey
+from kpex.rcx25.extraction_results import ExtractionResults, NetCoupleKey
 from kpex.rcx25.extractor import RCX25Extractor, prepare_exclusions
 from kpex.rcx25.pex_mode import PEXMode
 from kpex.tech_info import TechInfo
@@ -50,10 +51,11 @@ NOMINAL_HALO_UM = 8.0
 WIDTH_SHIFT_NM = ((1000, 540), (3000, 200), (6000, 540))
 
 
-def extract_two_plates(tech: TechInfo, shapes: Tuple[kdb.Polygon, kdb.Polygon],
-                       probes: Tuple[kdb.Point, kdb.Point], report_path: Path, *,
-                       scale_ratio_to_fit_halo: bool, marker: Optional[kdb.Box] = None
-                       ) -> Tuple[Dict[NetCoupleKey, float], str]:
+def two_plates_extraction(tech: TechInfo, shapes: Tuple[kdb.Polygon, kdb.Polygon],
+                          probes: Tuple[kdb.Point, kdb.Point], report_path: Path, *,
+                          scale_ratio_to_fit_halo: bool, marker: Optional[kdb.Box] = None
+                          ) -> Tuple[ExtractionResults, str]:
+    """Extract the plates A on met1 and B on met2 at 1 nm DBU, as nets of their own, with their capacitances by kind."""
     context = KLayoutExtractionContext.from_isolated_plates(tech, 0.001, {
         'A': ('met1_con', shapes[0], probes[0]),
         'B': ('met2_con', shapes[1], probes[1]),
@@ -62,12 +64,22 @@ def extract_two_plates(tech: TechInfo, shapes: Tuple[kdb.Polygon, kdb.Polygon],
     if marker is not None:
         exclusions = Exclusions.from_region(kdb.Region(marker), substrate_layer_name=tech.internal_substrate_layer_name)
         prepare_exclusions(exclusions, context, tech)
-    extractor = RCX25Extractor(pex_context=context, pex_mode=PEXMode.CC,
+    geometry, connectivity = geometry_and_connectivity(context, tech)
+    extractor = RCX25Extractor(pex_context=context, geometry=geometry, connectivity=connectivity,
+                               pex_mode=PEXMode.CC,
                                scale_ratio_to_fit_halo=scale_ratio_to_fit_halo,
                                delaunay_amax=0.0, delaunay_b=0.5, tech_info=tech,
                                report_path=str(report_path), report_caps=False, exclusions=exclusions)
-    measured_ff = extractor.extract().summarize().capacitances
-    return measured_ff, context.substrate_net_name
+    return extractor.extract(), context.substrate_net_name
+
+
+def extract_two_plates(tech: TechInfo, shapes: Tuple[kdb.Polygon, kdb.Polygon],
+                       probes: Tuple[kdb.Point, kdb.Point], report_path: Path, *,
+                       scale_ratio_to_fit_halo: bool, marker: Optional[kdb.Box] = None
+                       ) -> Tuple[Dict[NetCoupleKey, float], str]:
+    results, substrate = two_plates_extraction(tech, shapes, probes, report_path,
+                                               scale_ratio_to_fit_halo=scale_ratio_to_fit_halo, marker=marker)
+    return results.summarize().capacitances, substrate
 
 
 def extract_pairs_af(tech: TechInfo, width: int, shift: int, motion: str, report_path: Path, *,

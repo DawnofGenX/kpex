@@ -361,8 +361,9 @@ kpex extract --pdk sky130A --2.5D --mode RC --gds inv.gds --schematic inv.spice 
   before saving the extraction or writing replayed netlists, and reports an error if an input changed.
 - The netlists derive from the connectivity snapshot that the extraction saved next to the result,
   `<cell>_k25d_pex_connectivity.pb` (or `.pb.json`): the circuit as prepared from the LVS database,
-  which is neither read nor prepared again. Keep it next to the result, like the LVS database
-  of an extraction without `--lvsdb`, whose SHA256 is still checked
+  which is neither read nor prepared again. Keep it next to the result, like the extraction geometry
+  `<cell>_k25d_pex_geometry.pb` and the LVS database of an extraction without `--lvsdb`, which are not
+  read, but whose SHA256 is still checked
 - The netlists are those of the extraction with the same options, byte for byte apart from the date
 - It writes neither the report nor the result, and takes neither `--magic`, `--fastercap`, `--fastcap`,
   `--check-device-caps` nor `--report-caps`

@@ -1,0 +1,496 @@
+#
+# --------------------------------------------------------------------------------
+# SPDX-FileCopyrightText: 2024-2026 Martin Jan Köhler and Harald Pretl
+# Johannes Kepler University, Institute for Integrated Circuits.
+#
+# This file is part of KPEX
+# (see https://github.com/iic-jku/kpex).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <http://www.gnu.org/licenses/>.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# --------------------------------------------------------------------------------
+"""
+The extraction geometry of KLayout extraction contexts: saved and read, the regions that the capacitance extraction
+takes from it are those of the context
+"""
+
+from collections import Counter, defaultdict
+import hashlib
+import math
+from pathlib import Path
+import random
+import tracemalloc
+from typing import Dict, Iterator, List, Optional, Set, Tuple
+
+import allure
+import klayout.db as kdb
+import pytest
+
+from kpex.common.artifacts import ArtifactError, ProtobufEncoding
+from kpex.common.connectivity_snapshot import validate_connectivity_snapshot
+from kpex.common.extraction_geometry import read_extraction_geometry, write_extraction_geometry
+from kpex.klayout.connectivity_snapshot import export_connectivity_snapshot
+from kpex.klayout.extraction_geometry import (
+    KLAYOUT_COORDINATE_MAX, KLAYOUT_COORDINATE_MIN, ExtractionGeometryRegions, export_extraction_geometry,
+    simple_polygons,
+)
+from kpex.klayout.lvsdb_extractor import KLayoutExtractionContext, LVSDBError
+from kpex.pex25d.validator import ring_is_simple, ring_strictly_inside, rings_meet
+from kpex.pdk_config import PDK
+from kpex.tech_info import TechInfo
+from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
+from kpex_protobuf.kpex.layout.extraction_geometry_pb2 import ExtractionGeometry
+from tests.common.connectivity_snapshot_test import snapshot as mosfet_snapshot
+from tests.common.extraction_geometry_test import SNAPSHOT_SHA256, polygon, ring, set_bounds
+from tests.common.extraction_geometry_test import geometry as mosfet_geometry
+from tests.common.lvsdb_fixtures import lvsdb_fixture_path
+from tests.common.numeric_assertions import approx
+from tests.common.pdk_test_config import PDKName, PDKTestConfig
+from tests.common.plate_displacement import two_plates_extraction
+
+pytestmark = [allure.parent_suite('Unit Tests'), allure.tag('2.5D', 'Extraction geometry')]
+
+
+def tech_info(pdk: PDKName) -> TechInfo:
+    return TechInfo.from_json(PDK.from_string(str(pdk)).config.tech_pb_json_path, dielectric_filter=None)
+
+
+def prepared(pdk: PDKName, design: Tuple[str, ...], blackbox: bool,
+             lvsdb: Optional[kdb.LayoutVsSchematic] = None) -> KLayoutExtractionContext:
+    if lvsdb is None:
+        lvsdb = kdb.LayoutVsSchematic()
+        lvsdb.read(lvsdb_fixture_path(str(pdk), PDKTestConfig(pdk).gds_path(*design)))
+    return KLayoutExtractionContext.prepare_extraction(lvsdb=lvsdb, top_cell=lvsdb.internal_top_cell().name,
+                                                       tech=tech_info(pdk), blackbox_devices=blackbox)
+
+
+def exported(context: KLayoutExtractionContext) -> Tuple[ConnectivitySnapshot, str, ExtractionGeometry]:
+    """
+    :return: the snapshot of the context, the digest of its bytes, and the geometry of the context
+    """
+    snapshot = export_connectivity_snapshot(netlist=context.lvsdb.netlist(),
+                                            top_cell_name=context.annotated_top_cell.name,
+                                            substrate_net_name=context.substrate_net_name,
+                                            schematic_device_names=context.schematic_names.device_names,
+                                            kpex_version='0.0.0')
+    validate_connectivity_snapshot(snapshot)
+    snapshot_sha256 = hashlib.sha256(snapshot.SerializeToString(deterministic=True)).hexdigest()
+    return snapshot, snapshot_sha256, export_extraction_geometry(context, snapshot, snapshot_sha256, '0.0.0')
+
+
+def ring_problems(outer: List[Tuple[int, int]], holes: List[List[Tuple[int, int]]]) -> List[str]:
+    """
+    :return: how the rings of a polygon fail what Polygon2D requires of them (see planar_shapes.proto), if they do
+    """
+    problems = [] if ring_is_simple(outer) else ['the outer ring is not simple']
+    problems += [f'hole {index} is not simple' for index, hole in enumerate(holes) if not ring_is_simple(hole)]
+    problems += [f'hole {index} is not strictly inside the outer ring'
+                 for index, hole in enumerate(holes) if not ring_strictly_inside(hole, outer)]
+    problems += [f'holes {first} and {second} meet' for first in range(len(holes))
+                 for second in range(first + 1, len(holes)) if rings_meet(holes[first], holes[second])]
+    return problems
+
+
+def assert_rings_are_simple(geometry: ExtractionGeometry):
+    """
+    Checks the saved polygons themselves, as merging them, as the comparison of the shapes does, would hide rings
+    that are not simple
+    """
+    def points(ring) -> List[Tuple[int, int]]:
+        return [(point.x, point.y) for point in ring.points]
+
+    shapes = [(f'net {net_shapes.net_id} on {layer.lvs_layer_name}', net_shapes.polygons)
+              for layer in geometry.layers for net_shapes in layer.net_shapes]
+    shapes += [(f'terminal {region.terminal_index} of device {region.device_id} on layer {region.layer_id}',
+                region.polygons) for region in geometry.terminal_regions]
+    for what, polygons in shapes:
+        for polygon in polygons:
+            problems = ring_problems(points(polygon.outer), [points(hole) for hole in polygon.holes])
+            assert not problems, f'{what}: {problems}: {polygon}'
+
+
+def merged_by_properties(region: Optional[kdb.Region]) -> Dict[Tuple, kdb.Region]:
+    """
+    :return: the merged shapes of the region by their properties (e.g. their net), which the extraction goes by
+    """
+    shapes: Dict[Tuple, kdb.Region] = defaultdict(kdb.Region)
+    for shape in region.each() if region is not None else []:
+        shapes[tuple(sorted(shape.properties().items()))].insert(shape.downcast())
+    return {properties: region.merged() for properties, region in shapes.items()}
+
+
+def assert_same_shapes(expected: Optional[kdb.Region], actual: Optional[kdb.Region], what: str):
+    expected_shapes, actual_shapes = merged_by_properties(expected), merged_by_properties(actual)
+    assert expected_shapes.keys() == actual_shapes.keys(), what
+    for properties, shapes in expected_shapes.items():
+        assert (shapes ^ actual_shapes[properties]).is_empty(), f'{what}: {properties}'
+
+
+# NOTE: one design of each PDK, and those of the features that the layer regions depend on. Each in both device
+#       modelings, as black boxes leave the device layers out of the regions and mark capacitor plates
+@pytest.mark.parametrize('blackbox', [False, True], ids=['white-box', 'black-box'])
+@pytest.mark.parametrize('pdk,design', [
+    # MOSFETs, whose gates are cut out of the substrate, also rotated and mirrored, whose gate shapes are moved
+    # from those of their device abstract
+    (PDKName.IHP_SG13G2, ('sg13g2_a21o_1', 'sg13g2_a21o_1.gds.gz')),
+    (PDKName.SKY130A, ('inv', 'inv.gds.gz')),
+    (PDKName.SKY130A, ('test_patterns', 'nfet_li1_redux_orientations.gds.gz')),
+    (PDKName.GF180MCUD, ('test_patterns', 'nfet_10v0_asym_pair_m1.gds.gz')),
+    # a MOSFET whose diffusion is not a rectangle
+    (PDKName.SKY130A, ('test_patterns', 'sonosfet_star_w0p45_l0p22.gds.gz')),
+    # capacitor devices: on an LVS layer that shares a GDS pair with others (sky130A met3_cap and met3_ncap),
+    # and with plates of several layers
+    (PDKName.IHP_SG13G2, ('sg13g2_pr__cmim', 'cmim.gds.gz')),
+    (PDKName.SKY130A, ('cap_mim_m3_w18p9_l5p1', 'cap_mim_m3_w18p9_l5p1.gds.gz')),
+    (PDKName.SKY130A, ('cap_vpp_04p4x04p6_l1m1m2_noshield', 'cap_vpp_04p4x04p6_l1m1m2_noshield.gds.gz')),
+    # wells, isolated by a deep n-well
+    (PDKName.IHP_SG13G2, ('test_patterns', 'single_plate_6um_x_8um_m1_over_isolated_pwell.gds.gz')),
+    (PDKName.GF180MCUD, ('test_patterns', 'plates_m1_over_isolated_pwell_and_dnwell.gds.gz')),
+    # polygons with holes (ring vias, #717), and diagonal edges
+    (PDKName.IHP_SG13G2, ('test_patterns', 'r_ptap_ring_via_stack.gds.gz')),
+    (PDKName.IHP_SG13G2, ('test_patterns', 'exclusion_wire_through_octagon.gds.gz')),
+    (PDKName.IHP_SG13CMOS5L, ('inductor3_w2u_d25u85_2_turns', 'inductor3_w2u_d25u85_2_turns.gds.gz')),
+    # a rotated cell
+    (PDKName.IHP_SG13G2, ('test_patterns', 'cut_rotated_cell.gds.gz')),
+    # guard rings, whose polygons have their holes as cutlines (nbulay_drw, ntap1_tie, ntap1_well)
+    (PDKName.IHP_SG13G2, ('test_patterns', 'cap_svaricap_nwell_guard_ring.gds.gz')),
+], ids=lambda value: value[-1] if isinstance(value, tuple) else None)
+def test_layer_regions_of_the_saved_geometry_are_those_of_the_context(tmp_path: Path, pdk: PDKName,
+                                                                      design: Tuple[str, ...], blackbox: bool):
+    context = prepared(pdk, design, blackbox)
+    snapshot, snapshot_sha256, geometry = exported(context)
+    assert_rings_are_simple(geometry)
+    for encoding in ProtobufEncoding:
+        reference = write_extraction_geometry(tmp_path / f'geometry{encoding.suffix}', tmp_path, geometry, snapshot,
+                                              snapshot_sha256)
+        assert read_extraction_geometry(tmp_path / reference.path, sha256=reference.sha256, snapshot=snapshot,
+                                        snapshot_sha256=snapshot_sha256) == geometry, encoding
+    regions = ExtractionGeometryRegions(geometry, snapshot, tech_info(pdk))
+
+    assert regions.dbu == context.dbu
+    assert regions.blackbox_devices == blackbox
+    assert regions.layout_bounds == context.top_cell_bbox()
+    assert (regions.mos_channels ^ context.mos_channels).is_empty()
+    assert regions.lvs_layer_names_by_gds_pair.keys() <= context.extracted_layers.keys()
+    for gds_pair, layer_info in context.extracted_layers.items():
+        for mark_device_capacitor_plates in (False, True):
+            assert_same_shapes(context.shapes_of_layer(gds_pair, mark_device_capacitor_plates),
+                               regions.shapes_of_layer(gds_pair, mark_device_capacitor_plates),
+                               f'{gds_pair}, plates marked: {mark_device_capacitor_plates}')
+        for source_layer in layer_info.source_layers:
+            names = [source_layer.lvs_layer_name]
+            assert_same_shapes(context.shapes_of_layer(gds_pair, lvs_layer_names=names),
+                               regions.shapes_of_layer(gds_pair, lvs_layer_names=names), f'{gds_pair}, {names}')
+
+
+def test_device_without_layout_geometry_has_no_terminal_regions():
+    # NOTE: as the LVS script can create devices, rather than extract them, e.g. to map models
+    lvsdb = kdb.LayoutVsSchematic()
+    lvsdb.read(lvsdb_fixture_path('sky130A', PDKTestConfig(PDKName.SKY130A).gds_path('inv', 'inv.gds.gz')))
+    top = lvsdb.netlist().circuit_by_name(lvsdb.internal_top_cell().name)
+    extracted = next(top.each_device())
+    created = top.create_device(extracted.device_class(), 'CREATED')
+    for terminal in extracted.device_class().terminal_definitions():
+        created.connect_terminal(terminal.id(), extracted.net_for_terminal(terminal.id()))
+    context = prepared(PDKName.SKY130A, (), False, lvsdb)
+
+    snapshot, _, geometry = exported(context)
+
+    assert created.device_abstract is None
+    terminal_devices = {region.device_id for region in geometry.terminal_regions}
+    assert extracted.id() in terminal_devices and created.id() not in terminal_devices
+
+
+def klayout_polygon_of(*points: int) -> kdb.Polygon:
+    """
+    :return: the polygon of the points as given, also if its ring is not simple
+    """
+    return kdb.Polygon([kdb.Point(x, y) for x, y in zip(points[::2], points[1::2])], True)
+
+
+def with_holes(x0: int, y0: int, x1: int, y1: int, *holes: Tuple[int, ...], cutlines: bool = True) -> kdb.Polygon:
+    """
+    :return: the box with the holes, as the layout can have it: with cutlines of its outer ring to them, or as rings
+    """
+    result = kdb.Polygon(kdb.Box(x0, y0, x1, y1))
+    for hole in holes:
+        result.insert_hole([kdb.Point(x, y) for x, y in zip(hole[::2], hole[1::2])])
+    return kdb.Polygon(result.to_simple_polygon()) if cutlines else result
+
+
+def division_problems(source: kdb.Polygon, result: List[kdb.Polygon]) -> List[str]:
+    """
+    :return: how the polygons that simple_polygons gives for the source fail to have exactly its area, as polygons
+             that Polygon2D has a form for, if they do
+    """
+    def edges(polygons: kdb.Region, min_coherence: bool) -> Dict[Tuple[int, int, int, int], int]:
+        return Counter((edge.p1.x, edge.p1.y, edge.p2.x, edge.p2.y)
+                       for edge in polygons.merged(min_coherence, 0).edges())
+
+    problems = []
+    # NOTE: the sum of their exact areas, as the union of overlapping polygons can be that of the source, and the
+    #       edges of their union as KLayout merges them, with and without min_coherence: also where the area is the
+    #       same, as the merge can fill a gap narrower than a grid unit where a polygon has a corner on an edge of
+    #       another, and leave a gap elsewhere (KLayout's XOR can miss both)
+    area2 = sum(polygon.area2() for polygon in kdb.Region(source).merged().each())
+    if sum(polygon.area2() for polygon in result) != area2:
+        problems.append('the sum of their areas is not that of the source')
+    for min_coherence in (False, True):
+        if edges(kdb.Region(result), min_coherence) != edges(kdb.Region(source), min_coherence):
+            problems.append(f'their union has other edges than the source (min_coherence {min_coherence})')
+    for polygon in result:
+        hull = [(point.x, point.y) for point in polygon.each_point_hull()]
+        holes = [[(point.x, point.y) for point in polygon.each_point_hole(hole)] for hole in range(polygon.holes())]
+        problems += [f'{polygon}: {problem}' for problem in ring_problems(hull, holes)]
+        # NOTE: no point on the line through its neighbors, which KLayout would leave out
+        problems += [f'{polygon}: a point on a line' for ring in (hull, *holes)
+                     if kdb.Polygon([kdb.Point(*point) for point in ring]).num_points_hull() != len(ring)]
+    return problems
+
+
+def generated_polygons(cell: int, count: int) -> Iterator[kdb.Polygon]:
+    """
+    :return: boxes of 2 to 4 times 2 to 4 square cells of the size, with a hole in most cells, of 3 or 4 random
+             points of the grid in the cell, also on its edges: such holes touch each other and the outer ring, at
+             points and along edges, and can't overlap. Each with its holes as rings, and as cutlines
+    """
+    generator = random.Random(cell)
+    for _ in range(count):
+        columns, rows = generator.randrange(2, 5), generator.randrange(2, 5)
+        result = kdb.Polygon(kdb.Box(0, 0, columns * cell, rows * cell))
+        for column in range(columns):
+            for row in range(rows):
+                if generator.random() < 0.3:
+                    continue
+                while True:
+                    points = [(column * cell + generator.randrange(cell + 1),
+                               row * cell + generator.randrange(cell + 1)) for _ in range(generator.choice((3, 4)))]
+                    if len(set(points)) == len(points) and ring_is_simple(points) and \
+                            kdb.Polygon([kdb.Point(*point) for point in points], True).area2() != 0:
+                        break
+                result.insert_hole([kdb.Point(*point) for point in points], True)
+        yield result
+        try:
+            yield kdb.Polygon(result.to_simple_polygon())
+        except RuntimeError:
+            pass  # NOTE: KLayout has no cutlines for holes that divide a polygon into parts
+
+
+# NOTE: the rings that Polygon2D has no form for: those that retrace a cutline, or touch or cross themselves, and the
+#       holes that touch the outer ring or each other, at a point or along an edge, each first with a corner and
+#       then with an edge of the other ring (in the middle of an edge, which merging splits, but no ring shares);
+#       also an area of none. Where a hole touches another ring at a point, the polygon is divided by its own points:
+#       with oblique edges, at acute angles, and where a part next to the point has corners of another hole, or three
+#       holes meet, which any division by other points (e.g. a triangulation that adds points to edges, whose
+#       coordinates are rounded to the grid) would change the area of. Also where an edge of the division continues
+#       an edge of a hole in a line, through a point, to the corner of another hole or of the outer ring: a part with
+#       that point, which KLayout leaves out of the polygons of its operations (e.g. complex_op), lets a gap between
+#       the parts narrower than a grid unit fill. And where other holes lie across each edge between the points of
+#       two touching holes. Also where a hole touches another, in one ring, at a point where the ring continues an
+#       edge in a line on the other side, which KLayout's merge leaves out, and where the merge gives parts, one with
+#       a corner on an edge of the other, which it then merges with the gap between them, narrower than a grid unit
+@pytest.mark.parametrize('source,pieces,added', [
+    (kdb.Polygon(kdb.Box(0, 0, 10, 20)), 1, set()),
+    (kdb.Polygon(kdb.Box(0, 0, 0, 20)), 0, set()),
+    (klayout_polygon_of(0, 0, 10, 0, 20, 0), 0, set()),
+    (with_holes(0, 0, 100, 100, (10, 10, 90, 10, 90, 90, 10, 90)), 1, set()),
+    (klayout_polygon_of(0, 0, 0, 10, 10, 10, 10, 20, 20, 20, 20, 10, 10, 10, 10, 0), 2, set()),
+    (klayout_polygon_of(0, 0, 10, 10, 10, 0, 0, 10), 2, {(5, 5)}),
+    (with_holes(0, 0, 100, 100, (0, 0, 50, 0, 50, 50, 0, 50)), 1, set()),
+    (with_holes(0, 0, 100, 100, (10, 0, 50, 10, 10, 50)), None, set()),
+    (with_holes(0, 0, 100, 100, (50, 0, 60, 50, 40, 50)), None, set()),
+    (with_holes(0, 0, 101, 97, (33, 0, 71, 45, 12, 61)), None, set()),
+    (with_holes(0, 0, 100, 100, (10, 10, 50, 10, 50, 50, 10, 50), (50, 50, 90, 50, 90, 90, 50, 90)), None, set()),
+    (with_holes(0, 0, 100, 100, (10, 10, 50, 10, 50, 50, 10, 50), (30, 50, 70, 90, 20, 90)), None, set()),
+    (with_holes(0, 0, 100, 100, (10, 10, 50, 10, 50, 50, 10, 50), (50, 10, 90, 10, 90, 50, 50, 50)), 1, set()),
+    (with_holes(0, 0, 1000, 1001, (422, 0, 564, 177, 952, 836)), None, set()),
+    (with_holes(0, 0, 11, 1001, (1, 0, 3, 132, 6, 751)), None, set()),
+    (with_holes(0, 0, 1000, 1001, (100, 100, 377, 103, 301, 409), (377, 103, 801, 512, 555, 700)), None, set()),
+    (with_holes(0, 0, 100, 100, (50, 0, 60, 30, 40, 30), (70, 5, 80, 5, 75, 10)), None, set()),
+    (with_holes(0, 0, 100, 100, (50, 50, 90, 50, 70, 70), (50, 50, 30, 70, 10, 50), (50, 50, 40, 10, 60, 10)), None,
+     set()),
+    (with_holes(-7, -7, 7, 7, (0, -7, 4, -1, 3, -2), (6, 1, 5, 6, 0, 7)), None, set()),
+    (with_holes(-16, -16, 16, 16, (0, -16, 10, -1, 9, -2), (12, 1, 6, 10, 0, 16)), None, set()),
+    (with_holes(-20, -20, 20, 20, (0, -20, 19, -19, 18, -18), (13, 7, 0, 20, 5, 13)), None, set()),
+    (with_holes(-7, -7, 7, 7, (0, 7, -4, 1, -3, 2), (-6, -1, -5, -6, 0, -7)), None, set()),
+    (with_holes(-100, -100, 100, 100, (0, 0, -50, -10, -50, 10), (0, 0, 50, 10, 50, -10), (-2, 8, 2, 8, 2, 12, -2, 12),
+                (-2, -12, 2, -12, 2, -8, -2, -8)), None, set()),
+    (with_holes(-10, -10, 80, 80, (40, 30, 50, 30, 40, 40), (30, 40, 40, 40, 30, 50), cutlines=False), None, set()),
+    (with_holes(-10, -10, 80, 80, (40, 30, 50, 30, 40, 40), (30, 40, 40, 40, 30, 50), (40, 50, 50, 60, 40, 60),
+                (50, 60, 60, 60, 60, 70), cutlines=False), None, set()),
+    (with_holes(0, 0, 4, 4, (0, 1, 2, 2, 1, 2), (2, 2, 4, 3, 2, 3), cutlines=False), None, set()),
+], ids=['box', 'box without area', 'polygon without area', 'cutline to a hole', 'parts touching at a corner',
+        'crossing edges', 'hole along the outer ring', 'hole touching the outer ring at a corner',
+        'hole touching an edge of the outer ring', 'diagonal hole touching an edge of the outer ring',
+        'holes touching at a corner', 'hole touching an edge of another', 'holes along each other',
+        'oblique hole touching an edge of the outer ring', 'acute hole touching an edge of the outer ring',
+        'oblique holes touching at a corner', 'touching hole next to another', 'three holes meeting at a point',
+        'division along an edge of a hole', 'division along an edge of a hole to another',
+        'division along an edge of a hole to a corner of the outer ring', 'division along an edge of a hole, turned',
+        'touching holes between two others', 'hole touching another where it continues an edge in a line',
+        'holes touching others where they continue an edge in a line', 'parts with a corner on an edge of another'])
+def test_simple_polygons_have_the_area_and_points_of_their_polygon(source: kdb.Polygon, pieces: Optional[int],
+                                                                   added: Set[Tuple[int, int]]):
+    """
+    :param pieces: the number of polygons, or None for several, which no single polygon could be
+    :param added: the points of the polygons that the source has not, where its edges cross
+    """
+    def points(polygon: kdb.Polygon) -> Set[Tuple[int, int]]:
+        return {(point.x, point.y) for point in polygon.each_point_hull()} | \
+            {(point.x, point.y) for hole in range(polygon.holes()) for point in polygon.each_point_hole(hole)}
+
+    result = simple_polygons(source)
+
+    assert division_problems(source, result) == []
+    if pieces is not None:
+        assert len(result) == pieces
+    else:
+        assert len(result) > 1
+    assert set().union(*map(points, result)) - points(source) == added
+
+
+# NOTE: in cells of 2 and 3 grid units, most points of a hole touch another hole or the outer ring, at points and
+#       within edges, where KLayout leaves out the point of a ring that continues an edge in a line. In larger cells,
+#       oblique holes have acute angles, and leave gaps narrower than a grid unit between each other
+@pytest.mark.parametrize('cell,count', [(2, 200), (3, 200), (6, 100), (13, 50)])
+def test_simple_polygons_have_the_area_of_generated_polygons(cell: int, count: int):
+    failures = []
+    for source in generated_polygons(cell, count):
+        try:
+            problems = division_problems(source, simple_polygons(source))
+        except LVSDBError as error:
+            problems = [str(error)]
+        if problems:
+            failures.append(f'{source}: {problems}')
+    assert failures == [], f'{len(failures)} failures, e.g.\n' + '\n'.join(failures[:5])
+
+
+# NOTE: oblique holes that touch the outer ring, one narrower than a grid unit, which a division can fill, holes
+#       that touch each other between two others, which lie across each edge between their points, and holes that
+#       touch others where they continue an edge in a line
+@pytest.mark.parametrize('a', [
+    with_holes(-7, -7, 7, 7, (0, -7, 4, -1, 3, -2), (6, 1, 5, 6, 0, 7)),
+    with_holes(-7, -7, 7, 7, (0, 7, -4, 1, -3, 2), (-6, -1, -5, -6, 0, -7)),
+    with_holes(-100, -100, 100, 100, (0, 0, -50, -10, -50, 10), (0, 0, 50, 10, 50, -10), (-2, 8, 2, 8, 2, 12, -2, 12),
+               (-2, -12, 2, -12, 2, -8, -2, -8)),
+    with_holes(-10, -10, 80, 80, (40, 30, 50, 30, 40, 40), (30, 40, 40, 40, 30, 50), (40, 50, 50, 60, 40, 60),
+               (50, 60, 60, 60, 60, 70), cutlines=False),
+], ids=['oblique holes touching the outer ring', 'oblique holes touching the outer ring, turned',
+        'touching holes between two others', 'holes touching others where they continue an edge in a line'])
+def test_polygon_divided_where_its_holes_touch_keeps_its_overlap_capacitances(tmp_path: Path, a: kdb.Polygon):
+    # NOTE: the overlap capacitances, of the area of A to B and of the area of B beyond A to the substrate (where A is
+    #       a shield), against those of the areas. Those of A to the substrate are of its parts, by area in whole
+    #       square grid units each
+    tech = tech_info(PDKName.SKY130A)
+    b = kdb.Polygon(a.bbox())
+    results, substrate = two_plates_extraction(tech, (a, b), (kdb.Point(-5, 5), kdb.Point(0, 0)),
+                                               tmp_path / 'report.rdb', scale_ratio_to_fit_halo=False)
+
+    cell_results, = results.cell_extraction_results.values()
+    overlap_ff = defaultdict(float)
+    for key, caps in cell_results.overlap_table.items():
+        overlap_ff[key.net_top, key.net_bot] += sum(cap.cap_value for cap in caps)
+    ff = 0.001 ** 2 / 2 / 1000  # NOTE: of twice the area in square grid units, with capacitances per µm² in aF
+    below_met2 = tech.overlap_cap_by_layer_names['met2']
+    assert overlap_ff['B', 'A'] == approx(a.area2() * ff * below_met2['met1'].capacitance)
+    assert overlap_ff['B', substrate] == approx((b.area2() - a.area2()) * ff *
+                                                below_met2[tech.internal_substrate_layer_name].capacitance)
+
+
+def test_division_takes_memory_linear_in_the_points_of_the_polygon():
+    # NOTE: two round holes that touch at a point, with twice the points: a division that looks at each pair of points
+    #       of the two holes takes four times the memory
+    def peak(points: int) -> int:
+        radius = 1000000
+        holes = [sum(((center + round(radius * math.cos(2 * math.pi * index / points)),
+                       round(radius * math.sin(2 * math.pi * index / points))) for index in range(points)), ())
+                 for center in (-radius, radius)]
+        source = with_holes(-3 * radius, -2 * radius, 3 * radius, 2 * radius, *holes)
+        tracemalloc.start()
+        try:
+            assert len(simple_polygons(source)) > 1
+            return tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    assert peak(512) < 3 * peak(256)
+
+
+def with_shapes(*polygons) -> ExtractionGeometry:
+    """
+    :return: the geometry of the MOSFET snapshot, whose net S has the polygons on the layer met1_con of sky130A
+    """
+    geometry = mosfet_geometry()
+    geometry.layers[0].lvs_layer_name = 'met1_con'
+    geometry.layers[0].ClearField('net_shapes')
+    geometry.layers[0].net_shapes.add(net_id=1).polygons.extend(polygons)
+    return geometry
+
+
+def test_island_in_a_hole_stays_apart_from_its_polygon():
+    # NOTE: a polygon with a hole, whose hole has another polygon of the same net in it, which doesn't touch it:
+    #       unless the hole stays a hole, the two merge into one polygon without a hole
+    with_hole = polygon(0, 0, 100, 0, 100, 100, 0, 100)
+    with_hole.holes.append(ring(20, 20, 20, 80, 80, 80, 80, 20))
+    island = polygon(40, 40, 60, 40, 60, 60, 40, 60)
+    tech = tech_info(PDKName.SKY130A)
+    regions = ExtractionGeometryRegions(with_shapes(with_hole, island), mosfet_snapshot(), tech)
+
+    shapes = regions.shapes_of_layer(tech.gds_pair_for_computed_layer_name['met1_con'])
+
+    merged = shapes.merged()
+    assert merged.count() == 2
+    assert sorted(polygon.holes() for polygon in merged.each()) == [0, 1]
+    assert merged.area() == 100 * 100 - 60 * 60 + 20 * 20
+    assert {shape.property('net') for shape in shapes.each()} == {'S'}
+
+
+def test_polygons_keep_their_points_on_a_line():
+    # NOTE: parts of a polygon with an oblique hole, narrower than a grid unit, which touches its outer ring: a point
+    #       of the hole is on the line through its neighbors in one part, and a corner of the other. Without it, it is
+    #       on an edge of the one, and the merge fills the hole
+    parts = [polygon(-7, -7, -7, 7, 0, 7, 6, 1, 4, -1, 3, -2, 0, -7), polygon(0, -7, 4, -1, 6, 1, 5, 6, 7, 7, 7, -7),
+             polygon(5, 6, 0, 7, 7, 7)]
+    tech = tech_info(PDKName.SKY130A)
+    regions = ExtractionGeometryRegions(with_shapes(*parts), mosfet_snapshot(), tech)
+
+    shapes = regions.shapes_of_layer(tech.gds_pair_for_computed_layer_name['met1_con'])
+
+    assert sorted(polygon.num_points_hull() for polygon in shapes.each()) == [3, 6, 7]
+    assert sum(polygon.area2() for polygon in shapes.merged().each()) == 14 * 14 * 2 - 2 - 24
+
+
+# NOTE: KLayout's coordinates are 32-bit integers, those of the geometry 64-bit: a point beyond would wrap around
+@pytest.mark.parametrize('coordinate,valid', [
+    (KLAYOUT_COORDINATE_MAX, True),
+    (KLAYOUT_COORDINATE_MAX + 1, False),
+    (KLAYOUT_COORDINATE_MIN, True),
+    (KLAYOUT_COORDINATE_MIN - 1, False),
+])
+def test_coordinates_beyond_those_of_klayout_are_rejected(coordinate: int, valid: bool):
+    tech = tech_info(PDKName.SKY130A)
+    gds_pair = tech.gds_pair_for_computed_layer_name['met1_con']
+    shapes = ExtractionGeometryRegions(with_shapes(polygon(0, 0, coordinate, 0, 0, 1)), mosfet_snapshot(), tech)
+    bounds = with_shapes()
+    set_bounds(bounds, min(coordinate, 0), 0, max(coordinate, 0), 0)
+    bounded = ExtractionGeometryRegions(bounds, mosfet_snapshot(), tech)
+    if valid:
+        assert shapes.shapes_of_layer(gds_pair).bbox().width() == abs(coordinate)
+        assert bounded.layout_bounds.width() == abs(coordinate)
+    else:
+        with pytest.raises(ArtifactError, match=f"A polygon of net 'S' on LVS layer 'met1_con' has the point "
+                                                f"\\({coordinate}, 0\\), outside the coordinates of KLayout"):
+            shapes.shapes_of_layer(gds_pair)
+        with pytest.raises(ArtifactError, match=f'The layout bounds has the point'):
+            _ = bounded.layout_bounds

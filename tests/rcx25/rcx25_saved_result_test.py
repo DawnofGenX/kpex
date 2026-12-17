@@ -81,7 +81,7 @@ def settings(result: PEXResult) -> Settings:
 def test_saved_result_reads_back_unchanged(tmp_path: Path, mode: Settings.Mode, encoding: ProtobufEncoding):
     saved = save_rcx25_result(tmp_path / 'run', mode=mode, encoding=encoding)
     assert read_pex_result(saved.path) == rcx25_result(saved.path.parent, saved.lvs_database,
-                                                       saved.connectivity_snapshot, mode)
+                                                       saved.connectivity_snapshot, saved.extraction_geometry, mode)
 
 
 def _set(field: str, value: Union[int, float]) -> Callable[[PEXResult], None]:
@@ -258,7 +258,7 @@ def test_result_of_the_2_5d_engine_has_no_solver_conductors(saved: SavedRCX25Res
         read_pex_result(saved.path, conductor_ids=['A', 'B'])
 
 
-@pytest.mark.parametrize('artifact', ['lvs_database', 'connectivity_snapshot'])
+@pytest.mark.parametrize('artifact', ['lvs_database', 'connectivity_snapshot', 'extraction_geometry'])
 def test_changed_artifact_is_a_stale_result(saved: SavedRCX25Result, artifact: str):
     path: Path = getattr(saved, artifact)
     path.write_bytes(b'of another run')
@@ -266,7 +266,7 @@ def test_changed_artifact_is_a_stale_result(saved: SavedRCX25Result, artifact: s
         read_pex_result(saved.path)
 
 
-@pytest.mark.parametrize('artifact', ['lvs_database', 'connectivity_snapshot'])
+@pytest.mark.parametrize('artifact', ['lvs_database', 'connectivity_snapshot', 'extraction_geometry'])
 def test_missing_artifact_is_rejected(saved: SavedRCX25Result, artifact: str):
     path: Path = getattr(saved, artifact)
     path.unlink()

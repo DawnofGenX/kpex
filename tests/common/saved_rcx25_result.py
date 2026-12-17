@@ -31,8 +31,10 @@ from pathlib import Path
 
 from kpex.common.artifacts import ProtobufEncoding, artifact_reference, write_message
 from kpex.common.connectivity_snapshot import CONNECTIVITY_SNAPSHOT_SCHEMA_VERSION, write_connectivity_snapshot
+from kpex.common.extraction_geometry import EXTRACTION_GEOMETRY_SCHEMA_VERSION, write_extraction_geometry
 from kpex.common.pex_result import PEX_RESULT_SCHEMA_VERSION
 from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
+from kpex_protobuf.kpex.layout.extraction_geometry_pb2 import ExtractionGeometry
 from kpex_protobuf.kpex.r.r_network_pb2 import RNode, RNodeRef
 from kpex_protobuf.kpex.result.pex_result_pb2 import NodeReference, PEXResult, RCX25ExtractionSettings as Settings
 
@@ -47,6 +49,7 @@ class SavedRCX25Result:
     encoding: ProtobufEncoding
     lvs_database: Path
     connectivity_snapshot: Path
+    extraction_geometry: Path
 
 
 def connectivity_snapshot() -> ConnectivitySnapshot:
@@ -62,7 +65,23 @@ def connectivity_snapshot() -> ConnectivitySnapshot:
     return snapshot
 
 
-def rcx25_result(root: Path, lvs_database: Path, snapshot: Path,
+def extraction_geometry(snapshot_sha256: str) -> ExtractionGeometry:
+    """
+    The shapes of the circuit of rcx25_result: a wire of each net A and B, side by side
+    """
+    geometry = ExtractionGeometry(schema_version=EXTRACTION_GEOMETRY_SCHEMA_VERSION, kpex_version='0.0.0',
+                                  connectivity_snapshot_sha256=snapshot_sha256, database_unit_um=0.001,
+                                  device_modeling=ExtractionGeometry.BLACK_BOX)
+    geometry.layout_bounds.upper_right.x, geometry.layout_bounds.upper_right.y = 1000, 300
+    layer = geometry.layers.add(id=1, lvs_layer_name='metal1')
+    for net_id, bottom in ((1, 0), (2, 200)):
+        outer = layer.net_shapes.add(net_id=net_id).polygons.add().outer
+        for x, y in ((0, bottom), (1000, bottom), (1000, bottom + 100), (0, bottom + 100)):
+            outer.points.add(x=x, y=y)
+    return geometry
+
+
+def rcx25_result(root: Path, lvs_database: Path, snapshot: Path, geometry: Path,
                  mode: Settings.Mode = Settings.MODE_RC) -> PEXResult:
     """
     A result of the nets A and B, each with a resistor network of two nodes, A of IDs 1 and 2, B of 5 and 6,
@@ -71,12 +90,14 @@ def rcx25_result(root: Path, lvs_database: Path, snapshot: Path,
     :param root: the result's directory
     :param lvs_database: in the result's directory, the LVS database that the run's LVS wrote
     :param snapshot: in the result's directory, the connectivity snapshot of the run (see connectivity_snapshot)
+    :param geometry: in the result's directory, the extraction geometry of the run (see extraction_geometry)
     :param mode: R leaves out the capacitances, C and CC the resistor networks
     """
     result = PEXResult(schema_version=PEX_RESULT_SCHEMA_VERSION, kpex_version='0.0.0')
     result.inputs.technology.resolved_technology_sha256 = TECHNOLOGY_SHA256
     result.inputs.lvs_database_artifact.CopyFrom(artifact_reference(lvs_database, root))
     result.inputs.connectivity_snapshot.CopyFrom(artifact_reference(snapshot, root))
+    result.inputs.extraction_geometry.CopyFrom(artifact_reference(geometry, root))
     cell = result.top_cell_extraction_result
     cell.cell_name = CELL_NAME
     extraction = cell.rcx25_extraction
@@ -113,13 +134,20 @@ def save_rcx25_result(directory: Path, *,
                       mode: Settings.Mode = Settings.MODE_RC,
                       encoding: ProtobufEncoding = ProtobufEncoding.BINARY) -> SavedRCX25Result:
     """
-    The result of rcx25_result, saved with the LVS database and the connectivity snapshot it derives from
+    The result of rcx25_result, saved with the LVS database, the connectivity snapshot and the extraction geometry
+    it derives from
     """
     directory.mkdir(parents=True)
     lvs_database = directory / f'{CELL_NAME}.lvsdb.gz'
     lvs_database.write_bytes(b'LVS database of the run')
-    snapshot = directory / write_connectivity_snapshot(
-        directory / f'{CELL_NAME}_k25d_pex_connectivity{encoding.suffix}', directory, connectivity_snapshot()).path
+    snapshot = connectivity_snapshot()
+    snapshot_reference = write_connectivity_snapshot(
+        directory / f'{CELL_NAME}_k25d_pex_connectivity{encoding.suffix}', directory, snapshot)
+    geometry = directory / write_extraction_geometry(
+        directory / f'{CELL_NAME}_k25d_pex_geometry{encoding.suffix}', directory,
+        extraction_geometry(snapshot_reference.sha256), snapshot, snapshot_reference.sha256).path
+    snapshot_path = directory / snapshot_reference.path
     path = write_message(directory / f'{CELL_NAME}_k25d_pex_result{encoding.suffix}',
-                         rcx25_result(directory, lvs_database, snapshot, mode), encoding=encoding)
-    return SavedRCX25Result(path=path, encoding=encoding, lvs_database=lvs_database, connectivity_snapshot=snapshot)
+                         rcx25_result(directory, lvs_database, snapshot_path, geometry, mode), encoding=encoding)
+    return SavedRCX25Result(path=path, encoding=encoding, lvs_database=lvs_database,
+                            connectivity_snapshot=snapshot_path, extraction_geometry=geometry)

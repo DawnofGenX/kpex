@@ -136,6 +136,88 @@ def device_list(device_names: List[str]) -> str:
     return listed if len(device_names) <= 3 else f"{listed} and {len(device_names) - 3} more"
 
 
+def net_polygons(region: kdb.Region) -> Iterator[Tuple[NetName, kdb.Polygon]]:
+    """
+    The polygons of a region of net shapes, with the name of their net (the property 'net'),
+    in the order of the region, which is that of a layout the nets were built into (see prepare_extraction)
+
+    NOTE: the iterator of a region that a layout's shapes were taken into has their texts too (e.g. on the
+          LVS layers of labels), which have no area, unlike the region
+    """
+    iter, transform = region.begin_shapes_rec()
+    while not iter.at_end():
+        shape = iter.shape()
+        if not shape.is_text():
+            yield (shape.property('net'),
+                   transform *     # NOTE: this is a global/initial iterator-wide transformation
+                   iter.trans() *  # NOTE: this is local during the iteration (due to sub hierarchy)
+                   shape.polygon)
+        iter.next()
+
+
+def extracted_lvs_layer_names(lvs_layer_names: Iterable[LVSLayerName],
+                              tech: TechInfo,
+                              blackbox_devices: bool) -> Tuple[Dict[GDSPair, List[LVSLayerName]], List[LVSLayerName]]:
+    """
+    The LVS layers with shapes that an extraction takes, by the drawn GDS pair of the tech info that they are on,
+    which several of them can share (e.g. sky130A met3_cap and met3_ncap), but those that the device models have
+    (KIND_DEVICE_INTERNAL, and with --blackbox, the layers of device resistors and capacitors)
+
+    :param lvs_layer_names: with shapes, in the order of the LVS database, which is kept
+    :return: the LVS layers by GDS pair, and those the tech info doesn't name (see check_unnamed_layers)
+    """
+    names_by_gds_pair: Dict[GDSPair, List[LVSLayerName]] = {}
+    unnamed: List[LVSLayerName] = []
+    for name in lvs_layer_names:
+        computed_layer_info = tech.computed_layer_info_by_name.get(name, None)
+        if not computed_layer_info:
+            unnamed.append(name)
+            continue
+        if computed_layer_info.kind == tech_pb2.ComputedLayerInfo.Kind.KIND_DEVICE_INTERNAL:
+            continue  # NOTE: the device model has its resistance and capacitance
+        if blackbox_devices:
+            match computed_layer_info.kind:
+                case tech_pb2.ComputedLayerInfo.Kind.KIND_DEVICE_RESISTOR:
+                    continue
+                case tech_pb2.ComputedLayerInfo.Kind.KIND_DEVICE_CAPACITOR:
+                    continue
+        gds_pair = (computed_layer_info.layer_info.drw_gds_pair.layer,
+                    computed_layer_info.layer_info.drw_gds_pair.datatype)
+        names_by_gds_pair.setdefault(gds_pair, []).append(name)
+    return names_by_gds_pair, unnamed
+
+
+def layer_region(source_layers: Sequence[Tuple[LVSLayerName, kdb.Region]],
+                 tech: TechInfo,
+                 mark_device_capacitor_plates: bool) -> kdb.Region:
+    """
+    The shapes of LVS layers that share a GDS pair, as one region
+
+    :param source_layers: the LVS layers with their net shapes (see net_polygons), at least one
+    :param mark_device_capacitor_plates: see KLayoutExtractionContext.shapes_of_layer
+    """
+    def is_plate(lvs_layer_name: LVSLayerName) -> bool:
+        return mark_device_capacitor_plates and \
+               tech.computed_layer_info_by_name[lvs_layer_name].kind == \
+               tech_pb2.ComputedLayerInfo.Kind.KIND_DEVICE_CAPACITOR_PLATE
+
+    match source_layers:
+        case [(lvs_layer_name, region)] if not is_plate(lvs_layer_name):
+            return region
+        case _:
+            # NOTE: currently a bug, for now use polygon-per-polygon workaround
+            # shapes = kdb.Region()
+            # for sl in source_layers:
+            #     shapes += sl.region
+            shapes = kdb.Region()
+            shapes.enable_properties()
+            for lvs_layer_name, region in source_layers:
+                plate_properties = {DEVICE_CAPACITOR_PLATE_PROPERTY: True} if is_plate(lvs_layer_name) else {}
+                for net_name, polygon in net_polygons(region):
+                    shapes.insert(kdb.PolygonWithProperties(polygon, {'net': net_name, **plate_properties}))
+            return shapes
+
+
 @dataclass
 class KLayoutExtractedLayerInfo:
     index: int
@@ -595,10 +677,7 @@ class KLayoutExtractionContext:
                                   layer_index_map: LayerIndexMap,
                                   blackbox_devices: bool) -> KLayoutNonemptyExtractedLayers:
         # https://www.klayout.de/doc-qt5/code/class_LayoutToNetlist.html#method18
-        nonempty_layers: Dict[GDSPair, KLayoutMergedExtractedLayerInfo] = {}
-
-        unnamed_layers: List[KLayoutExtractedLayerInfo] = []
-        original_gds_pair_by_unnamed_layer_name: Dict[str, GDSPair] = {}
+        regions_by_name: Dict[LVSLayerName, Tuple[int, kdb.Region, int]] = {}
         lvsdb_layer_indexes = lvsdb.layer_indexes()
         for idx, ln in enumerate(lvsdb.layer_names()):
             li = lvsdb_layer_indexes[idx]
@@ -608,48 +687,27 @@ class KLayoutExtractionContext:
             layer = kdb.Region(annotated_layout.top_cell().begin_shapes_rec(li))
             layer.enable_properties()
             if layer.count() >= 1:
-                computed_layer_info = tech.computed_layer_info_by_name.get(ln, None)
-                if not computed_layer_info:
-                    gds_pair = (1000 + idx, 20)
-                    linfo = KLayoutExtractedLayerInfo(
-                        index=idx,
-                        lvs_layer_name=ln,
-                        gds_pair=gds_pair,
-                        region=layer
-                    )
-                    unnamed_layers.append(linfo)
-                    original_info = annotated_layout.get_info(li)
-                    original_gds_pair_by_unnamed_layer_name[ln] = (original_info.layer, original_info.datatype)
-                    continue
+                regions_by_name[ln] = (idx, layer, li)
 
-                if computed_layer_info.kind == tech_pb2.ComputedLayerInfo.Kind.KIND_DEVICE_INTERNAL:
-                    continue  # NOTE: the device model has its resistance and capacitance
+        names_by_gds_pair, unnamed_names = extracted_lvs_layer_names(regions_by_name.keys(), tech, blackbox_devices)
 
-                if blackbox_devices:
-                    match computed_layer_info.kind:
-                        case tech_pb2.ComputedLayerInfo.Kind.KIND_DEVICE_RESISTOR:
-                            continue
-                        case tech_pb2.ComputedLayerInfo.Kind.KIND_DEVICE_CAPACITOR:
-                            continue
+        unnamed_layers: List[KLayoutExtractedLayerInfo] = []
+        original_gds_pair_by_unnamed_layer_name: Dict[str, GDSPair] = {}
+        for ln in unnamed_names:
+            idx, layer, li = regions_by_name[ln]
+            unnamed_layers.append(KLayoutExtractedLayerInfo(index=idx, lvs_layer_name=ln, gds_pair=(1000 + idx, 20),
+                                                            region=layer))
+            original_info = annotated_layout.get_info(li)
+            original_gds_pair_by_unnamed_layer_name[ln] = (original_info.layer, original_info.datatype)
 
-                gds_pair = (computed_layer_info.layer_info.drw_gds_pair.layer,
-                            computed_layer_info.layer_info.drw_gds_pair.datatype)
-
-                linfo = KLayoutExtractedLayerInfo(
-                    index=idx,
-                    lvs_layer_name=ln,
-                    gds_pair=gds_pair,
-                    region=layer
-                )
-
-                entry = nonempty_layers.get(gds_pair, None)
-                if entry:
-                    entry.source_layers.append(linfo)
-                else:
-                    nonempty_layers[gds_pair] = KLayoutMergedExtractedLayerInfo(
-                        source_layers=[linfo],
-                        gds_pair=gds_pair,
-                    )
+        nonempty_layers: Dict[GDSPair, KLayoutMergedExtractedLayerInfo] = {
+            gds_pair: KLayoutMergedExtractedLayerInfo(
+                source_layers=[KLayoutExtractedLayerInfo(index=regions_by_name[ln][0], lvs_layer_name=ln,
+                                                         gds_pair=gds_pair, region=regions_by_name[ln][1])
+                               for ln in names],
+                gds_pair=gds_pair)
+            for gds_pair, names in names_by_gds_pair.items()
+        }
 
         unmodeled_layers = KLayoutExtractionContext.check_unnamed_layers(
             lvsdb=lvsdb,
@@ -745,19 +803,13 @@ class KLayoutExtractionContext:
                 raise AssertionError('Internal error: Empty list of source_layers')
             for sl in lyr.source_layers:
                 shapes_by_net_name: Dict[NetName, kdb.Region] = {}
-                iter, transform = sl.region.begin_shapes_rec()
-                while not iter.at_end():
-                    shape = iter.shape()
-                    net_name = shape.property('net')
+                for net_name, polygon in net_polygons(sl.region):
                     shapes = shapes_by_net_name.get(net_name, None)
                     if shapes is None:
                         shapes = kdb.Region()
                         shapes.enable_properties()
                         shapes_by_net_name[net_name] = shapes
-                    shapes.insert(transform *     # NOTE: this is a global/initial iterator-wide transformation
-                                  iter.trans() *  # NOTE: this is local during the iteration (due to sub hierarchy)
-                                  shape.polygon)
-                    iter.next()
+                    shapes.insert(polygon)
                 shapes_by_net_name_by_lvs_layer[sl.lvs_layer_name] = shapes_by_net_name
 
         return shapes_by_net_name_by_lvs_layer
@@ -838,36 +890,8 @@ class KLayoutExtractionContext:
         source_layers = self.source_layers(gds_pair, lvs_layer_names)
         if not source_layers:
             return None
-
-        def is_plate(sl: KLayoutExtractedLayerInfo) -> bool:
-            return mark_device_capacitor_plates and \
-                   self.tech.computed_layer_info_by_name[sl.lvs_layer_name].kind == \
-                   tech_pb2.ComputedLayerInfo.Kind.KIND_DEVICE_CAPACITOR_PLATE
-
-        shapes: kdb.Region
-
-        match len(source_layers):
-            case 1 if not is_plate(source_layers[0]):
-                shapes = source_layers[0].region
-            case _:
-                # NOTE: currently a bug, for now use polygon-per-polygon workaround
-                # shapes = kdb.Region()
-                # for sl in source_layers:
-                #     shapes += sl.region
-                shapes = kdb.Region()
-                shapes.enable_properties()
-                for sl in source_layers:
-                    plate_properties = {DEVICE_CAPACITOR_PLATE_PROPERTY: True} if is_plate(sl) else {}
-                    iter, transform = sl.region.begin_shapes_rec()
-                    while not iter.at_end():
-                        p = kdb.PolygonWithProperties(iter.shape().polygon,
-                                                      {'net': iter.shape().property('net'), **plate_properties})
-                        shapes.insert(transform *     # NOTE: this is a global/initial iterator-wide transformation
-                                      iter.trans() *  # NOTE: this is local during the iteration (due to sub hierarchy)
-                                      p)
-                        iter.next()
-
-        return shapes
+        return layer_region([(sl.lvs_layer_name, sl.region) for sl in source_layers], self.tech,
+                            mark_device_capacitor_plates)
 
     def pins_of_layer(self, gds_pair: GDSPair) -> kdb.Region:
         pin_gds_pair = self.tech.layer_info_by_gds_pair[gds_pair].pin_gds_pair

@@ -1,0 +1,81 @@
+// --------------------------------------------------------------------------------
+// SPDX-FileCopyrightText: 2024-2026 Martin Jan Köhler and Harald Pretl
+// Johannes Kepler University, Institute for Integrated Circuits.
+//
+// This file is part of KPEX
+// (see https://github.com/iic-jku/kpex).
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <http://www.gnu.org/licenses/>.
+// SPDX-License-Identifier: GPL-3.0-or-later
+// --------------------------------------------------------------------------------
+syntax = "proto3";
+
+package kpex.layout;
+
+import "kpex/geometry/planar_shapes.proto";
+
+// The shapes that an extraction is of, flat: those of the nets and the device terminals of the top circuit
+// of a connectivity snapshot (see kpex.connectivity.ConnectivitySnapshot) on the layers of LVS,
+// as the frontend prepared them (e.g. from an LVS database), in binary protobuf (.pb) or protobuf JSON (.pb.json).
+//
+// Coordinates are integer grid units of database_unit_um. IDs are positive. Those of layers are assigned
+// by the producer and unique within the geometry, those of nets and devices are the snapshot's.
+// The layers are those of LVS, whatever the technology makes of them: which of them conduct,
+// and which share a drawn layer, the extraction takes from its technology.
+message ExtractionGeometry {
+    // Whether the shapes within the devices are included, which the frontend decides when preparing the geometry
+    enum DeviceModeling {
+        DEVICE_MODELING_UNSPECIFIED = 0;
+        // Included: the extraction has their parasitics, e.g. of the plates of a MIM capacitor
+        WHITE_BOX = 1;
+        // Left out, and so are the layers of LVS of the device resistors and capacitors:
+        // the device models have their parasitics (kpex --blackbox)
+        BLACK_BOX = 2;
+    }
+
+    // The shapes of a net on a layer
+    message NetShapes {
+        uint64 net_id = 1; // of the top circuit of the snapshot
+        // Their union is the net's area on the layer: they may overlap or abut
+        repeated kpex.geometry.Polygon2D polygons = 2;
+    }
+
+    message Layer {
+        uint64 id = 1;
+        // Unique within the geometry, by which the technology maps it (e.g. a layer derived by LVS)
+        string lvs_layer_name = 2;
+        repeated NetShapes net_shapes = 10; // at most one per net
+    }
+
+    // The shapes by which a device terminal connects to its net on a layer, e.g. the gate of a MOSFET on its channel
+    message TerminalRegion {
+        uint64 device_id = 1;      // of the top circuit of the snapshot
+        uint32 terminal_index = 2; // in the terminal order of the device's class, from 0
+        uint64 layer_id = 3;
+        repeated kpex.geometry.Polygon2D polygons = 4;
+    }
+
+    uint32 schema_version = 1; // Currently 1; other versions are rejected.
+    string kpex_version = 2;   // of the producer
+    // The SHA256 digest of the bytes of the connectivity snapshot whose IDs it refers to,
+    // as the extraction result records it
+    string connectivity_snapshot_sha256 = 3;
+
+    double database_unit_um = 10;           // the size of a grid unit in µm: positive and finite
+    kpex.geometry.Box2D layout_bounds = 11; // of the layout, below which the substrate is
+    DeviceModeling device_modeling = 12;
+
+    repeated Layer layers = 20;
+    repeated TerminalRegion terminal_regions = 30; // at most one per terminal and layer
+}

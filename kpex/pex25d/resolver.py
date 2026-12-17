@@ -36,8 +36,8 @@ from .diagnostics import (Diagnostic, DiagnosticsReport, Severity, Tier,
 from .protobuf import (
     pex25d_dielectric_pb2,
     pex25d_file_pb2,
-    pex25d_geometry_pb2,
     pex25d_scene_pb2,
+    planar_shapes_pb2,
 )
 
 FLOATING_NET = 'FLOATING'
@@ -726,7 +726,7 @@ def polygon_bounds_tuple(polygon: Any) -> Tuple[int, int, int, int]:
 
 def polygon_bounds(polygon: Any) -> Any:
     x0, y0, x1, y1 = polygon_bounds_tuple(polygon)
-    box = pex25d_geometry_pb2().Box2D()
+    box = planar_shapes_pb2().Box2D()
     box.lower_left.x, box.lower_left.y = x0, y0
     box.upper_right.x, box.upper_right.y = x1, y1
     return box
@@ -739,7 +739,7 @@ def intersect_boxes(a: Any, b: Any) -> Optional[Any]:
     y1 = min(a.upper_right.y, b.upper_right.y)
     if x0 >= x1 or y0 >= y1:
         return None
-    box = pex25d_geometry_pb2().Box2D()
+    box = planar_shapes_pb2().Box2D()
     box.lower_left.x, box.lower_left.y = x0, y0
     box.upper_right.x, box.upper_right.y = x1, y1
     return box
@@ -865,7 +865,7 @@ def clip_polygon(polygon: Any, region: Any) -> Optional[List[Any]]:
         crossings.sort()
         for left, right in zip(crossings[::2], crossings[1::2]):
             if left < right:
-                box = pex25d_geometry_pb2().Box2D()
+                box = planar_shapes_pb2().Box2D()
                 box.lower_left.x, box.lower_left.y = left, low
                 box.upper_right.x, box.upper_right.y = right, high
                 boxes.append(box)

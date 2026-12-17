@@ -261,7 +261,8 @@ by a name that the file system doesn't tell apart, e.g. in another case on macOS
 in another Unicode normalization on macOS:
 - a file that the run reads, e.g. `--lvsdb` or `--from-result`
 - another output option
-- a result that the run saves, or a file that it refers to: its connectivity snapshot or LVS database
+- a result that the run saves, or a file that it refers to: its connectivity snapshot, extraction geometry
+  or LVS database
 - a file that the result of `--from-result` refers to
 
 It exits with code 2 for the files of the command line, and with 1 for the others, which it knows
@@ -762,7 +763,8 @@ as saved. It has:
   `--gds` and `--schematic` files
 - the LVS database: the one the run's LVS wrote, as an artifact of the result's directory, or the
   `--lvsdb` file, by its SHA256
-- the connectivity snapshot of the run (see below), as an artifact of the result's directory
+- the connectivity snapshot and the extraction geometry of the run (see below), as artifacts of the
+  result's directory
 
 A capacitance is between two node references, one per netlist node: a net with the ID of a node
 of its resistor network, or a net alone where no node of its network carries the name of the net.
@@ -777,7 +779,7 @@ thus applies to saved results too. The extraction computes capacitances in femto
 a saved capacitance differs from them by at most one unit in the last place.
 A rerun removes the result of an earlier run in either encoding.
 
-Two extractions of the same inputs save the same connectivity snapshot and the same result,
+Two extractions of the same inputs save the same connectivity snapshot, extraction geometry and result,
 with the same node IDs, but for resistances, which can differ in the last place.
 
 `kpex extract --2.5D --from-result PATH` writes the netlists of a result again (see the README).
@@ -788,7 +790,8 @@ Before it reads the layout, it compares the result with the run:
 - the cell, once the inputs name it
 
 It writes the netlists from the result's connectivity snapshot, without reading or preparing the
-LVS database, whose SHA256 it checks. A result is inconsistent with its snapshot if the snapshot is
+LVS database, or reading the extraction geometry, whose SHA256 it checks. A result without extraction
+geometry is accepted. A result is inconsistent with its snapshot if the snapshot is
 of another cell or substrate net, or lacks a net of its resistor networks or capacitances, a device or
 device terminal of its nodes, or a device that the exclusions removed. Then it writes no netlist.
 It skips the layer dumps, the exclusions, the extraction and the report, and keeps the result.
@@ -804,8 +807,8 @@ It skips the layer dumps, the exclusions, the extraction and the report, and kee
   twice between the same nodes, or not finite and ≥ 0
 - without its inputs, its connectivity snapshot, or a SHA256 of the technology, LVS database, layout
   or schematic
-- whose connectivity snapshot or LVS database artifact is missing, a symlink, outside the result's
-  directory or changed
+- whose connectivity snapshot, extraction geometry or LVS database artifact is missing, a symlink,
+  outside the result's directory or changed
 
 ### Connectivity snapshot
 
@@ -826,7 +829,7 @@ It has, independent of KLayout's objects:
 
 Objects are referred to by IDs, which saved results use for devices. Net names are unique within their
 circuit regardless of case, as SPICE reads them; saved results refer to nets by name.
-It has neither geometry nor technology data yet: the extraction itself still reads the LVS database.
+It has neither geometry, which the extraction geometry has, nor technology data.
 
 `kpex.common.connectivity_snapshot.read_connectivity_snapshot`, which needs no KLayout, rejects:
 - another schema version, or a file that is not a valid message of its encoding
@@ -840,6 +843,51 @@ It has neither geometry nor technology data yet: the extraction itself still rea
 - net names that are not unique regardless of case, or a missing or ambiguous substrate net
 
 The extraction rejects a snapshot that its reader would reject, and writes none.
+
+### Extraction geometry
+
+After the snapshot, the 2.5D engine saves the shapes of its circuit as `<cell>_k25d_pex_geometry.pb`,
+or `.pb.json`, a `kpex.layout.ExtractionGeometry` with `schema_version` 1, listed as
+`extraction_geometry`. It names the SHA256 of the snapshot, whose IDs it refers to.
+The capacitance extraction takes its shapes from the geometry as saved. The resistance extraction,
+the exclusions and the device capacitance checks still read the LVS database.
+
+It has, flat, with integer coordinates in database units:
+- the database unit, and the layout bounds, which the substrate below the layout covers
+- the device modeling: with `--blackbox`, the shapes within the devices, and the layers of device
+  resistors and capacitors, are left out, as the device models have their parasitics
+- for each LVS layer with shapes, by its name in the LVS rule deck: the polygons of each net of the
+  top circuit, whose union is the net's area
+- for each device terminal on a net: its polygons on each LVS layer
+
+Each ring is simple, and each hole lies strictly inside its outer ring, touching no other ring, unlike the
+cutlines to holes that layouts have. The exporter merges each polygon to that form on its own, which keeps
+how the frontend divides the area of a net. Where a hole touches another ring at a point, it divides the
+polygon further by its own points, so that the parts have exactly its area: it cuts off the triangles of
+the point and the points it sees within an angle of the polygon there, of which one is less than a half
+turn. It does the same at a point on the line through its neighbors, which KLayout leaves out of the
+polygons of its operations, where a gap narrower than a grid unit between the parts could then fill. As
+KLayout's merge leaves out such points too, it first divides the edges of a polygon at the points of the
+polygon, and of the other polygons that its merge gives, that lie within them.
+
+The geometry has no technology data: which LVS layers the extraction takes, how those of one drawing
+layer combine and whether they mark the plates of capacitor devices, the technology decides as the
+extraction reads them.
+
+`kpex.common.extraction_geometry.read_extraction_geometry`, which needs no KLayout, rejects:
+- another schema version, or a file that is not a valid message of its encoding
+- the geometry of another snapshot
+- a database unit that is not finite and > 0, missing or inverted layout bounds, or an unspecified
+  device modeling
+- a layer ID that is 0 or not unique, or an LVS layer name that is empty or not unique
+- a reference to a net, device, device terminal or layer that the snapshot or the geometry lacks
+- the shapes of a net, or the region of a device terminal, twice on one layer
+- a ring of fewer than 3 points, or one that passes a point twice
+
+It checks polygons only as far as takes time linear in their points: not whether edges cross.
+The extraction reads them into KLayout with their points as they are, and rejects coordinates beyond
+the 32 bits of KLayout.
+The extraction rejects a geometry that its reader would reject, and writes none.
 
 ### Top-level port order
 

@@ -287,8 +287,8 @@ def _validate_analytical_capacitances(capacitances: AnalyticalCapacitanceResult,
 def input_artifacts(result: PEXResult) -> List[ArtifactReference]:
     """
     :param result: of the 2.5D engine
-    :return: the artifacts among its inputs: the connectivity snapshot, and the LVS database, if the extraction
-             run wrote it
+    :return: the artifacts among its inputs: the connectivity snapshot, the extraction geometry,
+             if the result refers to it, and the LVS database, if the extraction run wrote it
     :raise ValueError: for invalid inputs
     """
     if not result.HasField('inputs'):
@@ -302,6 +302,8 @@ def input_artifacts(result: PEXResult) -> List[ArtifactReference]:
     if not inputs.HasField('connectivity_snapshot'):
         raise ValueError('the connectivity snapshot it refers to is missing')
     artifacts = [inputs.connectivity_snapshot]
+    if inputs.HasField('extraction_geometry'):
+        artifacts.append(inputs.extraction_geometry)
     if inputs.HasField('lvs_database_artifact'):
         artifacts.append(inputs.lvs_database_artifact)
     elif inputs.HasField('lvs_database_input'):

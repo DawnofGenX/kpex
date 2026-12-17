@@ -59,7 +59,7 @@ import "kpex/pex25d/pex25d_capabilities.proto";
 import "kpex/pex25d/pex25d_capacitance_accounting.proto";
 import "kpex/pex25d/pex25d_source_ref.proto";
 import "kpex/pex25d/pex25d_meta.proto";
-import "kpex/pex25d/pex25d_geometry.proto";
+import "kpex/geometry/planar_shapes.proto";
 import "kpex/pex25d/pex25d_ground.proto";
 import "kpex/pex25d/pex25d_units.proto";
 import "kpex/pex25d/pex25d_dielectric.proto";
@@ -290,8 +290,8 @@ message ShapeRecord {
     Kind kind = 3;
 
     oneof shape {
-        Box2D box = 10;
-        Polygon2D polygon = 11;
+        kpex.geometry.Box2D box = 10;
+        kpex.geometry.Polygon2D polygon = 11;
     }
 
     SourceRef source = 100;

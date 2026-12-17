@@ -811,6 +811,7 @@ def test_result_file_names_the_outputs_and_ports_of_the_run(mode: str, tmp_path)
             for written in result['files']] == [
         ('log', None, 'kpex_plain.log'), ('log', None, 'kpex.log'),
         ('connectivity_snapshot', 'KPEX/2.5D', 'nfet_li1_k25d_pex_connectivity.pb'),
+        ('extraction_geometry', 'KPEX/2.5D', 'nfet_li1_k25d_pex_geometry.pb'),
         ('report', 'KPEX/2.5D', 'nfet_li1_k25d_pex_report.rdb.gz'),
         ('pex_result', 'KPEX/2.5D', 'nfet_li1_k25d_pex_result.pb'),
         ('netlist_csv', 'KPEX/2.5D', 'nfet_li1_k25d_pex_netlist.csv'),
@@ -843,8 +844,12 @@ def test_2_5d_rerun_leaves_no_result_of_the_earlier_run(tmp_path: Path, earlier:
     with mock.patch('kpex.kpex_cli.RCX25Extractor.extract', side_effect=failure) if fail else contextlib.nullcontext():
         code, output = extract(rerun)
     assert code == (ExitCode.DIAGNOSTIC_ERRORS if fail else 0), output
-    expected = [] if fail else [f'nfet_li1_k25d_pex_result.{"pb" if rerun == "pb" else "pb.json"}']
+    suffix = "pb" if rerun == "pb" else "pb.json"
+    expected = [] if fail else [f'nfet_li1_k25d_pex_result.{suffix}']
     assert [path.name for path in run_dir.glob('nfet_li1_k25d_pex_result.pb*')] == expected
+    # NOTE: the rerun saves its own before it extracts
+    assert [path.name for path in run_dir.glob('nfet_li1_k25d_pex_geometry.pb*')] == \
+        [f'nfet_li1_k25d_pex_geometry.{suffix}']
 
 
 @allure.parent_suite("Unit Tests")

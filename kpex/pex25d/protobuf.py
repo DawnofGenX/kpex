@@ -122,8 +122,8 @@ def pex25d_capacitance_accounting_pb2() -> Any:
 
 
 @functools.cache
-def pex25d_geometry_pb2() -> Any:
-    return _import('kpex_protobuf.kpex.pex25d.pex25d_geometry_pb2')
+def planar_shapes_pb2() -> Any:
+    return _import('kpex_protobuf.kpex.geometry.planar_shapes_pb2')
 
 
 @functools.cache

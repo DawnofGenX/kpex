@@ -44,7 +44,7 @@ syntax = "proto3";
 package kpex.pex25d;
 
 import "kpex/pex25d/pex25d_source_ref.proto";
-import "kpex/pex25d/pex25d_geometry.proto";
+import "kpex/geometry/planar_shapes.proto";
 
 // -----------------------------------------------------------------------------
 
@@ -135,7 +135,7 @@ message Terminal {
     TerminalKind kind = 4;
 
     // `LL <x> <y> UR <x> <y>`, grid units.
-    Box2D region = 5;
+    kpex.geometry.Box2D region = 5;
 
     SourceRef source = 100;
 }
