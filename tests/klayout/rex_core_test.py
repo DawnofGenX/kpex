@@ -35,9 +35,10 @@ import pytest
 from kpex.klayout.rex_core import extract_resistor_network, prepare_via_regions
 from kpex.klayout.via_geometry import via_contact, via_grid_scale, via_grid_transform
 from kpex.util.disjoint_sets import DisjointSets
-from kpex.rcx25.r.r_extractor import RExtractor
+from kpex.rcx25.r.r_extractor import RExtractionTechError, RExtractor
 from kpex.rcx25.exclusion import ExclusionError, Exclusions, polygons_by_center_inside
 from kpex_protobuf.kpex.klayout.r_extractor_tech_pb2 import RExtractorTech
+from kpex_protobuf.kpex.r.r_network_pb2 import RNetwork, RNode
 from kpex_protobuf.kpex.request.pex_request_pb2 import RExtractionRequest
 from tests.common.ngspice import ngspice_port_admittance, requires_ngspice
 from tests.common.vacask import vacask_port_admittance, requires_vacask
@@ -266,10 +267,129 @@ def octagonal_ring(offset: kdb.Vector = kdb.Vector(0, 0)) -> kdb.Region:
     return kdb.Region(octagon(5001, 997)) - kdb.Region(octagon(4841, 917))
 
 
+def diamond(x: int, y: int) -> kdb.Region:
+    return kdb.Region(kdb.Polygon([kdb.Point(0, -y), kdb.Point(-x, 0), kdb.Point(0, y), kdb.Point(x, 0)]))
+
+
 def diamond_ring(width: int = 3, height: int = 3, inset: int = 1) -> kdb.Region:
-    def diamond(x: int, y: int) -> kdb.Polygon:
-        return kdb.Polygon([kdb.Point(0, -y), kdb.Point(-x, 0), kdb.Point(0, y), kdb.Point(x, 0)])
-    return kdb.Region(diamond(width, height)) - kdb.Region(diamond(width - inset, height - inset))
+    return diamond(width, height) - diamond(width - inset, height - inset)
+
+
+@pytest.mark.parametrize('metal,pins,missing', [
+    pytest.param(diamond(3, 3), [(0, 0, -3, 'A'), (0, 0, 3, 'B')], "pin 'B' at (0, 3)", id='diamond'),
+    # Reverse the order and repeat the label. Finding A elsewhere cannot account for this contact.
+    pytest.param(diamond_ring(300, 300, 100).moved(11, -401), [(0, 11, -101, 'A'), (0, 11, -701, 'A')],
+                 "pin 'A' at (11, -101)", id='translated_ring'),
+])
+def test_square_counting_reports_missing_tip_pin(metal: kdb.Region, pins: List[Tuple[int, int, int, str]],
+                                                missing: str):
+    extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING, {0: metal}, pins)
+    request.tech.ClearField('vias')
+    del request.tech.conductors[1:]
+    with pytest.raises(RExtractionTechError) as error:
+        extractor.extract(request)
+    message = str(error.value)
+    assert request.net_extraction_requests[0].net_name in message
+    assert 'metal0' in message and missing in message and 'DBU' in message
+
+
+def test_square_counting_reports_open_path_between_tip_pins():
+    # Across the other diagonal both nodes survive, but the only resistor is infinite (#726).
+    pins = [(0, -3, 0, 'A'), (0, 3, 0, 'B')]
+    extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING, {0: diamond(3, 3)}, pins)
+    with pytest.raises(RExtractionTechError) as error:
+        extractor.extract(request)
+    message = str(error.value)
+    assert 'A,B' in message and 'metal0' in message and 'no DC path' in message
+    assert "pin 'A' at (-3, 0)" in message and "pin 'B' at (3, 0)" in message
+
+
+@pytest.mark.parametrize('shift', [0, 1])
+def test_nearby_sloping_edge_does_not_hide_open_tip_connection(shift: int):
+    # At B the other sheet ends 0.5 or 1.5 DBU below the pin. Neither makes B a shared corner.
+    neighbor = kdb.Polygon([kdb.Point(299, -402), kdb.Point(299, -2 - shift),
+                            kdb.Point(499, 298 - shift), kdb.Point(499, -402)])
+    metal = diamond(300, 300) + kdb.Region(neighbor)
+    pins = [(0, -300, 0, 'A'), (0, 300, 0, 'B')]
+    extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING, {0: metal}, pins)
+    with pytest.raises(RExtractionTechError, match='no DC path'):
+        extractor.extract(request)
+
+
+@pytest.mark.parametrize('x,y,layers', [
+    (-1, 298, ['metal0']), (-1, 299, ['metal1']), (-2, 297, ['metal0', 'metal1']),
+])
+def test_split_layer_label_on_either_side_of_hole_boundary(x: int, y: int, layers: List[str]):
+    # The same drawn label is supplied to both LVS layers. At x=-1 the boundary is at y=298.5.
+    # Only the label exactly on the edge at x=-2 belongs to both the diamond and the surrounding metal.
+    inner = diamond(200, 300)
+    outer = kdb.Region(kdb.Box(-400, -400, 400, 400)) - inner
+    pins = [(layer, x, y, 'B') for layer in (0, 1)]
+    extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING, {0: inner, 1: outer}, pins)
+    network, = extractor.extract(request).networks
+    assert sorted(n.layer_name for n in network.nodes if n.node_kind == RNode.KIND_PIN) == layers
+
+
+def test_pin_at_shared_corner_does_not_require_a_path_across_the_corner():
+    metal = diamond(300, 300) + kdb.Region(kdb.Box(300, 0, 500, 200))
+    pins = [(0, -300, 0, 'A'), (0, 300, 0, 'B'), (0, 450, 50, 'C')]
+    extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING, {0: metal}, pins)
+    network, = extractor.extract(request).networks
+    names = {node.node_id: node.node_name for node in network.nodes if node.node_kind == RNode.KIND_PIN}
+    assert sorted(names.values()) == ['A', 'B', 'C']
+    wire, = network.elements
+    assert {names[wire.node_a.node_id], names[wire.node_b.node_id]} == {'B', 'C'}
+
+
+@pytest.mark.parametrize('metal,algorithm,upper,resistance', [
+    # One DBU below the tip both ports lie on the same square-counting cross-section.
+    (diamond(3, 3), RExtractorTech.ALGORITHM_SQUARE_COUNTING, 2, 0.0),
+    (kdb.Region(kdb.Box(-3, -3, 3, 3)), RExtractorTech.ALGORITHM_SQUARE_COUNTING, 3, 0.0),
+    (diamond(3, 3), RExtractorTech.ALGORITHM_TESSELATION, 3, 2.0),
+])
+def test_connected_pin_locations_and_resistance(metal: kdb.Region, algorithm: RExtractorTech.Algorithm,
+                                                upper: int, resistance: float):
+    pins = [(0, 0, -3, 'A'), (0, 0, upper, 'B')]
+    extractor, request = request_for_regions(algorithm, {0: metal}, pins)
+    network, = extractor.extract(request).networks
+    saved = RNetwork.FromString(network.SerializeToString())
+    a, b = sorted((n for n in saved.nodes if n.node_kind == RNode.KIND_PIN), key=lambda n: n.node_name)
+    assert [(n.node_name, n.location.point.x, n.location.point.y) for n in (a, b)] == [('A', 0, -3), ('B', 0, upper)]
+    element, = saved.elements
+    assert {element.node_a.node_id, element.node_b.node_id} == {a.node_id, b.node_id}
+    assert element.resistance == pytest.approx(resistance)
+
+
+def test_coincident_pins_keep_their_short_and_sheet_resistance():
+    # The two labels on the left are one electrical node, one square from B.
+    pins = [(0, -3, 0, 'A'), (0, -3, 0, 'C'), (0, 3, 0, 'B')]
+    metal = kdb.Region(kdb.Box(-3, -3, 3, 3))
+    extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING, {0: metal}, pins)
+    network, = extractor.extract(request).networks
+    names = {node.node_id: node.node_name for node in network.nodes if node.node_kind == RNode.KIND_PIN}
+    short, wire = sorted(network.elements, key=lambda e: e.resistance)
+    assert {names[short.node_a.node_id], names[short.node_b.node_id]} == {'A', 'C'}
+    assert short.resistance == 0.0
+    assert 'B' in (names[wire.node_a.node_id], names[wire.node_b.node_id])
+    assert wire.resistance == pytest.approx(1.0)
+
+
+def test_upper_tip_label_outside_top_circuit_is_not_required():
+    pins = [(0, 0, -3, 'A'), (0, 0, 3, 'B')]
+    extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING, {0: diamond(3, 3)}, pins)
+    extractor.pex_context.port_label_keys.remove(pins[1])
+    network, = extractor.extract(request).networks
+    assert [n.node_name for n in network.nodes if n.node_kind == RNode.KIND_PIN] == ['A']
+
+
+def test_tip_pin_inside_excluded_block_names_its_cut():
+    pins = [(0, 0, -3, 'A'), (0, 0, 3, 'B')]
+    exclusions = Exclusions.from_region(kdb.Region(kdb.Box(-4, 1, 4, 4)), ports=True)
+    extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING,
+                                             {0: diamond(3, 3)}, pins, exclusions)
+    extractor.pex_context.top_circuit = kdb.Circuit()
+    network, = extractor.extract(request).networks
+    assert {n.node_name: n.node_kind for n in network.nodes} == {'A': RNode.KIND_PIN, 'B': RNode.KIND_EXCLUSION_PORT}
 
 
 @pytest.mark.parametrize('algorithm', [RExtractorTech.ALGORITHM_SQUARE_COUNTING,

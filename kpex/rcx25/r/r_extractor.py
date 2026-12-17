@@ -84,6 +84,18 @@ def _conducting_elements(network: klp.RNetwork) -> Iterator[Tuple[klp.RElement, 
             yield element, resistance
 
 
+def _sheets_at(index: RegionIndex, sheets: kdb.Region, box: kdb.Box) -> List[kdb.Polygon]:
+    candidates = index.near(sheets, box)
+    if box.is_point():
+        # Polygon.touches can include a sloping edge less than one DBU away. Polygon.inside uses
+        # integer crossings but can miss a vertex where both edges descend (#726). Each hull
+        # and hole vertex occurs once as the start of an edge.
+        point = box.p1
+        return [sheet for sheet in candidates.each()
+                if sheet.inside(point) or any(edge.p1 == point for edge in sheet.each_edge())]
+    return [sheet for sheet in candidates.each() if sheet.touches(box)]
+
+
 def ideal_layer_id(layer_id: int) -> int:
     return layer_id + IDEAL_LAYER_ID_OFFSET
 
@@ -1304,6 +1316,8 @@ class RExtractor:
             # NOTE: in the order of their nodes, as they are named after their index (see find_net_pieces)
             pieces = sorted(self.network_pieces(resistor_network, node_id_ties),
                             key=lambda piece: min(node_order[rn.object_id()] for rn in piece))
+            self._check_pin_connections(result_network.net_name, pieces, regions, vertex_ports, vertex_port_pins,
+                                        node_layer_names, wire_layer_ids)
 
             # NOTE: LVS may join a well to its net other than by the contacts over its taps,
             #       e.g. by a label of the net on the well, so it's a piece of the network that joins nothing else.
@@ -1667,6 +1681,49 @@ class RExtractor:
         return list(pieces.values())
 
     @staticmethod
+    def _check_pin_connections(net_name: NetName,
+                               pieces: List[List[klp.RNode]],
+                               regions: Dict[int, kdb.Region],
+                               vertex_ports: Dict[int, List[kdb.Point]],
+                               vertex_port_pins: Dict[int, List[Tuple[Label, NetName]]],
+                               layer_names: Dict[int, LayerName],
+                               conductor_layers: Set[int]):
+        """Check the pins left after exclusions and top-level label selection on each conducting sheet."""
+        if not vertex_ports:
+            return
+        # KLayout can omit a vertex port at a tip or return only an open branch to it (#726).
+        # The port index identifies the contact even when several pins have the same label.
+        piece_by_port = {(node.layer(), node.port_index()): i
+                         for i, piece in enumerate(pieces) for node in piece
+                         if node.type() == klp.RNodeType.VertexPort}
+        for layer, points in vertex_ports.items():
+            if layer not in conductor_layers or layer not in regions:
+                continue
+            pin_pieces = [piece_by_port.get((layer, i)) for i in range(len(points))]
+            if None not in pin_pieces and len(set(pin_pieces)) <= 1:
+                continue
+
+            # A gap, a point contact or a cut can legitimately separate pins of one LVS net.
+            sheets = regions[layer].merged(True, 0)
+            index = RegionIndex()
+            layer_name = layer_names[layer] or f"layer {layer}"
+            source = f"KLayout's resistance extraction for net '{net_name}' on {layer_name}"
+            first_pin: Dict[kdb.Polygon, Tuple[int, str]] = {}
+            for point, (label, _), piece in zip(points, vertex_port_pins[layer], pin_pieces):
+                candidates = _sheets_at(index, sheets, kdb.Box(point, point))
+                if not candidates:
+                    # A drawn layer can supply labels to several LVS layers. Only the metal at the label counts.
+                    continue
+                pin = f"pin '{label}' at ({point.x}, {point.y}) DBU"
+                if piece is None:
+                    raise RExtractionTechError(f"{source} omitted {pin}")
+                if len(candidates) == 1:  # a shared corner does not uniquely identify a sheet
+                    other_piece, other_pin = first_pin.setdefault(candidates[0], (piece, pin))
+                    if piece != other_piece:
+                        raise RExtractionTechError(f"{source} found no DC path between {other_pin} and {pin} "
+                                                   "on the same conductor")
+
+    @staticmethod
     def point_contact_layer_ids(pieces: List[List[klp.RNode]], regions: Dict[int, kdb.Region],
                                 conductor_layers: Set[int], dbu: float) -> Set[int]:
         """
@@ -1692,7 +1749,7 @@ class RExtractor:
                 for node in piece:
                     if node.layer() == layer:
                         box = node.location().to_itype(dbu)
-                        candidates = [p for p in index.near(sheets, box).each() if p.touches(box)]
+                        candidates = _sheets_at(index, sheets, box)
                         if len(candidates) == 1:
                             owners[candidates[0]].add(component)
 
