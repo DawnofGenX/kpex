@@ -36,6 +36,8 @@ from .validation import CalibrationError
 from ..rcx25.c.capacitance_integrals import fringe_alpha, fringe_capacitance, fringe_normalization
 from kpex_protobuf.kpex.calibration.patterns_pb2 import TRAINING, VALIDATION
 
+MAX_FRINGE_CONDITION_NUMBER: float = 1e8
+
 
 @dataclass(frozen=True, order=True)
 class FringeGeometry:
@@ -137,7 +139,7 @@ def _coefficients(training: Sequence[FringeSectionFit], model: FringeModel) -> T
         raise CalibrationError('Both edge-to-receiver and receiver-to-edge fringe coefficients must be identifiable after subtracting overlap')
     solution, _, rank, singular = np.linalg.lstsq(design / norms, target / scale, rcond=None)
     condition = float(singular[0] / singular[-1]) if singular[-1] > 0 else math.inf
-    if rank != 2 or not math.isfinite(condition) or condition > 1e8:
+    if rank != 2 or not math.isfinite(condition) or condition > MAX_FRINGE_CONDITION_NUMBER:
         raise CalibrationError(f'Edge-to-receiver and receiver-to-edge fringe coefficients are not identifiable (condition {condition:g})')
     coefficients = solution * scale / norms
     if not np.isfinite(coefficients).all():

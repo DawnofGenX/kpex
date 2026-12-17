@@ -28,12 +28,14 @@ from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from math import isclose, isfinite
 from pathlib import Path
+from sys import float_info
 from typing import Callable, Mapping, Optional, Sequence, Set, Tuple, Union
 
 from google.protobuf.message import Message
 
 from ..common.artifacts import artifact_path, read_message, sha256_file, verify_artifacts
 from .fit_evidence import read_verified_qualification, validation_coordinates
+from .fringe_fit import MAX_FRINGE_CONDITION_NUMBER
 from .fringe_report import build_fringe_fit
 from .sidewall_report import build_sidewall_fit, validation_gaps
 from .overlap_dependency import checked_overlap_input
@@ -42,7 +44,10 @@ from .rectangle_report import RectangleFitFamily, RectangleReport, build_rectang
 from .validation import CalibrationError, validate_number
 from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationCollection
 from kpex_protobuf.kpex.calibration.fit_pb2 import CalibrationFitInput
-from kpex_protobuf.kpex.calibration.fringe_fit_pb2 import CalibrationFringeFitReport
+from kpex_protobuf.kpex.calibration.fringe_fit_pb2 import (
+    CalibrationFringeFitReport, CalibrationFringeFitResult, CalibrationFringeSensitivityLevel,
+)
+from kpex_protobuf.kpex.calibration.patterns_pb2 import TRAINING
 from kpex_protobuf.kpex.calibration.sidewall_fit_pb2 import CalibrationSidewallFitReport
 from kpex_protobuf.kpex.calibration.overlap_fit_pb2 import CalibrationOverlapFitReport
 from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationQualificationStatus
@@ -232,12 +237,73 @@ def _align_rectangle_parameters(saved: RectangleReport, fit: RectangleReport, ca
                                  scale=edge_scale)
 
 
+def _align_sensitive_fringe(saved: CalibrationFringeFitReport, fit: CalibrationFringeFitReport):
+    """Check a sensitive pair in the training equations before aligning either coefficient."""
+    result = fit.fit
+    # A relative perturbation of one binary64 epsilon can be amplified by
+    # the condition number of the column-normalized design. Use the local
+    # condition only, and keep the ordinary comparison for stable fits.
+    limit = result.condition_number * float_info.epsilon
+    if result.status != result.ACCEPTED or limit <= _FIT_ROUNDOFF_RELATIVE_TOLERANCE:
+        return
+    # The reciprocal is the smallest singular value relative to the largest.
+    # A last-bit change in that ratio can move the condition itself appreciably.
+    condition = saved.fit.condition_number
+    if (1 <= condition <= MAX_FRINGE_CONDITION_NUMBER
+            and abs(1 / condition - 1 / result.condition_number) <= float_info.epsilon):
+        result.condition_number = condition
+
+    def align_pair(local: Union[CalibrationFringeFitResult, CalibrationFringeSensitivityLevel],
+                   recorded: Union[CalibrationFringeFitResult, CalibrationFringeSensitivityLevel]):
+        forward = local.edge_to_receiver_coefficient_f_per_um
+        reverse = local.receiver_to_edge_coefficient_f_per_um
+        other_forward = recorded.edge_to_receiver_coefficient_f_per_um
+        other_reverse = recorded.receiver_to_edge_coefficient_f_per_um
+        if not (isclose(forward, other_forward, rel_tol=limit) and isclose(reverse, other_reverse, rel_tol=limit)):
+            return
+        if not ((other_forward < forward and other_reverse > reverse)
+                or (other_forward > forward and other_reverse < reverse)):
+            return
+        # Near-parallel columns can hide opposite changes, but a change in
+        # just one coefficient is visible. Project the difference before
+        # rounding the sums. Exclude the fixed overlap and end correction.
+        max_change_f = 0.0
+        for section in result.cross_sections:
+            a, b = section.edge_to_receiver_weight, section.receiver_to_edge_weight
+            change = abs(a * (other_forward - forward) + b * (other_reverse - reverse))
+            # Four ULPs in the integral (#813) correspond to at most four
+            # epsilons relative in the positive sum. Holdouts need not
+            # cancel, but must still agree within ordinary replay precision.
+            tolerance = 4 * float_info.epsilon if section.role == TRAINING else _FIT_ROUNDOFF_RELATIVE_TOLERANCE
+            if change > tolerance * (a * forward + b * reverse):
+                return
+            max_change_f = max(max_change_f, change * section.evaluation_length_um)
+        # Even the largest shift must fit inside the remaining residual
+        # budget, including the validation samples of each refinement refit.
+        worst_f = max(abs(sample.residual_f) for sample in local.validation_samples)
+        if isinstance(local, CalibrationFringeFitResult):
+            worst_f = max(worst_f, max(abs(sample.residual_f) for sample in local.training_samples),
+                          max(abs(section.distributed_coupling_error_f) for section in local.cross_sections))
+        else:
+            worst_f = max(worst_f, local.max_abs_training_residual_f)
+        if max_change_f > fit.residual_budget_f - worst_f:
+            return
+        local.edge_to_receiver_coefficient_f_per_um = other_forward
+        local.receiver_to_edge_coefficient_f_per_um = other_reverse
+
+    align_pair(result, saved.fit)
+    for observed, supplied in zip(fit.refinement_sensitivity, saved.refinement_sensitivity):
+        for level, saved_level in zip(observed.levels, supplied.levels):
+            align_pair(level, saved_level)
+
+
 def _align_length_parameters(saved: Union[CalibrationSidewallFitReport, CalibrationFringeFitReport],
                              fit: Union[CalibrationSidewallFitReport, CalibrationFringeFitReport], cap_scale_f: float):
     if isinstance(fit, CalibrationSidewallFitReport):
         parameters = ('coefficient_f', 'separation_offset_um')
         sections, saved_sections = fit.fit.gaps, saved.fit.gaps
     elif isinstance(fit, CalibrationFringeFitReport):
+        _align_sensitive_fringe(saved, fit)
         parameters = ('edge_to_receiver_coefficient_f_per_um', 'receiver_to_edge_coefficient_f_per_um')
         sections, saved_sections = fit.fit.cross_sections, saved.fit.cross_sections
         # The arctangent integral can round differently across platforms.

@@ -26,7 +26,7 @@
 
 import math
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Optional, Sequence, Tuple
 
 from google.protobuf.json_format import MessageToDict
 import pytest
@@ -61,7 +61,11 @@ def reference_coupling(width: float, receiver_width: float, offset: float, lengt
     return (40e-18 * edge_to_receiver + 70e-18 * receiver_to_edge + overlap_af * 1e-18 * overlap) * length + (width + receiver_width) * 1e-18
 
 
+CrossSection = Tuple[float, float, float]
+
+
 def fringe_patterns(*, symmetric: bool = False, scaled: bool = True, grid_um: str = '0.001',
+                    cross_sections: Optional[Sequence[CrossSection]] = None,
                     lower: Tuple[str, str] = ('routing1', 'M1'),
                     upper: Tuple[str, str] = ('routing2', 'M2')) -> PatternSetSpecification:
     specification = PatternSetSpecification(schema_version=1, grid_um=grid_um,
@@ -73,9 +77,10 @@ def fringe_patterns(*, symmetric: bool = False, scaled: bool = True, grid_um: st
     overlap = specification.fixed_inputs.add(id='overlap').overlap
     overlap.top.canonical_layer, overlap.top.process_profile = upper
     overlap.bottom.canonical_layer, overlap.bottom.process_profile = lower
-    cross_sections = [(1, 2, 0.2), (3, 1, 0.5), (2, 1, -0.5), (1.5, 2.5, 0.8)]
     if symmetric:
         cross_sections = [(1, 1, offset) for offset in (0.2, 0.5, -0.5, 0.8)]
+    elif cross_sections is None:
+        cross_sections = [(1, 2, 0.2), (3, 1, 0.5), (2, 1, -0.5), (1.5, 2.5, 0.8)]
     for index, (width, receiver_width, offset) in enumerate(cross_sections):
         for length in (2, 4, 6, 8):
             pattern = specification.patterns.add(id=f'section{index}_length{length}', width_um=str(width),
@@ -91,9 +96,11 @@ def fringe_study(root: Path, tech: TechInfo, monkeypatch: pytest.MonkeyPatch, *,
           variant_error: Optional[str] = None, negative_joint_prediction: bool = False,
           ba_slope_offset_f_per_um: float = 0, held_out_length_error_f: float = 0.0,
           lower: Tuple[str, str] = ('routing1', 'M1'), upper: Tuple[str, str] = ('routing2', 'M2'),
-          grid_um: str = '0.001', substrate: str = 'substrate', overlap_af: float = 3.0
+          grid_um: str = '0.001', substrate: str = 'substrate', overlap_af: float = 3.0,
+          cross_sections: Optional[Sequence[CrossSection]] = None
           ) -> Tuple[CalibrationQualificationStudy, Path]:
-    specification = fringe_patterns(symmetric=symmetric, grid_um=grid_um, lower=lower, upper=upper)
+    specification = fringe_patterns(symmetric=symmetric, grid_um=grid_um, lower=lower, upper=upper,
+                                    cross_sections=cross_sections)
     if negative_joint_prediction:
         for pattern in specification.patterns:
             if pattern.directional_fringe.lateral_offset_um == '0.8' and pattern.role == VALIDATION:
@@ -124,11 +131,12 @@ def fringe_study(root: Path, tech: TechInfo, monkeypatch: pytest.MonkeyPatch, *,
 
 
 def nominal_fringe_evidence(root: Path, *, held_out_length_error_f: float = 0.0,
-                           overlap_af: float = 147.57) -> Tuple[Path, Path]:
+                           overlap_af: float = 147.57,
+                           cross_sections: Optional[Sequence[CrossSection]] = None) -> Tuple[Path, Path]:
     """Prepare and qualify both ordered nominal met1/met2 terms with synthetic matrices."""
     tech = TechInfo.from_catalog(PDK.SKY130A.config.tech_catalog_path, None, scenario_id='nominal')
     with pytest.MonkeyPatch.context() as monkeypatch:
         study, path = fringe_study(root, tech, monkeypatch, lower=('met1', 'met1'), upper=('met2', 'met2'),
                                    grid_um='0.0001', substrate='subs', overlap_af=overlap_af,
-                                   held_out_length_error_f=held_out_length_error_f)
+                                   held_out_length_error_f=held_out_length_error_f, cross_sections=cross_sections)
     return qualify_two_wire_study(root, study, path, 'subs')
