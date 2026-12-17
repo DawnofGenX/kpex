@@ -46,10 +46,10 @@ import sys
 from typing import *
 
 if TYPE_CHECKING:
-    from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
+    from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ExtractionConnectivity
     from kpex_protobuf.kpex.layout.extraction_geometry_pb2 import ExtractionGeometry
     from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
-    from kpex_protobuf.kpex.result.pex_result_pb2 import ExtractionInputs, PEXResult, RCX25ExtractionSettings
+    from kpex_protobuf.kpex.result.pex_result_pb2 import ExtractionInputProvenance, PEXResult, RCX25ExtractionSettings
     from .fastercap.pex25d_exporter import FasterCapDeck
     from .pex25d.accounting import SceneCapacitanceMap
 
@@ -165,8 +165,8 @@ from .rcx25.netlist_checks import (
     undriven_nets_warning,
 )
 from .rcx25.extraction_result import (
-    exclusion_marker_mode_setting, extraction_inputs, mode_setting, network_net_names, port_label_policy_setting,
-    rcx25_extraction_settings, rcx25_pex_result, rcx25_result_summary,
+    exclusion_marker_mode_setting, extraction_input_provenance, mode_setting, network_net_names,
+    port_label_policy_setting, rcx25_extraction_settings, rcx25_pex_result, rcx25_result_summary,
 )
 from .rcx25.netlist_expander import RCX25NetlistExpander
 from .rcx25.pex_mode import PEXMode
@@ -1152,10 +1152,11 @@ class KpexCLI:
 
         if args.command == 'extract' and args.run_2_5D and args.saved_result is None and not found_errors:
             try:
-                args.rcx25_inputs = extraction_inputs(technology=args.tech_info.selection.to_proto(),
-                                                      layout_path=args.gds_path or None,
-                                                      lvs_database_path=args.lvsdb_path or None,
-                                                      schematic_path=args.schematic_path or None)
+                args.rcx25_inputs = extraction_input_provenance(
+                    technology=args.tech_info.selection.to_proto(),
+                    layout_path=args.gds_path or None,
+                    lvs_database_path=args.lvsdb_path or None,
+                    schematic_path=args.schematic_path or None)
             except OSError as exc:
                 error(f"Cannot fingerprint extraction input: {exc}")
                 found_errors = True
@@ -1959,7 +1960,7 @@ class KpexCLI:
     def save_connectivity_snapshot(self,
                                    args: argparse.Namespace,
                                    pex_context: KLayoutExtractionContext
-                                   ) -> Tuple[ConnectivitySnapshot, ArtifactReference]:
+                                   ) -> Tuple[ExtractionConnectivity, ArtifactReference]:
         """
         Saves the circuit of the extraction, which its result refers to (see save_kpex_2_5d_result)
 
@@ -1982,7 +1983,7 @@ class KpexCLI:
     def save_extraction_geometry(self,
                                  args: argparse.Namespace,
                                  pex_context: KLayoutExtractionContext,
-                                 snapshot: ConnectivitySnapshot,
+                                 snapshot: ExtractionConnectivity,
                                  snapshot_sha256: str) -> ExtractionGeometry:
         """
         Saves the shapes of the circuit of the extraction, which its result refers to (see save_kpex_2_5d_result)
@@ -2402,7 +2403,7 @@ class KpexCLI:
         return str(cls.run_directory(args) / f"{args.effective_cell_name}.lvsdb.gz")
 
     @staticmethod
-    def verify_rcx25_inputs(args: argparse.Namespace, inputs: ExtractionInputs, artifact_dir: Path):
+    def verify_rcx25_inputs(args: argparse.Namespace, inputs: ExtractionInputProvenance, artifact_dir: Path):
         """Check the files used in this run again before publishing its result or replayed netlists."""
         for path, fingerprint in ((args.gds_path, inputs.layout), (args.schematic_path, inputs.schematic),
                                   (args.lvsdb_path, inputs.lvs_database_input)):

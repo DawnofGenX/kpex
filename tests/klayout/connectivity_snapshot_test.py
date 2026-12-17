@@ -46,7 +46,7 @@ from kpex.klayout.netlist_printer import NetlistHeader, NetlistPrinter, Unmapped
 from kpex.netlist.spice_reader import SpiceReader
 from kpex.pdk_config import PDK
 from kpex.tech_info import TechInfo
-from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot, DeviceClass
+from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ExtractionConnectivity, DeviceClass
 from tests.common.lvsdb_fixtures import lvsdb_fixture_path
 from tests.common.pdk_test_config import PDKName, PDKTestConfig
 

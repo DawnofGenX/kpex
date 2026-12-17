@@ -55,7 +55,7 @@ from kpex.pdk_config import PDK
 from kpex.rcx25.extractor import RCX25Extractor
 from kpex.rcx25.pex_mode import PEXMode
 from kpex.tech_info import TechInfo
-from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
+from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ExtractionConnectivity
 from kpex_protobuf.kpex.geometry.planar_shapes_pb2 import Polygon2D
 from kpex_protobuf.kpex.layout.extraction_geometry_pb2 import ExtractionGeometry
 from tests.common.connectivity_snapshot_test import snapshot as mosfet_snapshot
@@ -83,7 +83,7 @@ def prepared(pdk: PDKName, design: Tuple[str, ...], blackbox: bool,
                                                        tech=tech_info(pdk), blackbox_devices=blackbox)
 
 
-def exported(context: KLayoutExtractionContext) -> Tuple[ConnectivitySnapshot, str, ExtractionGeometry]:
+def exported(context: KLayoutExtractionContext) -> Tuple[ExtractionConnectivity, str, ExtractionGeometry]:
     """
     :return: the snapshot of the context, the digest of its bytes, and the geometry of the context
     """

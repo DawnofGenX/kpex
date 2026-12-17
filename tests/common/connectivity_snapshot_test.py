@@ -36,19 +36,19 @@ from kpex.common.artifacts import ArtifactError, ProtobufEncoding
 from kpex.common.connectivity_snapshot import (
     CONNECTIVITY_SNAPSHOT_SCHEMA_VERSION, read_connectivity_snapshot, write_connectivity_snapshot,
 )
-from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import Circuit, ConnectivitySnapshot, DeviceClass
+from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import Circuit, ExtractionConnectivity, DeviceClass
 
 pytestmark = allure.parent_suite('Unit Tests')
 
 REPO_DIR = Path(__file__).resolve().parents[2]
 
 
-def snapshot() -> ConnectivitySnapshot:
+def snapshot() -> ExtractionConnectivity:
     """
     A circuit TOP with a MOSFET on the nets S, G, D and B, which is the substrate, and an instance of SUB.
     Each ID is the smallest valid one, 1, or the next.
     """
-    result = ConnectivitySnapshot(schema_version=CONNECTIVITY_SNAPSHOT_SCHEMA_VERSION, kpex_version='0.0.0',
+    result = ExtractionConnectivity(schema_version=CONNECTIVITY_SNAPSHOT_SCHEMA_VERSION, kpex_version='0.0.0',
                                   top_circuit_id=1, substrate_net_id=4)
     mos = result.device_classes.add(id=1, name='nfet', type=DeviceClass.MOSFET_4,
                                     terminal_names=['S', 'G', 'D', 'B'])
@@ -67,15 +67,15 @@ def snapshot() -> ConnectivitySnapshot:
     return result
 
 
-def top(changed: ConnectivitySnapshot) -> Circuit:
+def top(changed: ExtractionConnectivity) -> Circuit:
     return changed.circuits[0]
 
 
-def device(changed: ConnectivitySnapshot) -> Circuit.Device:
+def device(changed: ExtractionConnectivity) -> Circuit.Device:
     return changed.circuits[0].devices[0]
 
 
-def written(tmp_path: Path, changed: ConnectivitySnapshot) -> Path:
+def written(tmp_path: Path, changed: ExtractionConnectivity) -> Path:
     """
     :return: the path of the snapshot written to tmp_path, in binary protobuf
     """
@@ -89,11 +89,11 @@ def test_snapshot_reads_back_unchanged(tmp_path: Path, encoding: ProtobufEncodin
     assert read_connectivity_snapshot(tmp_path / reference.path, sha256=reference.sha256) == snapshot()
 
 
-def clear_substrate(changed: ConnectivitySnapshot):
+def clear_substrate(changed: ExtractionConnectivity):
     changed.ClearField('substrate_net_id')
 
 
-def instantiate(changed: ConnectivitySnapshot, parent: int, child: int):
+def instantiate(changed: ExtractionConnectivity, parent: int, child: int):
     port_count = len(changed.circuits[child - 1].ports)
     changed.circuits[parent - 1].subcircuit_instances.add(id=9, name='I9', circuit_id=child,
                                                           port_net_ids=[0] * port_count)
@@ -153,7 +153,7 @@ def instantiate(changed: ConnectivitySnapshot, parent: int, child: int):
     (lambda s: setattr(s, 'new_substrate_net_name', 'b'),
      "the new substrate net 'b' is a net of the top circuit, refer to it by substrate_net_id"),
 ])
-def test_invalid_snapshot_is_rejected(tmp_path: Path, change: Callable[[ConnectivitySnapshot], None], message: str):
+def test_invalid_snapshot_is_rejected(tmp_path: Path, change: Callable[[ExtractionConnectivity], None], message: str):
     changed = snapshot()
     change(changed)
     path = tmp_path / 'connectivity.pb'
@@ -185,7 +185,7 @@ def test_invalid_snapshot_is_rejected(tmp_path: Path, change: Callable[[Connecti
                setattr(top(s).subcircuit_instances[0], 'circuit_id', 2 ** 64 - 1)),
 ], ids=['terminal', 'port', 'subcircuit-port', 'added-terminal', 'new-substrate', 'case-in-other-circuit',
         'instantiated-twice', 'largest-ids'])
-def test_valid_snapshot_is_accepted(tmp_path: Path, change: Callable[[ConnectivitySnapshot], None]):
+def test_valid_snapshot_is_accepted(tmp_path: Path, change: Callable[[ExtractionConnectivity], None]):
     changed = snapshot()
     change(changed)
     assert read_connectivity_snapshot(written(tmp_path, changed)) == changed

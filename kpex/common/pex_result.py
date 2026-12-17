@@ -36,7 +36,7 @@ from typing import Collection, Dict, Final, Iterable, List, Optional, Set, TYPE_
 from .artifacts import ArtifactError, ProtobufEncoding, is_sha256_digest, read_message, verify_artifacts, write_message
 
 if TYPE_CHECKING:
-    from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
+    from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ExtractionConnectivity
     from kpex_protobuf.kpex.r.r_network_pb2 import RNetwork
     from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
     from kpex_protobuf.kpex.result.pex_result_pb2 import (
@@ -285,7 +285,7 @@ def _validate_analytical_capacitances(capacitances: AnalyticalCapacitanceResult,
                              f"{capacitance.capacitance} F, not a finite value ≥ 0")
 
 
-def stale_result_problems(result: PEXResult, snapshot: ConnectivitySnapshot) -> List[str]:
+def stale_result_problems(result: PEXResult, snapshot: ExtractionConnectivity) -> List[str]:
     """Compare a validated 2.5D result with its validated connectivity snapshot before netlist assembly.
 
     Net and device IDs are local to each circuit. Only the top circuit can satisfy a result reference.

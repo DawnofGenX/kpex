@@ -43,7 +43,7 @@ from ..version import __version__
 
 import kpex_protobuf.kpex.r.r_network_pb2 as r_network_pb2
 from kpex_protobuf.kpex.result.pex_result_pb2 import (
-    ExclusionOutcome, ExtractionInputs, NodeReference, PEXResult, RCX25ExtractionSettings, RExtractionResult,
+    ExclusionOutcome, ExtractionInputProvenance, NodeReference, PEXResult, RCX25ExtractionSettings, RExtractionResult,
 )
 
 if TYPE_CHECKING:
@@ -142,18 +142,18 @@ def exclusion_outcome(exclusions: Optional[Exclusions]) -> ExclusionOutcome:
                                             if exclusions.is_only_named_by_cut_cells(net_name)))
 
 
-def extraction_inputs(*,
-                      technology: TechnologySelectionRecord,
-                      lvs_database_path: Optional[str] = None,
-                      layout_path: Optional[str] = None,
-                      schematic_path: Optional[str] = None) -> ExtractionInputs:
+def extraction_input_provenance(*,
+                                technology: TechnologySelectionRecord,
+                                lvs_database_path: Optional[str] = None,
+                                layout_path: Optional[str] = None,
+                                schematic_path: Optional[str] = None) -> ExtractionInputProvenance:
     """
     Fingerprint the supplied inputs before they are read. When LVS runs, the caller adds
     the generated database to these inputs after LVS finishes and before reading it.
     """
     from ..klayout.lvs_cache import file_fingerprint
 
-    inputs = ExtractionInputs(technology=technology)
+    inputs = ExtractionInputProvenance(technology=technology)
     if lvs_database_path is not None:
         inputs.lvs_database_input.CopyFrom(file_fingerprint(lvs_database_path))
     if layout_path is not None:
@@ -183,7 +183,7 @@ def rcx25_pex_result(*,
                      settings: RCX25ExtractionSettings,
                      exclusions: Optional[Exclusions],
                      database_unit_um: float,
-                     inputs: ExtractionInputs) -> PEXResult:
+                     inputs: ExtractionInputProvenance) -> PEXResult:
     """
     :param r_result: the resistor networks, empty without resistances (C and CC modes)
     :param capacitances: on the nodes of the netlist (in fF), before small ones are merged
