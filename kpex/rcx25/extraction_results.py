@@ -35,7 +35,7 @@ from ._summary import (
     parallel_resistance, summarize_networks,
 )
 from .capacitance_distributor import CapacitanceDistributor, NodePair
-from .c.capacitance_integrals import EdgeCapacitanceProfile
+from .c.capacitance_integrals import EdgeCapacitanceProfile, _clipped_overlap_capacitance
 from .exclusion import Exclusions, Interval, edge_part
 from ..types import CellName, LayerName, NetName
 
@@ -236,7 +236,7 @@ class CellExtractionResults:
             cap.cap_value = 0.0
             return []
 
-        capacitance_per_area = cap.cap_value / cap.area.area()
+        original_area = cap.area.area()
         kept_area = cap.area - exclusions.excluded_area(cap.area, key.layer_top, key.layer_bot)
 
         parts: List[OverlapCap] = []
@@ -244,9 +244,10 @@ class CellExtractionResults:
         for top_area, part_top in top_areas:
             for area, part_bot in exclusions.area_parts(top_area, key.net_bot, key.layer_bot):
                 if self.are_apart(key.net_top, part_top, key.layer_top, key.net_bot, part_bot, key.layer_bot):
+                    value = _clipped_overlap_capacitance(cap.cap_value, original_area, area.area())
                     parts.append(replace(cap,
                                          key=replace(key, net_top=part_top, net_bot=part_bot),
-                                         cap_value=capacitance_per_area * area.area(),
+                                         cap_value=value,
                                          area=area))
         cap.cap_value = sum(part.cap_value for part in parts)  # NOTE: also for the report, which has the capacitance
         return parts

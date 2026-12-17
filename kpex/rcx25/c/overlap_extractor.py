@@ -25,11 +25,9 @@
 
 import klayout.db as kdb
 
-from kpex.log import (
-    info,
-)
 from kpex.tech_info import TechInfo
 
+from kpex.rcx25.c.capacitance_integrals import _overlap_capacitance
 from kpex.rcx25.c.device_capacitor_plates import DeviceCapacitorPlates
 from kpex.rcx25.types import PolygonNeighborhood
 from kpex.rcx25.extraction_results import *
@@ -157,11 +155,7 @@ class OverlapExtractor:
 
                     overlap_area = top_region.__and__(bottom_region) - shielded_region
 
-                    overlap_area_um2 = overlap_area.area() * self.dbu ** 2
-                    cap_femto = overlap_area_um2 * overlap_cap_spec.capacitance / 1000.0
-                    # info(f"(Overlap): {top_layer_name}({net_top})-{bot_layer_name}({net_bot}): "
-                    #     f"cap: {round(cap_femto, 2)} fF, "
-                    #     f"area: {overlap_area_um2} µm^2")
+                    cap_femto = _overlap_capacitance(overlap_area.area(), self.dbu, overlap_cap_spec.capacitance)
 
                     # NOTE: the model of a device has the capacitance between its plates,
                     #       but the plate above still shields the one below from the layers further above
