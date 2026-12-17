@@ -40,6 +40,7 @@ from enum import StrEnum
 import json
 import logging
 import os
+import tempfile
 from typing import *
 
 from .common.path_validation import write_destination
@@ -225,12 +226,15 @@ class RunResult:
         text = json.dumps(self.to_json(), indent=2, ensure_ascii=False) + '\n'
         all_written = True
         for path in self.paths():
-            temporary_path = f"{path}.tmp"
             try:
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                with open(temporary_path, 'w', encoding='utf-8') as f:
+                directory = os.path.dirname(path)
+                os.makedirs(directory, exist_ok=True)
+                # Close before replacing on Windows. The context removes the file if the write or replace fails.
+                with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=directory,
+                                                 prefix='.kpex-', suffix='.tmp', delete_on_close=False) as f:
                     f.write(text)
-                os.replace(temporary_path, path)
+                    f.close()
+                    os.replace(f.name, path)
             except OSError as e:
                 all_written = False
                 if path not in self._failed_paths:

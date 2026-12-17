@@ -954,6 +954,34 @@ def test_out_result_of_arguments_that_name_no_run_directory(tmp_path, out_dir: s
 
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File")
+def test_result_writes_leave_every_reported_spice_netlist_readable(tmp_path: Path):
+    # The last metadata write used to rename the requested netlist over run.json (#810).
+    result_path = tmp_path / 'run.json'
+    netlist_path = tmp_path / 'run.json.tmp'
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, tmp_path / 'out', '--out-result', str(result_path),
+                                     '--out-netlist', str(netlist_path))
+    assert code == 0, output
+    result = json.loads(result_path.read_text(encoding='utf-8'))
+    netlists = [item for item in result['files'] if item['kind'] in ('netlist', 'out_netlist')]
+    assert [(item['kind'], item['format']) for item in netlists] == [('netlist', 'spice'), ('out_netlist', 'spice')]
+    assert netlists[-1]['path'] == str(netlist_path)
+    for item in netlists:
+        assert spice_netlist_ports(item['path']) == item['ports'] == ['D', 'G', 'S', 'sky130_gnd']
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('option', ['--out-netlist', '--out_spice'])
+def test_netlist_cannot_replace_default_result_file(tmp_path: Path, option: str):
+    destination = tmp_path / 'nfet_li1__nfet_li1' / RESULT_FILE_NAME
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, tmp_path, option, str(destination))
+    assert code == 1, output
+    assert f'{option} {destination} would overwrite the result file {destination}' in ' '.join(output.split())
+    assert not (destination.parent / 'nfet_li1_k25d_pex_netlist.spice').exists()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
 def test_outputs_that_alias_each_other_are_a_usage_error(tmp_path):
     # NOTE: --out-result is written first, and then at each stage, over the netlist
     out_result_path = tmp_path / 'run.json'

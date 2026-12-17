@@ -869,7 +869,8 @@ class KpexCLI:
                          "as the LVS database has flattened its labels")
         # NOTE: before the first write, to --out-result, also of a run that fails (see main);
         #       the files of the run are checked once validate_args knows them (#804)
-        problems = output_alias_problems(KpexCLI.output_files(args), KpexCLI.input_files(args))
+        outputs = KpexCLI.out_result_file(args) + KpexCLI.other_output_files(args)
+        problems = output_alias_problems(outputs, KpexCLI.input_files(args))
         standard_output = KpexCLI.standard_output_options(args)
         if len(standard_output) > 1:
             problems.append(f"{' and '.join(standard_output)} would both write to standard output")
@@ -1268,8 +1269,13 @@ class KpexCLI:
         result_files = KpexCLI.result_files(args, needs_lvs) if hasattr(args, 'output_dir_path') else None
         if result_files is not None:
             # NOTE: decides whether a run that fails writes it (see identify_run), also if main wrote it before
-            args.out_result_checked = not output_alias_problems(KpexCLI.out_result_file(args), result_files)
-            for problem in output_alias_problems(KpexCLI.output_files(args), result_files):
+            problems = output_alias_problems(KpexCLI.out_result_file(args), result_files)
+            args.out_result_checked = not problems
+            # Only --out-result may name the run's own copy, which is written again after the netlists (#810).
+            metadata = KpexCLI.run_directory(args) / RESULT_FILE_NAME
+            problems.extend(output_alias_problems(KpexCLI.other_output_files(args),
+                                                  [*result_files, (f'the result file {metadata} of the run', metadata)]))
+            for problem in problems:
                 error(problem)
                 found_errors = True
             if getattr(args, 'from_result_path', None) is None:
@@ -1989,12 +1995,11 @@ class KpexCLI:
         return [] if path is None else [(f'--out-result {path}', write_destination(path))]
 
     @staticmethod
-    def output_files(args: argparse.Namespace) -> List[Tuple[str, Path]]:
+    def other_output_files(args: argparse.Namespace) -> List[Tuple[str, Path]]:
         """
-        :return: the files that options name for the run to write, each described, but standard output
-                 (see standard_output_options)
+        :return: the netlists and PEX25D artifacts named by options, excluding standard output
         """
-        files = KpexCLI.out_result_file(args)
+        files = []
         # NOTE: --out_spice is the former name of --out-netlist, which validate_args sets to it
         #       (and rejects both, before the netlists are written)
         spice_path = getattr(args, 'output_spice_path', None)

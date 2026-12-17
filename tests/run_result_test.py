@@ -30,6 +30,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 import json
+from pathlib import Path
 from typing import *
 
 import allure
@@ -38,6 +39,28 @@ import pytest
 from kpex.log import error, warning
 from kpex.pex25d.diagnostics import ExitCode
 from kpex.run_result import RESULT_FILE_NAME, RunResult, Stage
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+def test_result_write_preserves_existing_hard_link(tmp_path: Path):
+    # Even the first write could truncate an input linked to the former temporary name (#810).
+    original = tmp_path / 'input'
+    original.write_bytes(b'keep')
+    link = tmp_path / f'{RESULT_FILE_NAME}.tmp'
+    link.hardlink_to(original)
+    assert RunResult(run_dir=str(tmp_path)).write()
+    assert original.read_bytes() == b'keep'
+    assert link.samefile(original)
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+def test_failed_result_replacement_leaves_no_temporary_file(tmp_path: Path):
+    destination = tmp_path / RESULT_FILE_NAME
+    destination.mkdir()
+    assert not RunResult(run_dir=str(tmp_path)).write()
+    assert list(tmp_path.iterdir()) == [destination]
 
 
 @allure.parent_suite("Unit Tests")
