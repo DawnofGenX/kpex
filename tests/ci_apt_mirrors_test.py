@@ -40,6 +40,8 @@ SCRIPT = Path(__file__).resolve().parents[1] / ".github/actions/setup-apt/config
 configure_apt = runpy.run_path(str(SCRIPT))["configure_apt"]
 MIRROR_URI = "mirror+file:/etc/apt/apt-mirrors.txt"
 PRIMARY = "https://archive.ubuntu.com/ubuntu/\tpriority:1\n"
+RUNNER_FEED = "https://packages.microsoft.com/ubuntu/24.04/prod"
+ELMER_PPA = "https://ppa.launchpadcontent.net/elmer-csc-ubuntu/elmer-csc-ppa/ubuntu/"
 
 
 @pytest.fixture
@@ -94,6 +96,51 @@ def test_legacy_sources_are_supported(apt_dir: Path, source_name: str):
     (apt_dir / source_name).write_text(f"deb {MIRROR_URI} noble main\n", encoding="utf-8")
     configure_apt(apt_dir)
     assert "princeton.edu" in (apt_dir / "apt-mirrors.txt").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("source_name", ["sources.list", "sources.list.d/runner.list"])
+def test_disable_only_unused_runner_feed_in_legacy_sources(apt_dir: Path, source_name: str):
+    source = apt_dir / source_name
+    feed = f"deb [arch=amd64 signed-by=/usr/share/keyrings/runner.gpg] {RUNNER_FEED} noble main\n"
+    other = (f"# {feed}"
+             f"deb [signed-by=/etc/apt/keyrings/elmer.gpg] {ELMER_PPA} noble main # {RUNNER_FEED}\n"
+             "deb https://packages.microsoft.com/repos/code stable main\n"
+             "deb https://packages.microsoft.com.example.org/ubuntu/24.04/prod noble main\n")
+    src = "  deb-src http://packages.microsoft.com/ubuntu/26.04/prod/ resolute main"
+    source.write_text(feed + other + src, encoding="utf-8")
+    for _ in range(2):
+        configure_apt(apt_dir)
+        assert source.read_text(encoding="utf-8") == f"# {feed}{other}# {src}"
+
+
+@pytest.mark.parametrize("enabled", ["", "Enabled: yes\n"])
+def test_disable_only_unused_runner_stanza(apt_dir: Path, enabled: str):
+    source = apt_dir / "sources.list.d/runner.sources"
+    feed = (f"Types: deb\nURIs: {RUNNER_FEED}\nSuites: noble\nComponents: main\n"
+            "Signed-By: /usr/share/keyrings/runner.gpg\n")
+    disabled = f"Enabled: no\n{feed}"
+    other = (f"Types: deb\nURIs: {ELMER_PPA}\nSuites: noble\nComponents: main\n"
+             f"X-Documentation: {RUNNER_FEED}\nSigned-By: /etc/apt/keyrings/elmer.gpg\n")
+    # A leading blank line must not separate the added Enabled field from its stanza.
+    source.write_text("\n" + enabled + feed + "\n" + other + "\n" + disabled, encoding="utf-8")
+    for _ in range(2):
+        configure_apt(apt_dir)
+        assert source.read_text(encoding="utf-8") == "\n" + disabled + "\n" + other + "\n" + disabled
+
+
+def test_remove_unused_uris_without_splitting_deb822_stanza(apt_dir: Path):
+    # Leaving a blank continuation line would detach the suites and key from the URIs.
+    source = apt_dir / "sources.list.d/mixed.sources"
+    archive = "https://security.ubuntu.com/ubuntu/"
+    fields = (f"# {RUNNER_FEED}\nSuites: noble\nComponents: main\n"
+              "Signed-By:\n -----BEGIN PGP PUBLIC KEY BLOCK-----\n .\n key-data\n")
+    source.write_text(f"Types: deb\nURIs: {RUNNER_FEED} {archive}\n {RUNNER_FEED}/\n {ELMER_PPA}\n" + fields,
+                      encoding="utf-8")
+    configure_apt(apt_dir)
+    assert source.read_text(encoding="utf-8") == f"Types: deb\nURIs: {MIRROR_URI}\n {ELMER_PPA}\n" + fields
+    mirrors = (apt_dir / "apt-mirrors.txt").read_text(encoding="utf-8")
+    assert archive in mirrors
+    assert "packages.microsoft.com" not in mirrors
 
 
 @pytest.mark.parametrize("contents", ["", "# URIs: " + MIRROR_URI + "\n"])
@@ -171,8 +218,7 @@ def test_multiple_uris_continuations_and_mixed_repositories(apt_dir: Path):
     source = apt_dir / "sources.list.d/ubuntu.sources"
     direct = "http://us-west-2.ec2.archive.ubuntu.com/ubuntu/"
     security = "https://security.ubuntu.com/ubuntu/"
-    third_party = "https://ppa.launchpadcontent.net/elmer-csc-ubuntu/elmer-csc-ppa/ubuntu/"
-    active = (f"Types: deb\nURIs: {direct}\n {security} {third_party}\n"
+    active = (f"Types: deb\nURIs: {direct}\n {security} {ELMER_PPA}\n"
               f"# URIs: {direct}\nSuites: noble\nComponents: main\n"
               "Signed-By:\n -----BEGIN PGP PUBLIC KEY BLOCK-----\n .\n key-data\n"
               f"X-Documentation: {direct}\n")
@@ -223,7 +269,7 @@ def test_disabled_or_unrelated_sources_do_not_claim_active_fallback(apt_dir: Pat
 def test_broken_existing_mirror_transport_prevents_partial_rewrite(apt_dir: Path):
     # A direct source must not hide a broken, separately enabled mirror source.
     source = apt_dir / "sources.list.d/direct.list"
-    before = "deb http://archive.ubuntu.com/ubuntu noble main\n"
+    before = f"deb http://archive.ubuntu.com/ubuntu noble main\ndeb {RUNNER_FEED} noble main\n"
     source.write_text(before, encoding="utf-8")
     (apt_dir / "apt-mirrors.txt").write_text("", encoding="utf-8")
     with pytest.raises(ValueError, match="empty"):
@@ -264,6 +310,10 @@ def test_native_apt_accepts_generated_sources_and_effective_limits(apt_dir: Path
     source.write_text("Types: deb\nURIs: http://us-west-2.ec2.archive.ubuntu.com/ubuntu/\n"
                       "Suites: noble noble-security\nComponents: main\nArchitectures: amd64\n"
                       "Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg\n", encoding="utf-8")
+    (apt_dir / "sources.list").write_text(f"deb {RUNNER_FEED} noble main\n", encoding="utf-8")
+    (apt_dir / "sources.list.d/runner.sources").write_text(
+        f"Types: deb\nURIs: {RUNNER_FEED}\n {ELMER_PPA}\nSuites: noble\nComponents: main\n"
+        "Signed-By: /etc/apt/keyrings/elmer.gpg\n", encoding="utf-8")
     (apt_dir / "apt-mirrors.txt").unlink()
     config_dir = apt_dir / "apt.conf.d"
     config_dir.mkdir()
@@ -286,6 +336,8 @@ def test_native_apt_accepts_generated_sources_and_effective_limits(apt_dir: Path
     assert "mirror+file:" in result.stdout
     assert "noble/InRelease" in result.stdout
     assert "noble-security/InRelease" in result.stdout
+    assert ELMER_PPA + "dists/noble/InRelease" in result.stdout
+    assert "packages.microsoft.com" not in result.stdout
 
 
 class _QuietHandler(SimpleHTTPRequestHandler):
