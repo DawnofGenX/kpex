@@ -26,13 +26,15 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+import os
 from pathlib import Path
 import shutil
 from typing import Mapping, Optional, Tuple, TYPE_CHECKING
 
 from .fastercap_error import FasterCapError
-from .result_collection import CAPACITANCE_DERIVATION
-from ..common.artifacts import artifact_reference, sha256_file, verify_artifacts
+from .result_collection import CAPACITANCE_DERIVATION, _FasterCapSources, collect_native_fastercap_matrix
+from ..common.artifacts import ArtifactError, artifact_path, artifact_reference, sha256_file, verify_artifacts
 from ..common.pex_result import PEX_RESULT_SCHEMA_VERSION
 from ..common.solver_identity import host_solver_identity
 from ..plugin.calibration_registry import FASTERCAP_BACKEND_NAME
@@ -40,12 +42,12 @@ from ..version import __version__
 
 if TYPE_CHECKING:
     from packaging.version import Version
-    from ..common.solver_runner import SolverInputs
+    from ..common.solver_runner import SolverInputs, SolverRunResult
     from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
     from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import MaxwellCapacitanceMatrix
     from kpex_protobuf.kpex.result.pex_result_pb2 import PEXResult
     from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverIdentity
-    from .fastercap_runner import FasterCapRunResult
+    from .pex25d_exporter import FasterCapDeck
 
 
 def fastercap_solver_identity(executable: str, version: Optional[Version]) -> Tuple[str, SolverIdentity]:
@@ -59,19 +61,154 @@ def fastercap_solver_identity(executable: str, version: Optional[Version]) -> Tu
     return selected, identity
 
 
+@dataclass(frozen=True)
+class _PreparedLayout:
+    # Protobufs are mutable even on a frozen dataclass. Keep the small evidence
+    # records as immutable bytes and give each operation its own messages.
+    cell_name: str
+    root: Path
+    invocation: str
+    _solver: bytes
+    _scene: bytes
+    _deck: Tuple[bytes, ...]
+    conductor_ids: Tuple[str, ...]
+    arguments: Tuple[str, ...]
+    num_threads: int
+    cwd: Path
+    log: Path
+    report: Optional[Path]
+
+    @property
+    def scene(self) -> ArtifactReference:
+        from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
+        return ArtifactReference.FromString(self._scene)
+
+    @property
+    def inputs(self) -> SolverInputs:
+        from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
+        from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverIdentity
+        from ..common.solver_runner import SolverInputs
+        return SolverInputs(self.root, SolverIdentity.FromString(self._solver),
+                            tuple(ArtifactReference.FromString(item) for item in self._deck), self.invocation)
+
+    def launch(self) -> _CompletedLayout:
+        from .fastercap_runner import _run_fastercap_command
+
+        verify_artifacts(self.root, [self.scene])
+        if self.report is not None and os.path.lexists(self.report):
+            raise FasterCapError(f"Numerical report already exists: {self.report}")
+        run = _run_fastercap_command(
+            self.arguments, str(self.log), report_path=str(self.report) if self.report is not None else None,
+            inputs=self.inputs, env={**os.environ, **self.controlled_environment}, cwd=str(self.cwd))
+        report = None
+        if self.report is not None:
+            path = artifact_path(self.root, self.report.relative_to(self.root).as_posix(), required=False)
+            if path.is_file():
+                report = artifact_reference(path, self.root).SerializeToString(deterministic=True)
+        return _CompletedLayout(self, run, report)
+
+    @property
+    def controlled_environment(self) -> Mapping[str, str]:
+        return {'OMP_NUM_THREADS': str(self.num_threads)}
+
+
+def _prepare_layout(*, root: Path, cell_name: str, deck: FasterCapDeck, scene_path: str,
+                    executable: str, log_path: str, report_path: Optional[str], num_threads: int,
+                    tolerance: float, d_coeff: float, ooc_condition: Optional[int], auto_preconditioner: bool,
+                    galerkin_scheme: bool, jacobi_preconditioner: bool) -> _PreparedLayout:
+    """Bind the exported deck and its conductor order before probing the solver."""
+    from ..tool_version_constraints import Tool
+    from .fastercap_runner import _supports_numerical_report, fastercap_arguments
+
+    root = Path(os.path.abspath(root))
+    cwd = Path.cwd()
+    log = Path(os.path.abspath(log_path))
+    if not log.is_relative_to(root):
+        raise ArtifactError(f"Artifact '{log}' is not below '{root}'")
+    scene = artifact_reference(Path(os.path.abspath(scene_path)), root)
+    list_file, conductor_ids = deck.list_file, tuple(deck.conductor_ids)
+    deck_files = tuple(artifact_reference(Path(os.path.abspath(path)), root) for path in deck.paths)
+    invocation, solver = fastercap_solver_identity(executable, None)
+    version = Tool.FASTERCAP.detect_version(executable)
+    if version is not None:
+        solver.version = str(version)
+    report = None
+    if _supports_numerical_report(version):
+        if report_path is None:
+            raise FasterCapError('Missing path for the requested numerical report')
+        report = Path(os.path.abspath(report_path))
+        if not report.is_relative_to(root) or report == log:
+            raise FasterCapError(f"Invalid numerical report path '{report}'")
+        # Replace an earlier report, never the executable, its invocation alias or an input.
+        # Compare directory entries, so a stale symlink is unlinked without following it.
+        if os.path.lexists(report):
+            entry = report.lstat()
+            protected = [Path(invocation), Path(solver.executable_path), root / scene.path,
+                         *(root / item.path for item in deck_files)]
+            if any(os.path.samestat(entry, path.lstat()) for path in protected):
+                raise FasterCapError(f"Numerical report would replace a solver input or executable: {report}")
+            report.unlink()
+    arguments = fastercap_arguments(
+        executable, list_file, log_path, tolerance, d_coeff, ooc_condition, auto_preconditioner,
+        galerkin_scheme, jacobi_preconditioner, report_path=str(report) if report is not None else None)
+    return _PreparedLayout(
+        cell_name=cell_name, root=root, invocation=invocation, _solver=solver.SerializeToString(deterministic=True),
+        _scene=scene.SerializeToString(deterministic=True),
+        _deck=tuple(item.SerializeToString(deterministic=True) for item in deck_files),
+        conductor_ids=conductor_ids, arguments=tuple(arguments), num_threads=num_threads, cwd=cwd, log=log, report=report)
+
+
+@dataclass(frozen=True)
+class _CompletedLayout:
+    """The launch owns its preparation and evidence. Collection never needs the executable."""
+
+    prepared: _PreparedLayout
+    run: SolverRunResult
+    _report: Optional[bytes]
+
+    @property
+    def report(self) -> Optional[ArtifactReference]:
+        from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
+        return ArtifactReference.FromString(self._report) if self._report is not None else None
+
+    def collect(self) -> PEXResult:
+        case = self.prepared
+        inputs, output = case.inputs, self.report
+        root = case.root
+        if self.run.returncode != 0 or self.run.arguments != case.arguments:
+            raise FasterCapError('Expected a successful execution of the prepared FasterCap command')
+        if self.run.log is None:
+            raise FasterCapError(f"No captured solver log for '{case.log}'")
+        if case.report is not None and output is None:
+            raise FasterCapError(f"Missing requested numerical report '{case.report}'")
+        if output is not None and root / output.path != case.report:
+            raise FasterCapError('Numerical report does not match the prepared FasterCap output')
+        try:
+            log = self.run.log.reference(case.log, root)
+        except OSError as exc:
+            raise ArtifactError(f"Cannot verify captured solver log '{case.log}': {exc}") from exc
+        sources = _FasterCapSources(log, output)
+        with sources.verified(root, self.run.arguments) as (console, report, expected_input):
+            native = collect_native_fastercap_matrix(console, case.conductor_ids, numerical_report=report,
+                                                      expected_input=expected_input,
+                                                      expected_version=inputs.solver.version or None)
+        return fastercap_extraction_result(
+            cell_name=case.cell_name, scene=case.scene, inputs=inputs, sources=sources, run=self.run,
+            controlled_environment=case.controlled_environment, native_matrix=native)
+
+
 def fastercap_extraction_result(*,
                                 cell_name: str,
                                 scene: ArtifactReference,
                                 inputs: SolverInputs,
-                                log: Path,
-                                report: Optional[Path],
-                                run: FasterCapRunResult,
+                                sources: _FasterCapSources,
+                                run: SolverRunResult,
                                 controlled_environment: Mapping[str, str],
                                 native_matrix: MaxwellCapacitanceMatrix) -> PEXResult:
     """
     :param scene: the physical scene that the solver input was exported from
     :param inputs: the files of the solver input, the primary input first
-    :param report: the numerical report, None for a run with a log only
+    :param sources: the verified console log and, when requested, numerical report
     :param run: of a successful run
     :param native_matrix: as collected from the report, or else the log
     """
@@ -81,8 +218,7 @@ def fastercap_extraction_result(*,
     result = PEXResult(schema_version=PEX_RESULT_SCHEMA_VERSION, kpex_version=__version__)
     result.top_cell_extraction_result.cell_name = cell_name
     capacitance = result.top_cell_extraction_result.c_result.field_solver_result
-    root = inputs.root
-    verify_artifacts(root, [scene])
+    verify_artifacts(inputs.root, [scene, *inputs.artifacts])
     capacitance.solver.CopyFrom(inputs.solver)
     execution = capacitance.execution
     execution.status = SolverExecution.SUCCEEDED
@@ -93,12 +229,10 @@ def fastercap_extraction_result(*,
     execution.controlled_environment.update(controlled_environment)
     capacitance.scene.CopyFrom(scene)
     capacitance.inputs.extend(inputs.artifacts)
-    capacitance.log.CopyFrom(artifact_reference(log, root))
-    capacitance.source_artifacts.append(capacitance.log)
-    if report is not None:
-        output = capacitance.outputs.add(artifact=artifact_reference(report, root),
-                                         role=SolverArtifactRole.NUMERICAL_REPORT)
-        capacitance.source_artifacts.append(output.artifact)
+    capacitance.log.CopyFrom(sources.log)
+    capacitance.source_artifacts.extend(sources.artifacts)
+    if sources.report is not None:
+        capacitance.outputs.add(artifact=sources.report, role=SolverArtifactRole.NUMERICAL_REPORT)
     capacitance.derivation = CAPACITANCE_DERIVATION
     capacitance.native_matrix.CopyFrom(native_matrix)
     return result

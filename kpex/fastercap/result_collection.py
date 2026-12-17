@@ -24,17 +24,23 @@
 
 """Collect FasterCap electrical data without KLayout or solver execution."""
 
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 import re
-from typing import Collection, Final, List, Optional, Pattern, Tuple
+from typing import Collection, Final, Iterator, List, Optional, Pattern, Sequence, Tuple, TYPE_CHECKING
 
 from .fastercap_error import FasterCapError
 from .fastercap_runner import fastercap_parse_capacitance_matrix
+from ..common.artifacts import verify_artifacts
 from ..common.capacitance_matrix import CapacitanceMatrix
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import (
     CapacitanceDerivation as Derivation, MaxwellCapacitanceMatrix as Matrix,
     ElectrostaticBoundaryConditions as Boundary,
 )
+
+if TYPE_CHECKING:
+    from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
 
 # FasterCap labels each conductor of its input g<group>_<name>, the name as the input file gives it
 NATIVE_LABEL: Final[Pattern[str]] = re.compile(r'g[0-9]+_(.+)')
@@ -44,6 +50,29 @@ SOURCE_VALUE_SCALE_TO_FARADS: Final[float] = 1e-6
 
 # FasterCap's matrix is the charge on the panels of each conductor per excitation, without symmetrization
 CAPACITANCE_DERIVATION: Final[int] = Derivation.SURFACE_CHARGE
+
+
+@dataclass(frozen=True)
+class _FasterCapSources:
+    """Evidence from one execution, in the order used by layout and calibration."""
+
+    log: 'ArtifactReference'
+    report: Optional['ArtifactReference']
+
+    @property
+    def artifacts(self) -> Tuple['ArtifactReference', ...]:
+        return (self.log,) if self.report is None else (self.log, self.report)
+
+    @contextmanager
+    def verified(self, root: Path, arguments: Sequence[str]) -> Iterator[Tuple[Path, Optional[Path], Optional[str]]]:
+        # A relocated report still names the original, possibly quoted, input.
+        if self.report is not None and not arguments:
+            raise FasterCapError('Requested numerical report or recorded solver arguments are missing')
+        paths = verify_artifacts(root, self.artifacts)
+        expected_input = arguments[-1].removeprefix('"').removesuffix('"') if self.report is not None else None
+        yield paths[0], paths[1] if self.report is not None else None, expected_input
+        # Do not publish a matrix if the files changed while the parser read them.
+        verify_artifacts(root, self.artifacts)
 
 
 def native_fastercap_matrix(parsed: CapacitanceMatrix, conductor_ids: Collection[str]) -> Matrix:

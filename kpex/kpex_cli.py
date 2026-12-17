@@ -46,13 +46,10 @@ import sys
 from typing import *
 
 if TYPE_CHECKING:
-    from .common.solver_runner import SolverInputs
     from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
     from kpex_protobuf.kpex.layout.extraction_geometry_pb2 import ExtractionGeometry
     from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
-    from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import MaxwellCapacitanceMatrix
     from kpex_protobuf.kpex.result.pex_result_pb2 import ExtractionInputs, PEXResult, RCX25ExtractionSettings
-    from .fastercap.fastercap_runner import FasterCapRunResult
     from .fastercap.pex25d_exporter import FasterCapDeck
     from .pex25d.accounting import SceneCapacitanceMap
 
@@ -76,7 +73,6 @@ from .env import EnvVar, Env
 from .extraction_engine import ExtractionEngine
 from .fastercap.fastercap_input_builder import FasterCapInputBuilder
 from .fastercap.fastercap_error import FasterCapError
-from .fastercap.fastercap_runner import run_fastercap
 from .fastcap.fastcap_runner import run_fastcap, fastcap_parse_capacitance_matrix
 from .fastcap.output_interpreter import FastCapOutputInterpreter
 from .klayout.connectivity_snapshot import ConnectivityNetlist, connectivity_netlist, export_connectivity_snapshot
@@ -1493,7 +1489,6 @@ class KpexCLI:
         """
         rule('FasterCap Execution')
         info(f"Configure number of OpenMP threads (environmental variable OMP_NUM_THREADS) as {args.num_threads}")
-        os.environ['OMP_NUM_THREADS'] = f"{args.num_threads}"
 
         paths = _FieldSolverOutputPaths.of(args, ExtractionEngine.FASTERCAP)
         log_path, raw_csv_path, avg_csv_path = paths.log, paths.raw_csv, paths.average_csv
@@ -1502,52 +1497,31 @@ class KpexCLI:
         result_stem = self.fastercap_result_stem(args)
         result_path = result_stem + args.pex_result_format.suffix
 
-        from .tool_version_constraints import FASTERCAP_NUMERICAL_REPORT
         from .fastercap.fastercap_error import FasterCapExecutionError
-        from .fastercap.result_collection import collect_native_fastercap_matrix
+        from .fastercap.extraction_result import _prepare_layout
         from .common.capacitance_matrix import CapacitanceMatrix, symmetrized_capacitance_matrix
-        from .common.solver_runner import SolverInputs
-        from .fastercap.extraction_result import fastercap_solver_identity
 
         remove_pex_result(result_stem)
-        root = Path(os.path.abspath(args.output_dir_path))
-        scene = artifact_reference(Path(os.path.abspath(scene_path)), root)
-        deck_files = tuple(artifact_reference(Path(os.path.abspath(path)), root) for path in deck.paths)
-        invocation, solver = fastercap_solver_identity(args.fastercap_exe_path, None)
-        version = Tool.FASTERCAP.detect_version(args.fastercap_exe_path)
-        report_path = (paths.report if version is not None and FASTERCAP_NUMERICAL_REPORT.is_satisfied_by(version)
-                       else None)
-        # Extraction replaces its named outputs on rerun, like the log and CSV. Unlink the
-        # name, never follow a previous symlink.
-        if report_path is not None:
-            Path(report_path).unlink(missing_ok=True)
-        if version is not None:
-            solver.version = str(version)
-        inputs = SolverInputs(root, solver, deck_files, invocation)
+        prepared = _prepare_layout(
+            root=Path(args.output_dir_path), cell_name=args.effective_cell_name, deck=deck, scene_path=scene_path,
+            executable=args.fastercap_exe_path, log_path=log_path, report_path=paths.report, num_threads=args.num_threads,
+            tolerance=args.fastercap_tolerance, d_coeff=args.fastercap_d_coeff,
+            ooc_condition=args.fastercap_ooc_condition, auto_preconditioner=args.fastercap_auto_preconditioner,
+            galerkin_scheme=args.fastercap_galerkin_scheme, jacobi_preconditioner=args.fastercap_jacobi_preconditioner)
         try:
-            solver_result = run_fastercap(exe_path=args.fastercap_exe_path,
-                                          lst_file_path=deck.list_file,
-                                          log_path=log_path,
-                                          tolerance=args.fastercap_tolerance,
-                                          d_coeff=args.fastercap_d_coeff,
-                                          ooc_condition=args.fastercap_ooc_condition,
-                                          auto_preconditioner=args.fastercap_auto_preconditioner,
-                                          galerkin_scheme=args.fastercap_galerkin_scheme,
-                                          jacobi_preconditioner=args.fastercap_jacobi_preconditioner,
-                                          report_path=report_path, _inputs=inputs)
+            completed = prepared.launch()
         except FasterCapExecutionError as exc:
             if exc.result.report_path is not None:
                 self.run_result.add_file(FileKind.LOG, exc.result.report_path, engine=ExtractionEngine.FASTERCAP)
             raise
         self.run_result.add_file(FileKind.LOG, log_path, engine=ExtractionEngine.FASTERCAP)
-        if report_path is not None and solver_result.report_path is not None:
-            self.run_result.add_file(FileKind.LOG, solver_result.report_path, engine=ExtractionEngine.FASTERCAP)
-        native_matrix = collect_native_fastercap_matrix(
-            Path(log_path), deck.conductor_ids,
-            numerical_report=Path(report_path) if report_path is not None else None,
-            expected_input=deck.list_file, expected_version=str(version) if version is not None else None)
-        self.save_fastercap_result(args, inputs, scene, solver_result, native_matrix,
-                                   log_path, report_path, result_path)
+        if completed.report is not None:
+            self.run_result.add_file(FileKind.LOG, str(prepared.report), engine=ExtractionEngine.FASTERCAP)
+        result = completed.collect()
+        write_pex_result(Path(result_path), result)
+        info(f"Wrote FasterCap result to: {result_path}")
+        self.run_result.add_file(FileKind.PEX_RESULT, result_path, engine=ExtractionEngine.FASTERCAP)
+        native_matrix = result.top_cell_extraction_result.c_result.field_solver_result.native_matrix
 
         # NOTE: the CSV files have the native labels, in the native order
         native_labels = list(native_matrix.native_labels)
@@ -1607,38 +1581,6 @@ class KpexCLI:
                          pex_context.annotated_top_cell.name, reduced=True)
 
         self._fastercap_extracted_csv_path = expanded_netlist_csv_path
-
-    def save_fastercap_result(self,
-                              args: argparse.Namespace,
-                              inputs: SolverInputs,
-                              scene: ArtifactReference,
-                              run: FasterCapRunResult,
-                              native_matrix: MaxwellCapacitanceMatrix,
-                              log_path: str,
-                              report_path: Optional[str],
-                              result_path: str):
-        """
-        Saves the native matrix of a successful run, with the hashes of the files it derives from.
-        Called before symmetrization: the transient memory of serializing a large matrix is
-        released before the netlist is built.
-        """
-        from .fastercap.extraction_result import fastercap_extraction_result
-
-        def absolute(path: str) -> Path:
-            return Path(os.path.abspath(path))
-
-        result = fastercap_extraction_result(
-            cell_name=args.effective_cell_name,
-            scene=scene,
-            inputs=inputs,
-            log=absolute(log_path),
-            report=absolute(report_path) if report_path is not None else None,
-            run=run,
-            controlled_environment={'OMP_NUM_THREADS': os.environ['OMP_NUM_THREADS']},
-            native_matrix=native_matrix)
-        write_pex_result(Path(result_path), result)
-        info(f"Wrote FasterCap result to: {result_path}")
-        self.run_result.add_file(FileKind.PEX_RESULT, result_path, engine=ExtractionEngine.FASTERCAP)
 
     def run_magic_extraction(self,
                              args: argparse.Namespace):
