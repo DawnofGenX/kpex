@@ -110,8 +110,13 @@ def _execute(case: CalibrationRunCase, manifest: CalibrationRunManifest, output:
         if result.returncode is not None:
             checkpoint.execution.return_code = result.returncode
         checkpoint.execution.duration_seconds = result.duration_seconds
-    if not log.is_symlink() and log.is_file():
-        checkpoint.log.CopyFrom(reference(log, output))
+        if result.log is not None:
+            try:
+                checkpoint.log.CopyFrom(result.log.reference(log, output))
+            except (ArtifactError, OSError) as exc:
+                if checkpoint.execution.status == SolverExecution.SUCCEEDED:
+                    checkpoint.execution.status = SolverExecution.FAILED
+                checkpoint.execution.diagnostic += f" Cannot preserve solver log: {exc}"
     try:
         capture_outputs(case, checkpoint, output)
     except (CalibrationError, ArtifactError, OSError) as exc:

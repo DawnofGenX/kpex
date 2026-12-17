@@ -29,6 +29,7 @@ non-detached descendants on cancellation; it does not impose a memory limit.
 
 from dataclasses import dataclass
 from functools import partial
+import hashlib
 import math
 import os
 from pathlib import Path
@@ -49,10 +50,30 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True)
+class CapturedSolverLog:
+    """The file opened for capture and the bytes written to it."""
+
+    identity: os.stat_result
+    sha256: str
+
+    def reference(self, path: Path, root: Path) -> 'ArtifactReference':
+        from .artifacts import ArtifactError, artifact_reference
+
+        entry = path.lstat()
+        if not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1 or not os.path.samestat(entry, self.identity):
+            raise ArtifactError(f"Captured solver log '{path}' was replaced or linked")
+        reference = artifact_reference(path, root)
+        if reference.sha256 != self.sha256:
+            raise ArtifactError(f"Captured solver log '{path}' changed during execution")
+        return reference
+
+
+@dataclass(frozen=True)
 class SolverRunResult:
     arguments: Tuple[str, ...]
     returncode: Optional[int]
     duration_seconds: float
+    log: Optional[CapturedSolverLog] = None
 
 
 class SolverExecutionError(Exception):
@@ -194,15 +215,23 @@ def run_solver(arguments: Sequence[str], log_path: str, *, name: str,
     finished = threading.Event()
     watchdog: Optional[threading.Thread] = None
 
+    proc: Optional[subprocess.Popen] = None
+    log_identity = None
+    digest = hashlib.sha256()
+
+    def outcome() -> SolverRunResult:
+        log = CapturedSolverLog(log_identity, digest.hexdigest()) if log_identity is not None else None
+        return SolverRunResult(tuple(args), proc.returncode if proc is not None else None,
+                               time.monotonic() - start, log)
+
     # Open the log first: an unwritable log must not leave a running solver.
     try:
-        log_file = open(log_path, 'w', encoding='utf-8', opener=partial(_open_log_descriptor, inputs=_inputs))
+        log_file = open(log_path, 'wb', opener=partial(_open_log_descriptor, inputs=_inputs))
     except OSError as exc:
-        result = SolverRunResult(tuple(args), None, time.monotonic() - start)
-        raise SolverExecutionError(f'Could not open {name} log: {exc}', result=result) from exc
-    proc: Optional[subprocess.Popen] = None
+        raise SolverExecutionError(f'Could not open {name} log: {exc}', result=outcome()) from exc
     try:
         with log_file as f:
+            log_identity = os.fstat(f.fileno())
             try:
                 proc = subprocess.Popen(args,
                                         executable=_inputs.invocation_path if _inputs is not None else None,
@@ -216,8 +245,7 @@ def run_solver(arguments: Sequence[str], log_path: str, *, name: str,
                                         env=env,
                                         start_new_session=os.name == 'posix')
             except OSError as exc:
-                result = SolverRunResult(tuple(args), None, time.monotonic() - start)
-                raise SolverExecutionError(f'Could not start {name}: {exc}', result=result) from exc
+                raise SolverExecutionError(f'Could not start {name}: {exc}', result=outcome()) from exc
 
             def watch_process():
                 while not finished.wait(0.02):
@@ -238,8 +266,11 @@ def run_solver(arguments: Sequence[str], log_path: str, *, name: str,
                     line = proc.stdout.readline()
                     if not line:
                         break
-                    f.write(line)
+                    # Keep text-mode line endings and hash exactly the bytes sent to the descriptor.
+                    data = line.replace('\n', os.linesep).encode('utf-8')
+                    f.write(data)
                     f.flush()
+                    digest.update(data)
                     subproc(line.rstrip('\r\n'))
                 proc.wait()
             finally:
@@ -251,19 +282,15 @@ def run_solver(arguments: Sequence[str], log_path: str, *, name: str,
                 finally:
                     proc.stdout.close()
     except OSError as exc:
-        result = SolverRunResult(tuple(args), proc.returncode if proc is not None else None,
-                                    time.monotonic() - start)
-        raise SolverExecutionError(f'Could not capture {name} output: {exc}', result=result) from exc
+        raise SolverExecutionError(f'Could not capture {name} output: {exc}', result=outcome()) from exc
 
-    duration = time.monotonic() - start
-    result = SolverRunResult(tuple(args), proc.returncode, duration)
-
+    result = outcome()
 
     if cancelled.is_set():
         raise SolverCancelledError(f'{name} cancelled, see log file: {log_path}', result=result)
     if timed_out.is_set():
         raise SolverTimeoutError(
-            f'{name} exceeded timeout of {timeout_seconds:g}s after {duration:.4g}s, '
+            f'{name} exceeded timeout of {timeout_seconds:g}s after {result.duration_seconds:.4g}s, '
             f'see log file: {log_path}', result=result)
     if proc.returncode != 0:
         raise SolverExecutionError(f'{name} failed with exit code {proc.returncode}; see log file: {log_path}', result=result)
