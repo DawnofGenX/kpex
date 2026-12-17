@@ -1442,10 +1442,14 @@ class KpexCLI:
         def check_output(path: Path):
             # The exact panel and preview names become known only during export. Check any links that
             # appeared since validation before opening a file through them.
-            if os.path.lexists(path):
+            try:
+                if self.solver_output_entry(path) is None:
+                    return
                 for reserved in protected:
                     if same_file(path, reserved):
                         raise FasterCapError(f'{path} would overwrite {reserved}')
+            except (OSError, RuntimeError) as exc:
+                raise FasterCapError(f'Cannot check solver output {path}: {exc}') from exc
 
         rule('FasterCap Input File Generation')
         try:
@@ -2209,6 +2213,20 @@ class KpexCLI:
                 if args.netlist_format == NetlistFormat.VACASK:
                     yield Path(vacask_output_paths(converted)[1])
 
+    @staticmethod
+    def solver_output_entry(path: Path) -> Optional[os.stat_result]:
+        """A missing link target can be written later. A link loop cannot be checked for aliases."""
+        try:
+            entry = path.lstat()
+        except FileNotFoundError:
+            return None
+        if stat.S_ISLNK(entry.st_mode):
+            # Strict resolution reports loops even on Python versions that silently stop at them
+            # by default. Python 3.12 raises RuntimeError, later versions raise OSError.
+            with contextlib.suppress(FileNotFoundError):
+                path.resolve(strict=True)
+        return entry
+
     @classmethod
     def solver_geometry_files(cls, args: argparse.Namespace) -> Iterator[Path]:
         """Reserve layout-dependent panel and preview names and their links before meshing."""
@@ -2220,16 +2238,17 @@ class KpexCLI:
                     if path.name.rstrip('. ').casefold().endswith(suffixes) and same_file(path.parent, directory):
                         yield path
             # A link in a previous deck can point at either result or a parent outside the deck.
+            path = directory
             try:
                 for path in directory.iterdir():
                     if path.name.rstrip('. ').casefold().endswith(suffixes):
-                        entry = path.lstat()
-                        if stat.S_ISLNK(entry.st_mode) or entry.st_nlink > 1:
+                        entry = cls.solver_output_entry(path)
+                        if entry is not None and (stat.S_ISLNK(entry.st_mode) or entry.st_nlink > 1):
                             yield path
             except FileNotFoundError:
                 continue  # First export into this directory.
-            except OSError as exc:
-                message = f"Cannot check solver output paths in {directory}: {exc}"
+            except (OSError, RuntimeError) as exc:
+                message = f"Cannot check solver output {path}: {exc}"
                 error(message)
                 raise ArgumentValidationError(message) from exc
 

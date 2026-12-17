@@ -1173,8 +1173,26 @@ def test_result_preserves_linked_solver_outputs(tmp_path: Path, relative: str, c
 
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File")
-@pytest.mark.parametrize('name', ['1_outside=(void)_inside=oxide.geo', 'diel_oxide.stl'])
-def test_solver_output_linked_during_export_cannot_truncate_metadata(tmp_path: Path, name: str):
+def test_unresolvable_panel_link_keeps_both_results_unwritten(tmp_path: Path):
+    out = tmp_path / 'out'
+    run = out / 'nfet_li1__nfet_li1'
+    panel = run / 'FasterCap_Input_Files' / 'unused.geo'
+    panel.parent.mkdir(parents=True)
+    panel.symlink_to(panel.name)
+    result = tmp_path / 'external' / 'run.json'
+    code, output = run_to_engine_validation(out, '--fastercap', '--out-result', str(result))
+    assert code == 1, output
+    assert f'Cannot check solver output {panel}' in ' '.join(output.split())
+    assert panel.is_symlink()
+    assert not result.parent.exists()
+    assert not (run / RESULT_FILE_NAME).exists()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('name, loop', [('1_outside=(void)_inside=oxide.geo', False),
+                                        ('diel_oxide.stl', False), ('diel_oxide.stl', True)])
+def test_solver_output_linked_during_export_cannot_truncate_metadata(tmp_path: Path, name: str, loop: bool):
     from kpex.fastercap.fastercap_model_generator import FasterCapModelGenerator, HDielKey, Point, Triangle
 
     run = tmp_path / 'nfet_li1__nfet_li1'
@@ -1184,7 +1202,7 @@ def test_solver_output_linked_during_export_cannot_truncate_metadata(tmp_path: P
     def build(*args: Any) -> FasterCapModelGenerator:
         # Enter the real writers with one triangle and a link that appeared after argument validation.
         path.parent.mkdir(exist_ok=True)
-        path.symlink_to(metadata)
+        path.symlink_to(path.name if loop else metadata)
         generator = FasterCapModelGenerator(0.001, 1.0, 0.1, 0.5, {'oxide': 4.0}, [])
         generator.diel_data[HDielKey(None, 'oxide')] = [Triangle(Point(0, 0, 0), Point(1, 0, 0), Point(0, 1, 0))]
         return generator
@@ -1197,7 +1215,8 @@ def test_solver_output_linked_during_export_cannot_truncate_metadata(tmp_path: P
                                                 '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
                                                 '--out-dir', str(tmp_path)])
     assert code == 1, output
-    assert f'{path} would overwrite' in ' '.join(output.split())
+    problem = f'Cannot check solver output {path}' if loop else f'{path} would overwrite'
+    assert problem in ' '.join(output.split())
     assert run_result(run)['exit_code'] == 1
 
 
