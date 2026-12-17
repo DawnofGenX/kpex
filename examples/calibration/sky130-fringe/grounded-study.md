@@ -104,10 +104,12 @@ kpex calibrate makefile \
 make -C grounded-fringe help
 ```
 
-The plan has 160 measurements. With complete, verified collections,
-32 earlier measurements at `0.603` and `0.570 µm` and three at
-`0.540 µm` match the new requests. This leaves 13 references and
-112 measurements on the other axes. A fresh run needs all 160.
+The generated Makefile runs **all 160 measurements** from a fresh
+directory. The earlier collections cover 32 matching mesh settings at
+`0.603` and `0.570 µm` and three at `0.540 µm`. They provide cross-checks.
+The Makefile cannot import them from a different workflow. Batch receipts
+bind the workflow and task paths, so renaming a saved task is insufficient.
+
 Use the resource guard with an `8 GiB` hard limit per worker and one
 thread. The compact evidence below cannot resume a run.
 

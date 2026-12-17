@@ -14,6 +14,7 @@ examples/calibration/sky130-fringe/evidence/palace-mesh-refinement/** -text
 examples/calibration/sky130-substrate/evidence/palace-stack-margins/** -text
 examples/calibration/sky130-substrate/evidence/palace-wide-margins/** -text
 examples/calibration/full-archives.sha256 -text
+examples/calibration/combined-review/** -text
 examples/calibration/sky130-overlap/evidence/palace-eight-rectangles/** -text
 examples/calibration/sky130-overlap/evidence/palace-grounded-pilot/** -text
 examples/calibration/sky130-overlap/evidence/palace-28um/** -text

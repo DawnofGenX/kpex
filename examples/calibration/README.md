@@ -1,12 +1,15 @@
 # Review a nominal `sky130A` capacitance candidate
 
-Reproduce the `met1` sidewall decision from 112 saved `FasterCap` solves.
-The study holds out a length and a gap separately.
-The [full study](sky130-sidewall/full-study.md) rejects the predicted
-coupling at the held-out gap. The shipped coefficients remain in place.
+The [combined review](combined-review/README.md) applies the accepted
+overlap fit alongside the retained sidewall and substrate rows. Both
+review catalogs leave the shipped default unchanged. The two mutual
+plate holdouts get worse when only the overlap coefficient changes.
 
-The [nominal row inventory](nominal-capacitance-coverage.md) places this
-row among the five `sky130A` targets and identifies the remaining coverage gaps.
+Start with the [compact checks](#check-the-compact-evidence) to inspect
+the decisions offline. The [Makefile walkthrough](#prepare-the-study)
+replays the `met1` sidewall rejection from 112 saved `FasterCap` solves.
+The [nominal row inventory](nominal-capacitance-coverage.md) identifies
+the five `sky130A` targets and remaining coverage gaps.
 
 ## Check the compact evidence
 
@@ -18,7 +21,7 @@ The tests read local files and start no field solver. Install the matching
 poetry run pytest tests/calibration/sidewall_example_test.py \
   tests/calibration/fringe_example_test.py tests/calibration/fringe_charge_test.py \
   tests/calibration/grounded_fringe_test.py tests/calibration/overlap_study_test.py \
-  tests/calibration/substrate_study_test.py
+  tests/calibration/substrate_study_test.py tests/calibration/combined_review_test.py
 ```
 
 The compact archives preserve native numerical results, controls,
@@ -51,8 +54,12 @@ receipts="$PWD/examples/calibration/full-archives.sha256"
 With this variable set, the same tests use the complete collections
 where available, including the production candidate export for overlap.
 A missing or changed original fails the check. Unset the variable to
-return to compact evidence. The following steps use only the sidewall
-archives and require no field solver.
+return to compact evidence.
+
+[Rebuilding both combined candidates](combined-review/README.md#rebuild-both-candidates-from-complete-collections)
+also requires the full substrate batch return, which is separate from
+the 37 archives. The following walkthrough uses only the three full
+sidewall study archives and requires no field solver.
 
 ## Prepare the study
 
@@ -155,32 +162,20 @@ review `APPLY_FITTED_COEFFICIENTS` and the [combined catalog predictions](sky130
 If overlap changes, [refit the dependent fringe rows](sky130-overlap/README.md#refitting-fringe-with-a-proposed-overlap)
 before export. The source catalog stays unchanged.
 
-Check [plate displacements](../../testdata/rcx25/sky130A/plate_displacement/README.md#comparing-an-exported-candidate)
-against the independent 3D references. The second command checks the
-matched-coefficient `MAGIC` baseline separately with `--scale false`.
-
-```sh
-poetry run python -m tests.rcx25.plate_displacement_review \
-  "$work/export/review" "$work/displacement.md"
-poetry run pytest tests/rcx25/plate_displacement_test.py -k matches_magic -q
-```
-
-The combined export test exercises an accepted overlap row alongside
-both possible substrate decisions using synthetic measurements. It checks
-the software path independently of the field studies.
-
-```sh
-poetry run pytest -q \
-  tests/calibration/candidate_test.py::test_combined_export_compares_holdouts_against_the_assembled_catalog
-```
+For the combined case, compare the [two exported scenarios on the
+production holdouts](combined-review/README.md#production-holdouts).
+The [offline checks](combined-review/README.md#inspect-without-solver-archives)
+also cover plate displacement and the independent `MAGIC` baseline.
 
 ## Starting new measurements
 
 The [overlap pilot](sky130-overlap/README.md#pilot-before-the-full-matrix)
-shows how to prepare one case and run the coarsest setting first. For live
-solves, verify the whole process tree has a hard `5 GiB` memory limit and
-swap disabled. Use the resource guard with sampled RSS and a wall-clock
-deadline through export and solving. Use one job and one thread per job.
+shows how to prepare one case and run the coarsest setting first. Verify
+the hard memory limit for the whole process tree before running. The
+overlap pilot uses `5 GiB`. The [finer fringe study](sky130-fringe/grounded-study.md#common-reference-workflow)
+uses `8 GiB`. For live Makefile runs, disable swap and use the resource
+guard with sampled RSS and a wall-clock deadline through export and
+solving. Use one job and one thread per job.
 Use a fresh `OUT` for new runs and a fresh `REPORT` for another analysis.
 The [workflow guide](length/README.md) explains stage reuse and retry.
 
