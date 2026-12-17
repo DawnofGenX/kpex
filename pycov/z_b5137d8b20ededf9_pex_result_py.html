@@ -54,8 +54,8 @@
             </div>
         </aside>
         <h2>
-            <span class="text">189 statements &nbsp;</span>
-            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">189<span class="text"> run</span></button>
+            <span class="text">191 statements &nbsp;</span>
+            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">191<span class="text"> run</span></button>
             <button type="button" class="mis show_mis button_toggle_mis" value="mis" data-shortcut="m" title="Toggle lines missing">0<span class="text"> missing</span></button>
             <button type="button" class="exc show_exc button_toggle_exc" value="exc" data-shortcut="x" title="Toggle lines excluded">7<span class="text"> excluded</span></button>
         </h2>
@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_b5137d8b20ededf9_solver_identity_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-17 01:51 +0000
+            created at 2026-12-17 11:05 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -369,8 +369,8 @@
     <p class="run"><span class="n"><a id="t287" href="#t287">287</a></span><span class="t"><span class="key">def</span> <span class="nam">input_artifacts</span><span class="op">(</span><span class="nam">result</span><span class="op">:</span> <span class="nam">PEXResult</span><span class="op">)</span> <span class="op">-&gt;</span> <span class="nam">List</span><span class="op">[</span><span class="nam">ArtifactReference</span><span class="op">]</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t288" href="#t288">288</a></span><span class="t">    <span class="str">&quot;&quot;&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t289" href="#t289">289</a></span><span class="t"><span class="str">    :param result: of the 2.5D engine</span>&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t290" href="#t290">290</a></span><span class="t"><span class="str">    :return: the artifacts among its inputs: the connectivity snapshot, and the LVS database, if the extraction</span>&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t291" href="#t291">291</a></span><span class="t"><span class="str">             run wrote it</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t290" href="#t290">290</a></span><span class="t"><span class="str">    :return: the artifacts among its inputs: the connectivity snapshot, the extraction geometry,</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t291" href="#t291">291</a></span><span class="t"><span class="str">             if the result refers to it, and the LVS database, if the extraction run wrote it</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t292" href="#t292">292</a></span><span class="t"><span class="str">    :raise ValueError: for invalid inputs</span>&nbsp;</span><span class="r"></span></p>
     <p class="pln"><span class="n"><a id="t293" href="#t293">293</a></span><span class="t"><span class="str">    &quot;&quot;&quot;</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t294" href="#t294">294</a></span><span class="t">    <span class="key">if</span> <span class="key">not</span> <span class="nam">result</span><span class="op">.</span><span class="nam">HasField</span><span class="op">(</span><span class="str">&#x27;inputs&#x27;</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
@@ -384,16 +384,18 @@
     <p class="run"><span class="n"><a id="t302" href="#t302">302</a></span><span class="t">    <span class="key">if</span> <span class="key">not</span> <span class="nam">inputs</span><span class="op">.</span><span class="nam">HasField</span><span class="op">(</span><span class="str">&#x27;connectivity_snapshot&#x27;</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t303" href="#t303">303</a></span><span class="t">        <span class="key">raise</span> <span class="nam">ValueError</span><span class="op">(</span><span class="str">&#x27;the connectivity snapshot it refers to is missing&#x27;</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t304" href="#t304">304</a></span><span class="t">    <span class="nam">artifacts</span> <span class="op">=</span> <span class="op">[</span><span class="nam">inputs</span><span class="op">.</span><span class="nam">connectivity_snapshot</span><span class="op">]</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t305" href="#t305">305</a></span><span class="t">    <span class="key">if</span> <span class="nam">inputs</span><span class="op">.</span><span class="nam">HasField</span><span class="op">(</span><span class="str">&#x27;lvs_database_artifact&#x27;</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t306" href="#t306">306</a></span><span class="t">        <span class="nam">artifacts</span><span class="op">.</span><span class="nam">append</span><span class="op">(</span><span class="nam">inputs</span><span class="op">.</span><span class="nam">lvs_database_artifact</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t307" href="#t307">307</a></span><span class="t">    <span class="key">elif</span> <span class="nam">inputs</span><span class="op">.</span><span class="nam">HasField</span><span class="op">(</span><span class="str">&#x27;lvs_database_input&#x27;</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t308" href="#t308">308</a></span><span class="t">        <span class="nam">fingerprints</span><span class="op">.</span><span class="nam">append</span><span class="op">(</span><span class="op">(</span><span class="str">&#x27;LVS database&#x27;</span><span class="op">,</span> <span class="nam">inputs</span><span class="op">.</span><span class="nam">lvs_database_input</span><span class="op">)</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
-    <p class="pln"><span class="n"><a id="t309" href="#t309">309</a></span><span class="t">    <span class="key">else</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t310" href="#t310">310</a></span><span class="t">        <span class="key">raise</span> <span class="nam">ValueError</span><span class="op">(</span><span class="str">&#x27;the LVS database it derives from is missing&#x27;</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t311" href="#t311">311</a></span><span class="t">    <span class="key">for</span> <span class="nam">name</span><span class="op">,</span> <span class="nam">fingerprint</span> <span class="key">in</span> <span class="nam">fingerprints</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t312" href="#t312">312</a></span><span class="t">        <span class="key">if</span> <span class="key">not</span> <span class="nam">is_sha256_digest</span><span class="op">(</span><span class="nam">fingerprint</span><span class="op">.</span><span class="nam">sha256</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t313" href="#t313">313</a></span><span class="t">            <span class="key">raise</span> <span class="nam">ValueError</span><span class="op">(</span><span class="fst">f&#x27;</span><span class="fst">the </span><span class="op">{</span><span class="nam">name</span><span class="op">}</span><span class="fst"> needs a lowercase SHA256 digest</span><span class="fst">&#x27;</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t314" href="#t314">314</a></span><span class="t">    <span class="key">return</span> <span class="nam">artifacts</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t305" href="#t305">305</a></span><span class="t">    <span class="key">if</span> <span class="nam">inputs</span><span class="op">.</span><span class="nam">HasField</span><span class="op">(</span><span class="str">&#x27;extraction_geometry&#x27;</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t306" href="#t306">306</a></span><span class="t">        <span class="nam">artifacts</span><span class="op">.</span><span class="nam">append</span><span class="op">(</span><span class="nam">inputs</span><span class="op">.</span><span class="nam">extraction_geometry</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t307" href="#t307">307</a></span><span class="t">    <span class="key">if</span> <span class="nam">inputs</span><span class="op">.</span><span class="nam">HasField</span><span class="op">(</span><span class="str">&#x27;lvs_database_artifact&#x27;</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t308" href="#t308">308</a></span><span class="t">        <span class="nam">artifacts</span><span class="op">.</span><span class="nam">append</span><span class="op">(</span><span class="nam">inputs</span><span class="op">.</span><span class="nam">lvs_database_artifact</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t309" href="#t309">309</a></span><span class="t">    <span class="key">elif</span> <span class="nam">inputs</span><span class="op">.</span><span class="nam">HasField</span><span class="op">(</span><span class="str">&#x27;lvs_database_input&#x27;</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t310" href="#t310">310</a></span><span class="t">        <span class="nam">fingerprints</span><span class="op">.</span><span class="nam">append</span><span class="op">(</span><span class="op">(</span><span class="str">&#x27;LVS database&#x27;</span><span class="op">,</span> <span class="nam">inputs</span><span class="op">.</span><span class="nam">lvs_database_input</span><span class="op">)</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="pln"><span class="n"><a id="t311" href="#t311">311</a></span><span class="t">    <span class="key">else</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t312" href="#t312">312</a></span><span class="t">        <span class="key">raise</span> <span class="nam">ValueError</span><span class="op">(</span><span class="str">&#x27;the LVS database it derives from is missing&#x27;</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t313" href="#t313">313</a></span><span class="t">    <span class="key">for</span> <span class="nam">name</span><span class="op">,</span> <span class="nam">fingerprint</span> <span class="key">in</span> <span class="nam">fingerprints</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t314" href="#t314">314</a></span><span class="t">        <span class="key">if</span> <span class="key">not</span> <span class="nam">is_sha256_digest</span><span class="op">(</span><span class="nam">fingerprint</span><span class="op">.</span><span class="nam">sha256</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t315" href="#t315">315</a></span><span class="t">            <span class="key">raise</span> <span class="nam">ValueError</span><span class="op">(</span><span class="fst">f&#x27;</span><span class="fst">the </span><span class="op">{</span><span class="nam">name</span><span class="op">}</span><span class="fst"> needs a lowercase SHA256 digest</span><span class="fst">&#x27;</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
+    <p class="run"><span class="n"><a id="t316" href="#t316">316</a></span><span class="t">    <span class="key">return</span> <span class="nam">artifacts</span>&nbsp;</span><span class="r"></span></p>
 </main>
 <footer>
     <div class="content">
@@ -403,7 +405,7 @@
             <a class="nav" href="z_b5137d8b20ededf9_solver_identity_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-17 01:51 +0000
+            created at 2026-12-17 11:05 +0000
         </p>
     </div>
 </footer>
