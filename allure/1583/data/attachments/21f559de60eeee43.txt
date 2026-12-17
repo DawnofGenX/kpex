@@ -1,0 +1,1 @@
+c0004-r07 stopped, see C:\Users\runneradmin\AppData\Local\Temp\pytest-of-runneradmin\pytest-0\test_solve_deadline_tracks_sel4\attempts\c0004-r07-f916d19ba7ef4314b01f5abf319f3a9c
