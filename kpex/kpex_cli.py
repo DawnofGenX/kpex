@@ -45,7 +45,7 @@ import sys
 from typing import *
 
 if TYPE_CHECKING:
-    from packaging.version import Version
+    from .common.solver_runner import SolverInputs
     from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
     from kpex_protobuf.kpex.layout.extraction_geometry_pb2 import ExtractionGeometry
     from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
@@ -1413,6 +1413,14 @@ class KpexCLI:
         from .fastercap.fastercap_error import FasterCapExecutionError
         from .fastercap.result_collection import collect_native_fastercap_matrix
         from .common.capacitance_matrix import CapacitanceMatrix, symmetrized_capacitance_matrix
+        from .common.solver_runner import SolverInputs
+        from .fastercap.extraction_result import fastercap_solver_identity
+
+        remove_pex_result(result_stem)
+        root = Path(os.path.abspath(args.output_dir_path))
+        scene = artifact_reference(Path(os.path.abspath(scene_path)), root)
+        deck_files = tuple(artifact_reference(Path(os.path.abspath(path)), root) for path in deck.paths)
+        invocation, solver = fastercap_solver_identity(args.fastercap_exe_path, None)
         version = Tool.FASTERCAP.detect_version(args.fastercap_exe_path)
         report_path = (os.path.join(args.output_dir_path,
                                    f"{args.effective_cell_name}_FasterCap_Report.json")
@@ -1421,7 +1429,9 @@ class KpexCLI:
         # name, never follow a previous symlink.
         if report_path is not None:
             Path(report_path).unlink(missing_ok=True)
-        remove_pex_result(result_stem)
+        if version is not None:
+            solver.version = str(version)
+        inputs = SolverInputs(root, solver, deck_files, invocation)
         try:
             solver_result = run_fastercap(exe_path=args.fastercap_exe_path,
                                           lst_file_path=deck.list_file,
@@ -1432,7 +1442,7 @@ class KpexCLI:
                                           auto_preconditioner=args.fastercap_auto_preconditioner,
                                           galerkin_scheme=args.fastercap_galerkin_scheme,
                                           jacobi_preconditioner=args.fastercap_jacobi_preconditioner,
-                                          report_path=report_path)
+                                          report_path=report_path, _inputs=inputs)
         except FasterCapExecutionError as exc:
             if exc.result.report_path is not None:
                 self.run_result.add_file(FileKind.LOG, exc.result.report_path, engine=ExtractionEngine.FASTERCAP)
@@ -1444,7 +1454,7 @@ class KpexCLI:
             Path(log_path), deck.conductor_ids,
             numerical_report=Path(report_path) if report_path is not None else None,
             expected_input=deck.list_file, expected_version=str(version) if version is not None else None)
-        self.save_fastercap_result(args, deck, scene_path, solver_result, version, native_matrix,
+        self.save_fastercap_result(args, inputs, scene, solver_result, native_matrix,
                                    log_path, report_path, result_path)
 
         # NOTE: the CSV files have the native labels, in the native order
@@ -1508,10 +1518,9 @@ class KpexCLI:
 
     def save_fastercap_result(self,
                               args: argparse.Namespace,
-                              deck: FasterCapDeck,
-                              scene_path: str,
+                              inputs: SolverInputs,
+                              scene: ArtifactReference,
                               run: FasterCapRunResult,
-                              version: Optional[Version],
                               native_matrix: MaxwellCapacitanceMatrix,
                               log_path: str,
                               report_path: Optional[str],
@@ -1521,20 +1530,18 @@ class KpexCLI:
         Called before symmetrization: the transient memory of serializing a large matrix is
         released before the netlist is built.
         """
-        from .fastercap.extraction_result import fastercap_extraction_result, fastercap_solver_identity
+        from .fastercap.extraction_result import fastercap_extraction_result
 
         def absolute(path: str) -> Path:
             return Path(os.path.abspath(path))
 
         result = fastercap_extraction_result(
             cell_name=args.effective_cell_name,
-            root=absolute(args.output_dir_path),
-            scene=absolute(scene_path),
-            inputs=[absolute(path) for path in deck.paths],
+            scene=scene,
+            inputs=inputs,
             log=absolute(log_path),
             report=absolute(report_path) if report_path is not None else None,
             run=run,
-            solver=fastercap_solver_identity(args.fastercap_exe_path, version),
             controlled_environment={'OMP_NUM_THREADS': os.environ['OMP_NUM_THREADS']},
             native_matrix=native_matrix)
         write_pex_result(Path(result_path), result)

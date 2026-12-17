@@ -23,11 +23,14 @@
 #
 """Synthetic FasterCap evidence at the shared process-execution boundary."""
 
+from pathlib import Path
 from typing import Any, Callable, Sequence
 import pytest
+from kpex.common.artifacts import sha256_file
 from kpex.common.solver_runner import (
-    SolverRunResult, SolverExecutionError, SolverTimeoutError, SolverCancelledError,
+    CapturedSolverLog, SolverRunResult, SolverExecutionError, SolverTimeoutError, SolverCancelledError,
 )
+from kpex.fastercap.fastercap_runner import FasterCapRunResult
 from kpex.fastercap.fastercap_error import (
     FasterCapExecutionError, FasterCapTimeoutError, FasterCapCancelledError,
 )
@@ -35,15 +38,19 @@ from kpex.fastercap.fastercap_error import (
 
 def install_calibration_solver(monkeypatch: pytest.MonkeyPatch, callback: Callable):
     def run(arguments: Sequence[str], log_path: str, **kwargs: Any) -> SolverRunResult:
+        def outcome(run: FasterCapRunResult) -> SolverRunResult:
+            path = Path(log_path)
+            log = CapturedSolverLog(path.stat(), sha256_file(path))
+            return SolverRunResult(tuple(arguments), run.returncode, run.duration_seconds, log)
+
         report = next((value.removeprefix('--report=') for value in arguments if value.startswith('--report=')), None)
-        forwarded = {key: value for key, value in kwargs.items() if key != 'name'}
+        forwarded = {key: value for key, value in kwargs.items() if key not in ('name', '_inputs')}
         try:
             result = callback(arguments[0], arguments[-1].strip('"'), log_path,
                               report_path=report, **forwarded)
         except FasterCapExecutionError as exc:
             kind = (SolverTimeoutError if isinstance(exc, FasterCapTimeoutError)
                     else SolverCancelledError if isinstance(exc, FasterCapCancelledError) else SolverExecutionError)
-            result = SolverRunResult(tuple(arguments), exc.result.returncode, exc.result.duration_seconds)
-            raise kind(str(exc), result=result) from exc
-        return SolverRunResult(tuple(arguments), result.returncode, result.duration_seconds)
-    monkeypatch.setattr('kpex.calibration.solve.run_solver', run)
+            raise kind(str(exc), result=outcome(exc.result)) from exc
+        return outcome(result)
+    monkeypatch.setattr('kpex.common.solver_runner.run_solver', run)

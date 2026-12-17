@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from copy import deepcopy
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -34,14 +35,13 @@ import threading
 from typing import List, Optional, Tuple
 
 from ..common.artifacts import (ArtifactError, artifact_path, artifact_reference as reference, copy_artifact,
-                                read_message, sha256_file, validate_output_directory, verify_artifacts,
-                                write_message)
+                                read_message, validate_output_directory, write_message)
 from .validation import CalibrationError
 from .execution_options import SolveOptions, THREAD_ENVIRONMENT_KEYS
 from .backend import calibration_backend
 from ..plugin_api.v1.calibration import CalibrationBackend
 from ..plugin.calibration_registry import FASTERCAP_BACKEND_NAME
-from ..common.solver_runner import run_solver, SolverExecutionError, SolverTimeoutError, SolverCancelledError
+from ..common.solver_runner import SolverInputs, SolverExecutionError, SolverTimeoutError, SolverCancelledError
 from .run_artifacts import capture_outputs, validate_output_specifications
 from .prepared_input import PreparedInput, read_preparation, validated_scenes
 from ..version import __version__
@@ -84,21 +84,19 @@ def _execute(case: CalibrationRunCase, manifest: CalibrationRunManifest, output:
     result = None
     log = output / case.log_path
     try:
-        verify_artifacts(output, case.inputs)
-        if sha256_file(Path(manifest.solver.executable_path)) != manifest.solver.executable_sha256:
-            raise CalibrationError('Solver executable changed before execution')
+        # A backend can read the prepared inputs when constructing its command.
+        inputs = SolverInputs(output, manifest.solver, case.inputs)
+        inputs.verify(manifest.solver.executable_path)
         primary = artifact_path(output, case.primary_input_path)
-        arguments = backend.execution_arguments(case, manifest.solver, output, options)
+        # Command construction must not be able to revise the saved verification baseline.
+        arguments = backend.execution_arguments(deepcopy(case), deepcopy(manifest.solver), output, options)
         if not arguments or arguments[0] != manifest.solver.executable_path:
             raise CalibrationError('Solver command does not use the verified executable')
         checkpoint.execution.arguments.extend(arguments)
         write_message(path, checkpoint, replace=True)
-        result = run_solver(arguments, str(log), name=manifest.solver.name,
+        result = inputs.run(arguments, str(log), name=manifest.solver.name,
                             timeout_seconds=options.solver_timeout_seconds, cwd=str(primary.parent),
                             env=env, cancel_event=cancelled)
-        verify_artifacts(output, case.inputs)
-        if sha256_file(Path(manifest.solver.executable_path)) != manifest.solver.executable_sha256:
-            raise CalibrationError('Solver executable changed during execution')
         checkpoint.execution.status = SolverExecution.SUCCEEDED
     except Exception as exc:
         if isinstance(exc, SolverExecutionError):
@@ -112,8 +110,13 @@ def _execute(case: CalibrationRunCase, manifest: CalibrationRunManifest, output:
         if result.returncode is not None:
             checkpoint.execution.return_code = result.returncode
         checkpoint.execution.duration_seconds = result.duration_seconds
-    if log.is_file():
-        checkpoint.log.CopyFrom(reference(log, output))
+        if result.log is not None:
+            try:
+                checkpoint.log.CopyFrom(result.log.reference(log, output))
+            except (ArtifactError, OSError) as exc:
+                if checkpoint.execution.status == SolverExecution.SUCCEEDED:
+                    checkpoint.execution.status = SolverExecution.FAILED
+                checkpoint.execution.diagnostic += f" Cannot preserve solver log: {exc}"
     try:
         capture_outputs(case, checkpoint, output)
     except (CalibrationError, ArtifactError, OSError) as exc:

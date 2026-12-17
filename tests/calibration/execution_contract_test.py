@@ -24,9 +24,11 @@
 
 """A second, synthetic backend exercises core execution without FasterCap files."""
 
+import os
 from pathlib import Path
 import shutil
 import sys
+import threading
 from typing import Any, Dict, List, Tuple
 from unittest import mock
 
@@ -37,7 +39,7 @@ from kpex.common.artifacts import ArtifactError, artifact_path, artifact_referen
 from kpex.calibration.execution_options import SolveOptions
 from kpex.calibration.patterns import read_patterns
 from kpex.calibration.prepare import prepare_calibration
-from kpex.calibration.solve import solve_calibration
+from kpex.calibration.solve import CalibrationSolveResult, _execute, solve_calibration
 from kpex.calibration.collect import collect_calibration
 from kpex.calibration.run_artifacts import validate_output_specifications, verify_checkpoint_outputs
 from kpex.calibration.validation import CalibrationError
@@ -91,6 +93,16 @@ class EvidenceBackend:
                 "out = Path('../results')\nout.mkdir()\n"
                 "shutil.copyfile('charge.pb', out / 'charge.pb')\n"
                 "print('saved charge evidence', flush=True)\n")
+        if self.mode == 'during':
+            code += "Path('charge.pb').write_bytes(b'changed')\n"
+        elif self.mode == 'replace-log':
+            code += ("log = Path('../solver.log')\nlog.unlink()\n"
+                     "log.write_bytes(b'unrelated bytes')\n")
+        elif self.mode == 'rewrite-log':
+            # Leave foreign bytes beyond stdout regardless of the order of the writes.
+            code += "Path('../solver.log').write_bytes(b'unrelated bytes' * 8)\n"
+        elif self.mode == 'timeout':
+            code += 'import time\ntime.sleep(30)\n'
         if self.mode == 'fail':
             code += 'raise SystemExit(7)\n'
         elif self.mode != 'missing':
@@ -101,6 +113,27 @@ class EvidenceBackend:
 
     def execution_arguments(self, case: CalibrationRunCase, solver: SolverIdentity, root: Path,
                             options: SolveOptions) -> Tuple[str, ...]:
+        # A backend may refresh both a prepared file and its in-memory reference.
+        # Neither can change the evidence already written to the run manifest.
+        if self.mode in ('before', 'refresh-input'):
+            path = root / case.inputs[0].path
+            path.write_bytes(b'changed')
+            if self.mode == 'refresh-input':
+                case.inputs[0].CopyFrom(artifact_reference(path, root))
+        elif self.mode == 'refresh-solver':
+            path = root / 'wrapper'
+            path.write_text('#!/bin/sh\necho replacement\n', encoding='utf-8')
+            solver.executable_sha256 = sha256_file(path)
+        elif self.mode == 'hardlink':
+            (root / case.log_path).hardlink_to(root / case.inputs[0].path)
+        elif self.mode == 'symlink':
+            try:
+                (root / case.log_path).symlink_to(root / case.inputs[0].path)
+            except OSError as exc:
+                pytest.skip(f'Cannot create a symlink: {exc}')
+        elif self.mode == 'stale-log':
+            (root / case.log_path).write_bytes(b'old log')
+            raise CalibrationError('Cannot construct command')
         return solver.executable_path, str(root / case.primary_input_path)
 
     def collect_result(self, case: CalibrationRunCase, checkpoint: CalibrationRunCheckpoint,
@@ -116,9 +149,51 @@ class EvidenceBackend:
         record.status = CalibrationCaseResult.COLLECTED
 
 
-@pytest.mark.parametrize('mode', ['success', 'missing', 'fail', 'unreadable'])
-def test_shared_execution_collects_multiple_declared_outputs_without_tool_file_assumptions(
-        tmp_path: Path, pattern_data: Dict[str, Any], tech_info: TechInfo, monkeypatch: pytest.MonkeyPatch, mode: str):
+@pytest.mark.parametrize('mode', ['stale', 'before', 'refresh-input', 'refresh-solver', 'during'])
+def test_invalidated_case_keeps_only_actual_execution_evidence(tmp_path: Path, mode: str):
+    backend = EvidenceBackend(mode)
+    solver = backend.solver_identity(sys.executable)
+    options = backend.default_options()
+    if mode == 'refresh-solver':
+        wrapper = tmp_path / 'wrapper'
+        wrapper.write_text('#!/bin/sh\necho original\n', encoding='utf-8')
+        wrapper.chmod(0o755)
+        solver.executable_path = str(wrapper.resolve())
+        solver.executable_sha256 = sha256_file(wrapper)
+    manifest = CalibrationRunManifest(solver=solver)
+    case = manifest.cases.add(case_id='test', log_path='cases/test/solver.log',
+                              checkpoint_path='cases/test/checkpoint.pb.json')
+    directory = tmp_path / 'cases/test'
+    directory.mkdir(parents=True)
+    inputs, primary = backend.prepare_case(None, directory / 'inputs', options, solver, case)
+    case.inputs.extend(artifact_reference(path, tmp_path) for path in inputs)
+    case.primary_input_path = primary.relative_to(tmp_path).as_posix()
+    if mode == 'stale':
+        inputs[0].write_bytes(b'changed')
+    with mock.patch.object(backend, 'execution_arguments', wraps=backend.execution_arguments) as command:
+        _execute(case, manifest, tmp_path, options, backend, threading.Event())
+    assert command.call_count == (0 if mode == 'stale' else 1)
+
+    checkpoint = read_message(tmp_path / case.checkpoint_path, CalibrationRunCheckpoint())
+    assert checkpoint.execution.status == SolverExecution.FAILED
+    subject = 'executable' if mode == 'refresh-solver' else 'charge.pb'
+    assert subject in checkpoint.execution.diagnostic and 'changed' in checkpoint.execution.diagnostic
+    assert manifest.solver == solver
+    expected = [] if mode == 'stale' else [solver.executable_path, str(primary)]
+    assert list(checkpoint.execution.arguments) == expected
+    if mode != 'during':
+        assert not checkpoint.execution.HasField('return_code')
+        assert not (tmp_path / case.log_path).exists()
+        assert not checkpoint.outputs
+    else:
+        assert checkpoint.execution.HasField('return_code') and checkpoint.execution.return_code == 0
+        assert checkpoint.log == artifact_reference(tmp_path / case.log_path, tmp_path)
+        assert len(checkpoint.outputs) == 2
+
+
+@pytest.fixture
+def evidence_run(tmp_path: Path, pattern_data: Dict[str, Any], tech_info: TechInfo,
+                 monkeypatch: pytest.MonkeyPatch, mode: str) -> CalibrationSolveResult:
     import json
     source = tmp_path / 'patterns.pb.json'
     pattern_data['patterns'] = pattern_data['patterns'][:1]
@@ -127,7 +202,55 @@ def test_shared_execution_collects_multiple_declared_outputs_without_tool_file_a
     backend = EvidenceBackend(mode)
     monkeypatch.setattr('kpex.calibration.solve.calibration_backend', lambda name: backend)
     monkeypatch.setattr('kpex.calibration.collect.calibration_backend', lambda name: backend)
-    output = solve_calibration(prepared.manifest_path, tmp_path / 'run with spaces', solver_name='contract-fixture')
+    if mode == 'launch-error':
+        monkeypatch.setattr('subprocess.Popen', mock.Mock(side_effect=OSError('fixture launch failure')))
+    options = SolveOptions(solver_timeout_seconds=1) if mode == 'timeout' else None
+    return solve_calibration(prepared.manifest_path, tmp_path / 'run with spaces',
+                             solver_name='contract-fixture', options=options)
+
+
+@pytest.mark.parametrize('mode', [
+    'hardlink', 'symlink', 'stale-log', 'launch-error', 'fail', 'timeout', 'rewrite-log',
+    pytest.param('replace-log', marks=pytest.mark.skipif(os.name != 'posix', reason='unlink open log')),
+])
+def test_checkpoint_and_collection_only_include_captured_log(evidence_run: CalibrationSolveResult, mode: str):
+    root = evidence_run.manifest_path.parent
+    case, = read_message(evidence_run.manifest_path, CalibrationRunManifest()).cases
+    checkpoint = read_message(root / case.checkpoint_path, CalibrationRunCheckpoint())
+    collection = read_message(evidence_run.collection_path, CalibrationCollection())
+    log = root / case.log_path
+    copied = evidence_run.collection_path.parent / 'runs' / case.log_path
+    # A rejected log and a failed launch can both lack an exit code. Only
+    # the latter opened the log, which is genuine evidence even when empty.
+    captured = mode in ('launch-error', 'fail', 'timeout')
+    expected = SolverExecution.TIMED_OUT if mode == 'timeout' else SolverExecution.FAILED
+    assert checkpoint.execution.status == expected, checkpoint
+    assert checkpoint.execution.HasField('return_code') == (mode in ('fail', 'timeout', 'replace-log', 'rewrite-log'))
+    assert collection.cases[0].status == CalibrationCaseResult.EXECUTION_FAILED
+    assert checkpoint.HasField('log') == captured
+    assert (log in evidence_run.written_paths) == captured
+    assert (copied in evidence_run.written_paths) == captured
+    assert copied.exists() == captured
+    assert (f'runs/{case.log_path}' in [item.path for item in collection.artifacts]) == captured
+    if captured:
+        assert checkpoint.log == artifact_reference(log, root)
+        assert copied.read_bytes() == log.read_bytes()
+        assert log.read_text(encoding='utf-8').splitlines() == (
+            [] if mode == 'launch-error' else ['saved charge evidence'])
+    elif mode in ('symlink', 'hardlink'):
+        assert log.samefile(root / case.inputs[0].path)
+        assert sha256_file(root / case.inputs[0].path) == case.inputs[0].sha256
+    elif mode == 'stale-log':
+        assert log.read_bytes() == b'old log'
+    else:
+        assert checkpoint.execution.return_code == 0
+        assert log.read_bytes().endswith(b'unrelated bytes')
+
+
+@pytest.mark.parametrize('mode', ['success', 'missing', 'fail', 'unreadable'])
+def test_shared_execution_collects_multiple_declared_outputs_without_tool_file_assumptions(
+        tmp_path: Path, evidence_run: CalibrationSolveResult, mode: str):
+    output = evidence_run
     collection = read_message(output.collection_path, CalibrationCollection())
     case, = collection.cases
     assert case.status == {'success': CalibrationCaseResult.COLLECTED,

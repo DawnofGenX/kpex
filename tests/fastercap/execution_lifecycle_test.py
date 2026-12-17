@@ -64,6 +64,28 @@ def child_runner(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Callable:
     return start
 
 
+@pytest.mark.skipif(os.name != 'posix', reason='POSIX named pipe')
+def test_fifo_log_cannot_block_before_watchdog(tmp_path: Path):
+    # The runner starts its watchdog only after opening the log. Bound this
+    # check from outside, with no reader to let a blocking open complete.
+    log = tmp_path / 'solver.log'
+    os.mkfifo(log)
+    source = """
+import sys
+from kpex.common.solver_runner import SolverExecutionError, run_solver
+try:
+    run_solver([sys.executable, '-V'], sys.argv[1], name='fixture', timeout_seconds=1)
+except SolverExecutionError as exc:
+    assert exc.result.returncode is None, exc
+else:
+    raise AssertionError('solver launched with FIFO log')
+"""
+    result = subprocess.run([sys.executable, '-c', source, str(log)], capture_output=True,
+                            text=True, encoding='utf-8', errors='replace', timeout=5)
+    assert result.returncode == 0, result.stderr
+    assert log.is_fifo()
+
+
 def test_success_records_command_and_environment(child_runner: Callable, tmp_path: Path):
     original = dict(os.environ)
     env = os.environ.copy()
