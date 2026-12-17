@@ -491,6 +491,7 @@ class ExtractionGeometryRegions:
         self.geometry = geometry
         self.snapshot = snapshot
         self.tech = tech
+        self._regions: Dict[LVSLayerName, kdb.Region] = {}
 
     @property
     def dbu(self) -> float:
@@ -507,29 +508,29 @@ class ExtractionGeometryRegions:
                        klayout_point(bounds.upper_right, 'The layout bounds'))
 
     @cached_property
-    def regions_by_lvs_layer_name(self) -> Dict[LVSLayerName, kdb.Region]:
-        """
-        The net shapes of each layer that has net shapes, in the order of the geometry
-        """
-        net_names = {net.id: net.name for net in snapshot_top_circuit(self.snapshot).nets}
-        regions: Dict[LVSLayerName, kdb.Region] = {}
-        for layer in self.geometry.layers:
-            if not layer.net_shapes:
-                continue
+    def _layers(self) -> Dict[LVSLayerName, ExtractionGeometry.Layer]:
+        # Determine the source layers in geometry order without converting their polygons.
+        return {layer.lvs_layer_name: layer for layer in self.geometry.layers if layer.net_shapes}
+
+    @cached_property
+    def _net_names(self) -> Dict[int, NetName]:
+        return {net.id: net.name for net in snapshot_top_circuit(self.snapshot).nets}
+
+    def _region(self, name: LVSLayerName) -> kdb.Region:
+        if name not in self._regions:
             region = kdb.Region()
             region.enable_properties()
-            for net_shapes in layer.net_shapes:
-                net_name = net_names[net_shapes.net_id]
-                what = f"net '{net_name}' on LVS layer '{layer.lvs_layer_name}'"
+            for net_shapes in self._layers[name].net_shapes:
+                net_name = self._net_names[net_shapes.net_id]
+                what = f"net '{net_name}' on LVS layer '{name}'"
                 for polygon in net_shapes.polygons:
                     region.insert(kdb.PolygonWithProperties(klayout_polygon(polygon, what), {'net': net_name}))
-            regions[layer.lvs_layer_name] = region
-        return regions
+            self._regions[name] = region
+        return self._regions[name]
 
     @cached_property
     def lvs_layer_names_by_gds_pair(self) -> Dict[GDSPair, List[LVSLayerName]]:
-        names_by_gds_pair, _ = extracted_lvs_layer_names(self.regions_by_lvs_layer_name.keys(), self.tech,
-                                                         self.blackbox_devices)
+        names_by_gds_pair, _ = extracted_lvs_layer_names(self._layers, self.tech, self.blackbox_devices)
         return names_by_gds_pair
 
     def shapes_of_layer(self,
@@ -537,14 +538,14 @@ class ExtractionGeometryRegions:
                         mark_device_capacitor_plates: bool = False,
                         lvs_layer_names: Optional[Sequence[LVSLayerName]] = None) -> Optional[kdb.Region]:
         """
-        See KLayoutExtractionContext.shapes_of_layer
+        See KLayoutExtractionContext.shapes_of_layer. Only the selected source layers are converted
+        to KLayout coordinates and regions. Each conversion is cached on this geometry.
         """
         names = [name for name in self.lvs_layer_names_by_gds_pair.get(gds_pair, [])
                  if lvs_layer_names is None or name in lvs_layer_names]
         if not names:
             return None
-        return layer_region([(name, self.regions_by_lvs_layer_name[name]) for name in names], self.tech,
-                            mark_device_capacitor_plates)
+        return layer_region([(name, self._region(name)) for name in names], self.tech, mark_device_capacitor_plates)
 
     @cached_property
     def mos_channels(self) -> kdb.Region:
