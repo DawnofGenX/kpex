@@ -24,6 +24,8 @@
 
 """The saved result of FasterCap extraction: what the writer records, and what extraction saves and lists."""
 
+import io
+import os
 from pathlib import Path
 import sys
 from typing import Any, List
@@ -34,6 +36,7 @@ import pytest
 
 from kpex.common.artifacts import ArtifactError, ProtobufEncoding, read_message, sha256_file
 from kpex.common.pex_result import read_pex_result
+from kpex.common.solver_runner import SolverInputs
 from kpex.fastercap.fastercap_error import FasterCapError, FasterCapExecutionError
 from kpex.fastercap.fastercap_runner import FasterCapRunResult
 from kpex.fastercap.extraction_result import fastercap_extraction_result, fastercap_solver_identity
@@ -84,8 +87,8 @@ def test_file_outside_the_result_directory_is_rejected(tmp_path: Path):
     result = read_message(saved.path, PEXResult(), encoding=saved.encoding).top_cell_extraction_result.c_result.field_solver_result
     with pytest.raises(ArtifactError, match='is not below'):
         fastercap_extraction_result(
-            cell_name=CELL_NAME, root=tmp_path / 'other', scene=saved.scene, inputs=saved.inputs, log=saved.log,
-            report=saved.report, run=FasterCapRunResult(('FasterCap',), 0, 0.1), solver=result.solver,
+            cell_name=CELL_NAME, scene=result.scene, inputs=SolverInputs(saved.path.parent, result.solver, result.inputs),
+            log=tmp_path / 'other' / 'solver.log', report=saved.report, run=FasterCapRunResult(('FasterCap',), 0, 0.1),
             controlled_environment={}, native_matrix=result.native_matrix)
 
 
@@ -96,6 +99,78 @@ def test_undetected_version_is_recorded_as_unknown():
 def test_missing_executable_is_reported(tmp_path: Path):
     with pytest.raises(FasterCapError, match='was not found'):
         fastercap_solver_identity(str(tmp_path / 'absent'), None)
+
+
+@pytest.mark.parametrize('change', ['none', 'before', 'path', 'panel', 'executable', 'scene', 'launch'])
+def test_layout_binds_solver_and_deck_at_launch(tmp_path: Path, change: str):
+    from packaging.version import Version
+    from kpex.kpex_cli import KpexCLI
+    from kpex.tool_version_constraints import Tool
+
+    files = write_fastercap_deck(tmp_path / 'deck with spaces')
+    deck = files.deck(['A'])
+    program = tmp_path / 'solver.exe'
+    program.write_bytes(b'original')
+    program.chmod(0o755)
+    digest = sha256_file(program)
+    args = fastercap_extraction_args(tmp_path)
+    args.fastercap_exe_path = program.name
+    cli = KpexCLI()
+    cli.run_result = mock.Mock()
+    path = tmp_path / f'{CELL_NAME}_FasterCap_Result.pb'
+    path.write_bytes(b'stale result')
+
+    def detect(executable: str) -> Version:
+        # The report decision must describe the same program as the launch.
+        if change == 'before':
+            program.write_bytes(b'replacement')
+        if change == 'path':
+            # Even an identical binary at a different location is a different command target.
+            other = tmp_path / 'other'
+            other.mkdir()
+            replacement = other / program.name
+            replacement.write_bytes(program.read_bytes())
+            replacement.chmod(0o755)
+            os.environ['PATH'] = str(other) + os.pathsep + os.environ['PATH']
+        return Version('6.2.1')
+
+    def launch(arguments: List[str], **kwargs: Any) -> Any:
+        if change == 'launch':
+            raise OSError('cannot start fixture')
+        if change == 'scene':
+            files.scene.write_bytes(b'replacement')
+        if change == 'panel':
+            files.inputs[1].write_bytes(b'replacement')
+        if change == 'executable':
+            program.write_bytes(b'replacement')
+        return mock.Mock(returncode=0, stdout=io.StringIO(
+            'Capacitance matrix is:\nDimension 1 x 1\ng1_A 2e-9\n'))
+
+    with mock.patch.dict(os.environ, {'PATH': str(tmp_path) + os.pathsep + os.environ['PATH']}), \
+         mock.patch.object(Tool, 'detect_version', side_effect=detect), \
+         mock.patch('kpex.common.solver_runner.subprocess.Popen', side_effect=launch) as start, \
+         mock.patch('kpex.common.capacitance_matrix.symmetrized_capacitance_matrix', side_effect=MatrixObserved):
+        expected = {'none': MatrixObserved, 'scene': ArtifactError}.get(change, FasterCapExecutionError)
+        with pytest.raises(expected) as caught:
+            cli.run_fastercap_extraction(args, mock.Mock(), deck, str(files.scene), None, mock.Mock())
+
+    log = tmp_path / f'{CELL_NAME}_FasterCap_Output.txt'
+    assert start.call_count == (0 if change in ('before', 'path') else 1)
+    if change != 'none':
+        assert not path.exists()
+        if change == 'scene':
+            assert files.scene.name in str(caught.value)
+        else:
+            assert caught.value.result.returncode == (None if change in ('before', 'path', 'launch') else 0)
+        if change in ('panel', 'executable', 'scene'):
+            assert 'g1_A' in log.read_text(encoding='utf-8')
+        return
+    assert start.call_args.kwargs['executable'] == str(program.resolve())
+    saved = read_pex_result(path).top_cell_extraction_result.c_result.field_solver_result
+    assert (saved.solver.executable_path, saved.solver.executable_sha256) == (str(program.resolve()), digest)
+    assert list(saved.execution.arguments) == start.call_args.args[0] == [
+        program.name, '-b', '-i', '-v', '-a0.05', '-d0.5', '-f0', '-ap', f'"{deck.list_file}"']
+    assert [item.sha256 for item in saved.inputs] == [sha256_file(item) for item in files.inputs]
 
 
 class MatrixObserved(Exception):

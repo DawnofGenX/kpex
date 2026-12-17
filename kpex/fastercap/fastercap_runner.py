@@ -39,6 +39,10 @@ from ..common.capacitance_matrix import CapacitanceMatrix
 from .fastercap_error import FasterCapError, FasterCapExecutionError, FasterCapTimeoutError, FasterCapCancelledError
 
 
+if TYPE_CHECKING:
+    from ..common.solver_runner import SolverInputs
+
+
 # NOTE: the exit codes of FasterCap 6.2 (see the README of iic-jku/FasterCap), earlier versions exit 0 or 1.
 #       75 fails the run too, as the matrix it prints, the one of the last iteration, misses the tolerance
 FASTERCAP_EXIT_CODE_MEANINGS: Dict[int, str] = {
@@ -145,7 +149,8 @@ def run_fastercap(exe_path: str,
                   mesh_refinement: Optional[float] = None,
                   gmres_tolerance: Optional[float] = None,
                   cancel_event: Optional[threading.Event] = None,
-                  report_path: Optional[str] = None) -> FasterCapRunResult:
+                  report_path: Optional[str] = None,
+                  _inputs: Optional['SolverInputs'] = None) -> FasterCapRunResult:
     """Run and stream FasterCap, retaining the log on errors and timeouts.
 
     ``env`` is a complete child environment, as for ``subprocess.Popen``. A
@@ -174,8 +179,9 @@ def run_fastercap(exe_path: str,
     subproc(f"{' '.join(args)}, output file: {log_path}")
     rule('FasterCap Output')
     try:
-        result = run_solver(args, log_path, name='FasterCap', timeout_seconds=timeout_seconds,
-                            cwd=cwd, env=env, cancel_event=cancel_event)
+        run = run_solver if _inputs is None else _inputs.run
+        result = run(args, log_path, name='FasterCap', timeout_seconds=timeout_seconds,
+                     cwd=cwd, env=env, cancel_event=cancel_event)
     except SolverExecutionError as exc:
         result = FasterCapRunResult(exc.result.arguments, exc.result.returncode, exc.result.duration_seconds,
                                     report_path if report_path and os.path.isfile(report_path) else None)

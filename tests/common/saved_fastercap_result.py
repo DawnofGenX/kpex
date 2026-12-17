@@ -33,7 +33,8 @@ from pathlib import Path
 import sys
 from typing import List, Optional, Sequence
 
-from kpex.common.artifacts import ProtobufEncoding, write_message
+from kpex.common.artifacts import ProtobufEncoding, artifact_reference, write_message
+from kpex.common.solver_runner import SolverInputs
 from kpex.fastercap.pex25d_exporter import FasterCapDeck
 
 CELL_NAME = 'cell'
@@ -112,7 +113,7 @@ def save_fastercap_result(directory: Path, rows: Sequence[Sequence[float]], *,
     from kpex.fastercap.result_collection import collect_native_fastercap_matrix
 
     files = write_fastercap_deck(directory / 'FasterCap_Input_Files')
-    scene, (list_file, geometry) = files.scene, files.inputs
+    scene, list_file = files.scene, files.inputs[0]
     log = directory / f'{CELL_NAME}_FasterCap_Output.txt'
     report = directory / f'{CELL_NAME}_FasterCap_Report.json' if with_report else None
     labels = [f'g{index + 1}_{name}' for index, name in enumerate(conductor_ids)]
@@ -120,10 +121,11 @@ def save_fastercap_result(directory: Path, rows: Sequence[Sequence[float]], *,
     matrix = collect_native_fastercap_matrix(log, conductor_ids, numerical_report=report,
                                              expected_input=str(list_file), expected_version=FASTERCAP_VERSION)
     result = fastercap_extraction_result(
-        cell_name=CELL_NAME, root=directory, scene=scene, inputs=[list_file, geometry], log=log, report=report,
+        cell_name=CELL_NAME, scene=artifact_reference(scene, directory), log=log, report=report,
+        inputs=SolverInputs(directory, fastercap_solver_identity(sys.executable, Version(FASTERCAP_VERSION)),
+                            tuple(artifact_reference(path, directory) for path in files.inputs)),
         run=FasterCapRunResult(('FasterCap', str(list_file)), 0, 0.25, str(report) if report else None),
-        solver=fastercap_solver_identity(sys.executable, Version(FASTERCAP_VERSION)),
         controlled_environment={'OMP_NUM_THREADS': '1'}, native_matrix=matrix)
     path = write_message(directory / f'{CELL_NAME}_FasterCap_Result{encoding.suffix}', result, encoding=encoding)
     return SavedFasterCapResult(path=path, encoding=encoding, conductor_ids=list(conductor_ids), scene=scene,
-                                inputs=[list_file, geometry], log=log, report=report)
+                                inputs=files.inputs, log=log, report=report)

@@ -27,6 +27,7 @@
 from pathlib import Path
 import shutil
 import sys
+import threading
 from typing import Any, Dict, List, Tuple
 from unittest import mock
 
@@ -37,7 +38,7 @@ from kpex.common.artifacts import ArtifactError, artifact_path, artifact_referen
 from kpex.calibration.execution_options import SolveOptions
 from kpex.calibration.patterns import read_patterns
 from kpex.calibration.prepare import prepare_calibration
-from kpex.calibration.solve import solve_calibration
+from kpex.calibration.solve import _execute, solve_calibration
 from kpex.calibration.collect import collect_calibration
 from kpex.calibration.run_artifacts import validate_output_specifications, verify_checkpoint_outputs
 from kpex.calibration.validation import CalibrationError
@@ -91,6 +92,8 @@ class EvidenceBackend:
                 "out = Path('../results')\nout.mkdir()\n"
                 "shutil.copyfile('charge.pb', out / 'charge.pb')\n"
                 "print('saved charge evidence', flush=True)\n")
+        if self.mode == 'during':
+            code += "Path('charge.pb').write_bytes(b'changed')\n"
         if self.mode == 'fail':
             code += 'raise SystemExit(7)\n'
         elif self.mode != 'missing':
@@ -101,6 +104,9 @@ class EvidenceBackend:
 
     def execution_arguments(self, case: CalibrationRunCase, solver: SolverIdentity, root: Path,
                             options: SolveOptions) -> Tuple[str, ...]:
+        if self.mode == 'before':
+            # A change after preparation, while the backend builds its command.
+            (root / case.inputs[0].path).write_bytes(b'changed')
         return solver.executable_path, str(root / case.primary_input_path)
 
     def collect_result(self, case: CalibrationRunCase, checkpoint: CalibrationRunCheckpoint,
@@ -114,6 +120,40 @@ class EvidenceBackend:
                 record.evaluations.append(value)
         record.primary_derivation = Derivation.FIELD_ENERGY
         record.status = CalibrationCaseResult.COLLECTED
+
+
+@pytest.mark.parametrize('mode', ['stale', 'before', 'during'])
+def test_invalidated_case_keeps_only_actual_execution_evidence(tmp_path: Path, mode: str):
+    backend = EvidenceBackend(mode)
+    solver = backend.solver_identity(sys.executable)
+    options = backend.default_options()
+    manifest = CalibrationRunManifest(solver=solver)
+    case = manifest.cases.add(case_id='test', log_path='cases/test/solver.log',
+                              checkpoint_path='cases/test/checkpoint.pb.json')
+    directory = tmp_path / 'cases/test'
+    directory.mkdir(parents=True)
+    inputs, primary = backend.prepare_case(None, directory / 'inputs', options, solver, case)
+    case.inputs.extend(artifact_reference(path, tmp_path) for path in inputs)
+    case.primary_input_path = primary.relative_to(tmp_path).as_posix()
+    if mode == 'stale':
+        inputs[0].write_bytes(b'changed')
+    with mock.patch.object(backend, 'execution_arguments', wraps=backend.execution_arguments) as command:
+        _execute(case, manifest, tmp_path, options, backend, threading.Event())
+    assert command.call_count == (0 if mode == 'stale' else 1)
+
+    checkpoint = read_message(tmp_path / case.checkpoint_path, CalibrationRunCheckpoint())
+    assert checkpoint.execution.status == SolverExecution.FAILED
+    assert 'charge.pb' in checkpoint.execution.diagnostic and 'changed' in checkpoint.execution.diagnostic
+    expected = [] if mode == 'stale' else [solver.executable_path, str(primary)]
+    assert list(checkpoint.execution.arguments) == expected
+    if mode != 'during':
+        assert not checkpoint.execution.HasField('return_code')
+        assert not (tmp_path / case.log_path).exists()
+        assert not checkpoint.outputs
+    else:
+        assert checkpoint.execution.HasField('return_code') and checkpoint.execution.return_code == 0
+        assert checkpoint.log == artifact_reference(tmp_path / case.log_path, tmp_path)
+        assert len(checkpoint.outputs) == 2
 
 
 @pytest.mark.parametrize('mode', ['success', 'missing', 'fail', 'unreadable'])

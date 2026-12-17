@@ -36,7 +36,7 @@ from kpex.fastercap.fastercap_error import (
 def install_calibration_solver(monkeypatch: pytest.MonkeyPatch, callback: Callable):
     def run(arguments: Sequence[str], log_path: str, **kwargs: Any) -> SolverRunResult:
         report = next((value.removeprefix('--report=') for value in arguments if value.startswith('--report=')), None)
-        forwarded = {key: value for key, value in kwargs.items() if key != 'name'}
+        forwarded = {key: value for key, value in kwargs.items() if key not in ('name', '_executable')}
         try:
             result = callback(arguments[0], arguments[-1].strip('"'), log_path,
                               report_path=report, **forwarded)
@@ -46,4 +46,4 @@ def install_calibration_solver(monkeypatch: pytest.MonkeyPatch, callback: Callab
             result = SolverRunResult(tuple(arguments), exc.result.returncode, exc.result.duration_seconds)
             raise kind(str(exc), result=result) from exc
         return SolverRunResult(tuple(arguments), result.returncode, result.duration_seconds)
-    monkeypatch.setattr('kpex.calibration.solve.run_solver', run)
+    monkeypatch.setattr('kpex.common.solver_runner.run_solver', run)

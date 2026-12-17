@@ -28,11 +28,11 @@ from __future__ import annotations
 
 from pathlib import Path
 import shutil
-from typing import Mapping, Optional, Sequence, TYPE_CHECKING
+from typing import Mapping, Optional, TYPE_CHECKING
 
 from .fastercap_error import FasterCapError
 from .result_collection import CAPACITANCE_DERIVATION
-from ..common.artifacts import artifact_reference, sha256_file
+from ..common.artifacts import artifact_reference, sha256_file, verify_artifacts
 from ..common.pex_result import PEX_RESULT_SCHEMA_VERSION
 from ..common.solver_identity import host_solver_identity
 from ..plugin.calibration_registry import FASTERCAP_BACKEND_NAME
@@ -40,6 +40,8 @@ from ..version import __version__
 
 if TYPE_CHECKING:
     from packaging.version import Version
+    from ..common.solver_runner import SolverInputs
+    from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
     from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import MaxwellCapacitanceMatrix
     from kpex_protobuf.kpex.result.pex_result_pb2 import PEXResult
     from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverIdentity
@@ -48,7 +50,7 @@ if TYPE_CHECKING:
 
 def fastercap_solver_identity(executable: str, version: Optional[Version]) -> SolverIdentity:
     """
-    The FasterCap that ran, hashed after its run
+    Identify the executable before launch so a later replacement cannot become the recorded solver.
 
     :param executable: as it was run
     :param version: as detected before the run; None, if it couldn't be, is recorded as ''
@@ -63,17 +65,14 @@ def fastercap_solver_identity(executable: str, version: Optional[Version]) -> So
 
 def fastercap_extraction_result(*,
                                 cell_name: str,
-                                root: Path,
-                                scene: Path,
-                                inputs: Sequence[Path],
+                                scene: ArtifactReference,
+                                inputs: SolverInputs,
                                 log: Path,
                                 report: Optional[Path],
                                 run: FasterCapRunResult,
-                                solver: SolverIdentity,
                                 controlled_environment: Mapping[str, str],
                                 native_matrix: MaxwellCapacitanceMatrix) -> PEXResult:
     """
-    :param root: the directory of the saved result, which all files must be below
     :param scene: the physical scene that the solver input was exported from
     :param inputs: the files of the solver input, the primary input first
     :param report: the numerical report, None for a run with a log only
@@ -86,7 +85,9 @@ def fastercap_extraction_result(*,
     result = PEXResult(schema_version=PEX_RESULT_SCHEMA_VERSION, kpex_version=__version__)
     result.top_cell_extraction_result.cell_name = cell_name
     capacitance = result.top_cell_extraction_result.c_result.field_solver_result
-    capacitance.solver.CopyFrom(solver)
+    root = inputs.root
+    verify_artifacts(root, [scene])
+    capacitance.solver.CopyFrom(inputs.solver)
     execution = capacitance.execution
     execution.status = SolverExecution.SUCCEEDED
     execution.arguments.extend(run.arguments)
@@ -94,8 +95,8 @@ def fastercap_extraction_result(*,
         execution.return_code = run.returncode
     execution.duration_seconds = run.duration_seconds
     execution.controlled_environment.update(controlled_environment)
-    capacitance.scene.CopyFrom(artifact_reference(scene, root))
-    capacitance.inputs.extend(artifact_reference(path, root) for path in inputs)
+    capacitance.scene.CopyFrom(scene)
+    capacitance.inputs.extend(inputs.artifacts)
     capacitance.log.CopyFrom(artifact_reference(log, root))
     capacitance.source_artifacts.append(capacitance.log)
     if report is not None:

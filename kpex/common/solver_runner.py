@@ -30,14 +30,20 @@ non-detached descendants on cancellation; it does not impose a memory limit.
 from dataclasses import dataclass
 import math
 import os
+from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
 import threading
 import time
-from typing import Mapping, Optional, Sequence, Tuple
+from typing import Mapping, Optional, Sequence, Tuple, TYPE_CHECKING
 
 from ..log import subproc
+
+if TYPE_CHECKING:
+    from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
+    from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverIdentity
 
 
 @dataclass(frozen=True)
@@ -59,6 +65,49 @@ class SolverTimeoutError(SolverExecutionError):
 
 class SolverCancelledError(SolverExecutionError):
     """The owner cancelled the process."""
+
+
+@dataclass(frozen=True)
+class SolverInputs:
+    """The executable and prepared files a successful run must still describe."""
+
+    root: Path
+    solver: 'SolverIdentity'
+    artifacts: Sequence['ArtifactReference']
+
+    def verify(self, executable: str, *, after_execution: bool = False):
+        from .artifacts import ArtifactError, sha256_file, verify_artifacts
+
+        verify_artifacts(self.root, self.artifacts)
+        path = Path(self.solver.executable_path)
+        # A layout command can name a symlink or use PATH. Keep that spelling in argv,
+        # but pass the verified path to Popen so it does not search for a different program.
+        try:
+            resolved = shutil.which(executable) if executable != str(path) else executable
+            matches = resolved is not None and Path(resolved).resolve() == path
+        except (OSError, RuntimeError) as exc:
+            raise ArtifactError(f"Cannot resolve solver executable '{executable}': {exc}") from exc
+        if not matches or sha256_file(path) != self.solver.executable_sha256:
+            phase = 'during' if after_execution else 'before'
+            raise ArtifactError(f'Solver executable changed {phase} execution')
+
+    def run(self, arguments: Sequence[str], log_path: str, *, name: str,
+            timeout_seconds: Optional[float] = None, cwd: Optional[str] = None,
+            env: Optional[Mapping[str, str]] = None,
+            cancel_event: Optional[threading.Event] = None) -> SolverRunResult:
+        """Check after command preparation. Preserve the process outcome if the final check fails."""
+        from .artifacts import ArtifactError
+
+        result = SolverRunResult(tuple(arguments), None, 0)
+        try:
+            self.verify(result.arguments[0])
+            result = run_solver(result.arguments, log_path, name=name, timeout_seconds=timeout_seconds,
+                                cwd=cwd, env=env, cancel_event=cancel_event,
+                                _executable=self.solver.executable_path)
+            self.verify(result.arguments[0], after_execution=True)
+        except (ArtifactError, OSError) as exc:
+            raise SolverExecutionError(str(exc), result=result) from exc
+        return result
 
 
 def _stop_process(proc: subprocess.Popen, *, include_exited_group: bool = False):
@@ -96,7 +145,8 @@ def _stop_process(proc: subprocess.Popen, *, include_exited_group: bool = False)
 def run_solver(arguments: Sequence[str], log_path: str, *, name: str,
                timeout_seconds: Optional[float] = None, cwd: Optional[str] = None,
                env: Optional[Mapping[str, str]] = None,
-               cancel_event: Optional[threading.Event] = None) -> SolverRunResult:
+               cancel_event: Optional[threading.Event] = None,
+               _executable: Optional[str] = None) -> SolverRunResult:
     args = list(arguments)
     if not args or any(not isinstance(value, str) or not value or '\0' in value for value in args):
         raise ValueError('Solver arguments must be nonempty strings without NUL characters')
@@ -122,6 +172,7 @@ def run_solver(arguments: Sequence[str], log_path: str, *, name: str,
         with log_file as f:
             try:
                 proc = subprocess.Popen(args,
+                                        executable=_executable,
                                         stdin=subprocess.DEVNULL,
                                         stdout=subprocess.PIPE,
                                         stderr=subprocess.STDOUT,
