@@ -267,9 +267,13 @@ in another Unicode normalization on macOS:
 - a file that the result of `--from-result` refers to
 
 Both copies of the run metadata must leave inputs and generated files free, including the logs,
-netlists, engine scripts and both encodings of saved results. This also applies to the directories
-of `--out-result`. For example, `--out-result out/kpex_plain.log/run.json` would prevent the next
-run with `--out-dir out` from opening its log.
+netlists, engine scripts, solver input list, active LVS cache and both encodings of saved results.
+Neither copy may occupy a directory these files need. The directories of `--out-result` must also
+leave the files themselves free. For example, `--out-result out/kpex_plain.log/run.json` would
+prevent the next run with `--out-dir out` from opening its log.
+
+The solver input directory reserves `.geo` and `.stl` names, and the geometry preview directory
+reserves `.stl` names. The layout determines the individual names only during export.
 
 It exits with code 2 for files named on the command line and the initial logs in `--out-dir`,
 and with 1 for collisions known only from the saved result or the run directory.
@@ -715,8 +719,9 @@ It is written:
   finds no directory for, e.g. a file, a symbolic link to nothing or a missing directory
 - with `--from-result` or a destination under `--out-dir`, only once the arguments identify the
   files of the run. The same delay applies if `--out-dir` contains a directory or link, or cannot
-  be listed. An individual file in an earlier run can link to the destination or a parent outside
-  `--out-dir`, so the check also precedes creation of any missing directories
+  be listed, or if the run uses a separate LVS cache. An individual file in an earlier run can
+  link to the destination or a parent outside `--out-dir`, so the check also precedes creation of
+  any missing directories
 - at the start of each stage, so that a run killed by the OS (e.g. for its memory) leaves the
   stage it was in, with `exit_code` `null`
 - when the run ends, also if it fails. Each copy is written only if its path has passed the checks

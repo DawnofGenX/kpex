@@ -917,7 +917,10 @@ class KpexCLI:
         #       the files of the run are checked once validate_args knows them (#804)
         outputs = KpexCLI.other_output_files(args)
         inputs = KpexCLI.input_files(args)
-        problems = output_alias_problems(KpexCLI.out_result_file(args) + outputs, inputs)
+        out_result = KpexCLI.out_result_file(args)
+        problems = output_alias_problems(out_result + outputs, inputs)
+        if out_result:
+            problems.extend(output_alias_problems(out_result, KpexCLI.required_directories(outputs)))
         problems.extend(KpexCLI.out_result_problems(args, (path for _, path in inputs + outputs),
                                                    directories_only=True))
         standard_output = KpexCLI.standard_output_options(args)
@@ -1330,18 +1333,23 @@ class KpexCLI:
             default = (f'the result file {metadata} of the run', metadata)
             inputs = KpexCLI.input_files(args)
             protected = result_files + [(f'the file {path}', path) for path in KpexCLI.other_run_files(args, needs_lvs)]
+            outputs = KpexCLI.other_output_files(args)
+            directories = KpexCLI.required_directories(protected + outputs)
+            if args.run_fastercap or args.run_fastcap:
+                geometry_dir = KpexCLI.geometry_directory(args)
+                directories.append((f'the directory {geometry_dir}', geometry_dir))
             # A rejected run still records its failure. Enable each copy only if safe to write independently.
-            problems = output_alias_problems(KpexCLI.out_result_file(args), protected)
+            problems = output_alias_problems(KpexCLI.out_result_file(args), protected + directories)
             paths = [metadata, *(path for _, path in protected)]
             problems.extend(KpexCLI.out_result_problems(args, paths, directories_only=True))
             if not args.out_result_checked and not problems:
                 KpexCLI.prepare_out_result(args, create=True)
             args.out_result_checked = not problems
-            default_problems = output_alias_problems([default], inputs + protected)
+            default_problems = output_alias_problems([default], inputs + protected + directories)
             args.default_result_checked = not default_problems
             problems.extend(default_problems)
             # Only --out-result may name the run's own copy, which is written again after the netlists (#810).
-            problems.extend(output_alias_problems(KpexCLI.other_output_files(args), [*result_files, default]))
+            problems.extend(output_alias_problems(outputs, [*result_files, default]))
             if args.saved_result is None:
                 # NOTE: e.g. an input in a run directory, whose name its own gives
                 problems.extend(output_alias_problems(result_files, inputs))
@@ -1429,7 +1437,7 @@ class KpexCLI:
         rule('FasterCap Input File Generation')
         try:
             deck = FasterCapSceneExporter().export_deck(
-                scene, output_dir_path=directory, prefix='FasterCap_Input_',
+                scene, output_dir_path=directory,
                 options=dict(delaunay_amax=args.delaunay_amax, delaunay_b=args.delaunay_b,
                              geometry_check=args.geometry_check, write_stl=True))
         except ExportError as exc:
@@ -1437,12 +1445,12 @@ class KpexCLI:
         write(scene, scene_path)
         self.run_result.add_file(FileKind.PEX25D_SCENE, scene_path)
         # Preserve the existing location of the geometry preview artifacts.
-        geometry_directory = os.path.join(args.output_dir_path, 'Geometries')
+        geometry_directory = self.geometry_directory(args)
         os.makedirs(geometry_directory, exist_ok=True)
         paths = []
         for path in deck.paths:
             if path.endswith('.stl'):
-                name = os.path.basename(path).removeprefix('FasterCap_Input_')
+                name = os.path.basename(path).removeprefix(FasterCapSceneExporter.default_prefix)
                 target = os.path.join(geometry_directory, name)
                 os.replace(path, target)
                 path = target
@@ -2126,6 +2134,9 @@ class KpexCLI:
             return False
         if getattr(args, 'from_result_path', None) is not None:
             return True
+        # A separate cache can contain files of this cell even on the first run in --out-dir.
+        if args.cache_lvs and args.cache_dir_path is not None and args.gds_path and not args.lvsdb_path:
+            return True
         out_dir = Path(args.output_dir_base_path)
         destination = write_destination(args.out_result_path)
         # NOTE: same_file, also for another spelling of an existing directory, e.g. its case on macOS
@@ -2149,7 +2160,21 @@ class KpexCLI:
         if args.run_magic:
             yield from (Path(path) for path in _MagicOutputPaths.of(args) if path is not None)
         if args.run_fastercap or args.run_fastcap:
-            yield cls.field_solver_scene_path(args)
+            from .fastercap.deck_paths import DeckPaths
+            from .fastercap.pex25d_exporter import FasterCapSceneExporter
+            scene = cls.field_solver_scene_path(args)
+            yield scene
+            yield from DeckPaths.of(scene.parent, FasterCapSceneExporter.default_prefix)
+            # The panel and preview names depend on the layout. Reserve their extensions in the two
+            # export directories before generating the mesh, including names used as directories.
+            if args.out_result_path is not None:
+                destination = write_destination(args.out_result_path)
+                for path in (destination, *destination.parents):
+                    suffix = Path(path.name.rstrip('. ')).suffix.casefold()
+                    if suffix in ('.geo', '.stl') and same_file(path.parent, scene.parent):
+                        yield path
+                    elif suffix == '.stl' and same_file(path.parent, cls.geometry_directory(args)):
+                        yield path
         for enabled, engine in ((args.run_fastercap, ExtractionEngine.FASTERCAP),
                                 (args.run_fastcap, ExtractionEngine.FASTCAP2)):
             if enabled:
@@ -2157,6 +2182,10 @@ class KpexCLI:
         if needs_lvs:
             yield directory / f'{args.effective_cell_name}_lvs.log'
             yield directory / f'{args.effective_cell_name}_extracted.cir'
+            if args.cache_lvs:
+                cache = cls.lvs_cache_entry(args)
+                yield Path(cache.lvsdb_path)
+                yield Path(cache.fingerprint_path)
         if args.saved_result is None and (args.run_2_5D or args.run_fastercap or args.run_fastcap):
             yield from cls.extraction_layout_paths(args)
         if args.run_2_5D:
@@ -2173,6 +2202,23 @@ class KpexCLI:
                 yield converted
                 if args.netlist_format == NetlistFormat.VACASK:
                     yield Path(vacask_output_paths(converted)[1])
+
+    @staticmethod
+    def required_directories(files: Sequence[Tuple[str, Path]]) -> List[Tuple[str, Path]]:
+        """A metadata file must not take the place of a directory needed by a later writer."""
+        directories = {path.parent for _, path in files}
+        directories.update(path.resolve().parent for _, path in files if path.is_symlink())
+        # Resolve before walking up so that a link followed by '..' goes where the writer does.
+        required: Set[Path] = set()
+        for directory in directories:
+            resolved = directory.resolve()
+            required.add(resolved)
+            required.update(resolved.parents)
+        return [(f'the directory {path}', path) for path in sorted(required)]
+
+    @classmethod
+    def geometry_directory(cls, args: argparse.Namespace) -> Path:
+        return cls.run_directory(args) / 'Geometries'
 
     @classmethod
     def field_solver_scene_path(cls, args: argparse.Namespace) -> Path:
@@ -2729,6 +2775,12 @@ class KpexCLI:
         set_log_level(args.log_level)
 
     @staticmethod
+    def lvs_cache_entry(args: argparse.Namespace) -> LVSCacheEntry:
+        return LVSCacheEntry(dir_path=os.path.join(args.cache_dir_path, args.pdk,
+                                                   os.path.splitroot(os.path.abspath(args.gds_path))[-1]),
+                             cell_name=args.effective_cell_name)
+
+    @staticmethod
     def lvs_input_fingerprint(args: argparse.Namespace) -> LVSInputFingerprint:
         klayout_version = Tool.KLAYOUT.detect_version(args.klayout_exe_path)
         return lvs_input_fingerprint(pdk=str(args.pdk),
@@ -2749,11 +2801,7 @@ class KpexCLI:
                 lvs_log_path = os.path.join(args.output_dir_path, f"{args.effective_cell_name}_lvs.log")
                 lvsdb_path = self.run_lvs_database_path(args)
                 lvs_netlist_path = os.path.join(args.output_dir_path, f"{args.effective_cell_name}_extracted.cir")
-                lvs_cache_entry = LVSCacheEntry(
-                    dir_path=os.path.join(args.cache_dir_path, args.pdk,
-                                          os.path.splitroot(os.path.abspath(args.gds_path))[-1]),
-                    cell_name=args.effective_cell_name
-                )
+                lvs_cache_entry = self.lvs_cache_entry(args)
 
                 lvs_needed = True
 

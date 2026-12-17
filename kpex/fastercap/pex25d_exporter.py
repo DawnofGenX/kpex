@@ -32,6 +32,7 @@ The STL exporter builds its solids with :func:`build_fastercap_model` for now.
 from __future__ import annotations
 
 from pathlib import Path
+from .deck_paths import DeckPaths
 from ..pex25d.electrical import write_solver_body_map
 from ..plugin_api.v1 import SceneCapability, require_scene_capabilities
 
@@ -177,13 +178,13 @@ class FasterCapSceneExporter(PEX25DSceneExporter):
         if settings.write_stl:
             written.extend(generator.dump_stl(output_dir_path=output_dir_path,
                                               prefix=effective_prefix))
-        body_map = write_solver_body_map(scene, Path(output_dir_path) / (effective_prefix + 'body_names.json'))
+        paths = DeckPaths.of(Path(output_dir_path), effective_prefix)
+        body_map = write_solver_body_map(scene, paths.body_names)
         if body_map is not None:
             written.append(body_map)
         if scene.HasField('capacitance_accounting'):
             from ..pex25d.accounting import SceneCapacitanceMap
-            written.append(SceneCapacitanceMap(scene).write(
-                Path(output_dir_path) / (effective_prefix + 'accounting.json')))
+            written.append(SceneCapacitanceMap(scene).write(paths.accounting))
         return FasterCapDeck(paths=written, conductor_ids=generator.conductor_names())
 
 

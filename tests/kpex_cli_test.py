@@ -1004,19 +1004,28 @@ def test_result_preserves_external_netlist_target(tmp_path: Path, below: bool):
     netlist.parent.mkdir(parents=True)
     target = tmp_path / 'external'
     netlist.symlink_to(target)
+    original_link = netlist.readlink()
     if not below:
         target.write_bytes(b'earlier netlist')
     destination = target / 'run.json' if below else target
     code, output = rc_run_from_lvsdb(NFET_GDS_PATH, out_dir, '--out-result', str(destination))
     assert code == 1, output
     assert f'--out-result {destination} would' in ' '.join(output.split())
+    assert netlist.readlink() == original_link
     if below:
         assert not target.exists()
     else:
         assert target.read_bytes() == b'earlier netlist'
     code, output = rc_run_from_lvsdb(NFET_GDS_PATH, out_dir)
     assert code == 0, output
-    assert spice_netlist_ports(str(target)) == ['D', 'G', 'S', 'sky130_gnd']
+    # On retry the netlist writer may replace the link (Windows) or follow it (POSIX).
+    assert spice_netlist_ports(str(netlist)) == ['D', 'G', 'S', 'sky130_gnd']
+    if netlist.is_symlink():
+        assert netlist.samefile(target)
+    elif below:
+        assert not target.exists()
+    else:
+        assert target.read_bytes() == b'earlier netlist'
 
 
 @allure.parent_suite("Unit Tests")
@@ -1089,12 +1098,22 @@ def test_reported_netlist_follows_link_before_parent_where_os_does(tmp_path: Pat
     ('--magic', 'magic_CC/nfet_li1_MAGIC_CC_Script.tcl'),
     ('--fastercap', 'nfet_li1_FasterCap_Output.txt'),
     ('--fastercap', 'FasterCap_Input_Files/FasterCap_Input.pex25d.scene.pb'),
+    ('--fastercap', 'FasterCap_Input_Files/FasterCap_Input_.lst'),
+    ('--fastcap', 'FasterCap_Input_Files/FasterCap_Input_body_names.json'),
+    ('--fastercap', 'FasterCap_Input_Files/FasterCap_Input_accounting.json'),
+    ('--fastercap', 'FasterCap_Input_Files/FasterCap_Input_1_outside=(void)_inside=oxide.geo'),
+    ('--fastcap', 'Geometries/cond_N.stl'),
     ('--fastcap', 'nfet_li1_FastCap2_Expanded_Netlist.cir'),
+    ('--magic', 'magic_CC/'),
+    ('--fastercap', 'FasterCap_Input_Files/'),
+    ('--fastcap', 'Geometries/'),
 ])
 def test_result_directory_preserves_engine_outputs(tmp_path: Path, engine: str, relative: str):
     destination = tmp_path / 'nfet_li1__nfet_li1' / relative
+    directory = relative.endswith('/')
+    result = destination if directory else destination / 'run.json'
     args = ['kpex', 'extract', '--pdk', 'sky130A', engine, '--out-dir', str(tmp_path),
-            '--out-result', str(destination / 'run.json')]
+            '--out-result', str(result)]
     if engine == '--magic':
         magicrc = tmp_path / 'magicrc'
         magicrc.touch()
@@ -1107,7 +1126,9 @@ def test_result_directory_preserves_engine_outputs(tmp_path: Path, engine: str, 
             mock.patch.object(KpexCLI, 'run_extraction', side_effect=AssertionError('runs')):
         code, output = run_cli(KpexCLI().main, args)
     assert code == 1, output
-    assert f'would use the file {destination} as a directory' in ' '.join(output.split())
+    problem = f'would overwrite the directory {destination}' if directory else \
+        f'would use the file {destination} as a directory'
+    assert problem in ' '.join(output.split())
     assert not destination.exists()
 
 
@@ -1146,6 +1167,18 @@ def test_out_result_cannot_create_directories_at_run_files(tmp_path: Path, name:
     assert code == 1, output
     assert f'--out-result {destination} would use the file {reserved} as a directory' in ' '.join(output.split())
     assert not reserved.is_dir()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+def test_result_cannot_take_parent_of_requested_netlist(tmp_path: Path):
+    destination = tmp_path / 'new'
+    netlist = destination / 'subdir' / 'output.spice'
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, tmp_path / 'out', '--out-result', str(destination),
+                                     '--out-netlist', str(netlist))
+    assert code == ExitCode.USAGE, output
+    assert f'--out-result {destination} would overwrite the directory {destination}' in ' '.join(output.split())
+    assert not destination.exists()
 
 
 @allure.parent_suite("Unit Tests")

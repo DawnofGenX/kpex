@@ -64,6 +64,7 @@ import base64
 from collections import defaultdict
 import hashlib
 import os
+from pathlib import Path
 from typing import *
 from dataclasses import dataclass
 from functools import reduce
@@ -71,6 +72,7 @@ import math
 
 import klayout.db as kdb
 
+from .deck_paths import DeckPaths
 from ..log import (
     debug,
     info,
@@ -765,7 +767,7 @@ class FasterCapModelGenerator:
         except AttributeError:
             pass  # NOTE: windows does not support the os.pathconf attribute
 
-        lst_fn = os.path.join(output_dir_path, f"{prefix}.lst")
+        lst_fn = str(DeckPaths.of(Path(output_dir_path), prefix).list_file)
         written: List[str] = []
         file_num = 0
         lst_file: List[str] = [f"* k_void={'%.12g' % self.k_void}"]
