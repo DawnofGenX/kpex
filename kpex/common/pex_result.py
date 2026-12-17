@@ -36,6 +36,7 @@ from typing import Collection, Dict, Final, Iterable, List, Optional, Set, TYPE_
 from .artifacts import ArtifactError, ProtobufEncoding, is_sha256_digest, read_message, verify_artifacts, write_message
 
 if TYPE_CHECKING:
+    from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
     from kpex_protobuf.kpex.r.r_network_pb2 import RNetwork
     from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
     from kpex_protobuf.kpex.result.pex_result_pb2 import (
@@ -282,6 +283,67 @@ def _validate_analytical_capacitances(capacitances: AnalyticalCapacitanceResult,
         if not (math.isfinite(capacitance.capacitance) and capacitance.capacitance >= 0.0):
             raise ValueError(f"the capacitance between the nodes {ends[0]} and {ends[1]} is "
                              f"{capacitance.capacitance} F, not a finite value ≥ 0")
+
+
+def stale_result_problems(result: PEXResult, snapshot: ConnectivitySnapshot) -> List[str]:
+    """Compare a validated 2.5D result with its validated connectivity snapshot before netlist assembly.
+
+    Net and device IDs are local to each circuit. Only the top circuit can satisfy a result reference.
+    """
+    cell = result.top_cell_extraction_result
+    top = next(circuit for circuit in snapshot.circuits if circuit.id == snapshot.top_circuit_id)
+    devices = {device.id: device for device in top.devices}
+    classes = {device_class.id: device_class for device_class in snapshot.device_classes}
+    net_ids: Dict[str, int] = {}
+    substrate_net_name = snapshot.new_substrate_net_name
+    for net in top.nets:
+        net_ids[net.name] = net.id
+        if net.id == snapshot.substrate_net_id:
+            substrate_net_name = net.name
+
+    problems: List[str] = []
+    if cell.cell_name != top.name:
+        problems.append(f"the result is of the cell {cell.cell_name}, "
+                        f"the connectivity snapshot of the cell {top.name}")
+    capacitances = cell.c_result.analytical_result
+    if cell.c_result.HasField('analytical_result') and capacitances.substrate_net_name != substrate_net_name:
+        problems.append(f"the substrate net is {substrate_net_name}, "
+                        f"the result has its capacitances to {capacitances.substrate_net_name}")
+    for network in cell.r_result.networks:
+        net_id = net_ids.get(network.net_name)
+        if net_id is None:
+            problems.append(f"the connectivity snapshot has no net {network.net_name} of a resistor network")
+            continue
+        for node in network.nodes:
+            if not node.HasField('device_terminal'):
+                continue
+            terminal = node.device_terminal
+            device = devices.get(terminal.device_id)
+            # Terminal positions start at zero. A zero net ID means unconnected.
+            if (device is None or terminal.terminal_id >= len(device.terminal_net_ids)
+                    or device.terminal_net_ids[terminal.terminal_id] != net_id):
+                problems.append(f"the device {terminal.device_id} of the connectivity snapshot has no terminal "
+                                f"{terminal.name} on the net {network.net_name}")
+                continue
+            # Terminals on the same logical net can attach to different resistance nodes.
+            expected = classes[device.device_class_id].terminal_names[terminal.terminal_id]
+            if terminal.name != expected:
+                problems.append(f"on device {terminal.device_id} of the connectivity snapshot, "
+                                f"terminal {terminal.terminal_id} is {expected}, the result names it {terminal.name}")
+    for capacitance in capacitances.capacitances:
+        for reference in (capacitance.node_a, capacitance.node_b):
+            if reference.net_name not in net_ids and reference.net_name != capacitances.substrate_net_name:
+                problems.append(f"the connectivity snapshot has no net {reference.net_name} of a capacitance")
+    outcome = cell.rcx25_extraction.exclusion_outcome
+    for device_id in outcome.removed_device_ids:
+        if device_id not in devices:
+            problems.append(f"the connectivity snapshot has no device {device_id} that the exclusions removed")
+    for names, source in ((outcome.floating_net_names, "a floating net"),
+                          (outcome.nets_only_named_by_cut_cells, "a net named only by cut cells")):
+        for name in names:
+            if name not in net_ids:
+                problems.append(f"the connectivity snapshot has no net {name} listed as {source} in the exclusions")
+    return list(dict.fromkeys(problems))
 
 
 def input_artifacts(result: PEXResult) -> List[ArtifactReference]:

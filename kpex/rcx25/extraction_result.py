@@ -43,8 +43,6 @@ from ..klayout.lvs_cache import file_fingerprint
 from ..types import NetName
 from ..version import __version__
 
-import klayout.db as kdb
-
 import kpex_protobuf.kpex.r.r_network_pb2 as r_network_pb2
 from kpex_protobuf.kpex.result.pex_result_pb2 import (
     ExclusionOutcome, ExtractionInputs, NodeReference, PEXResult, RCX25ExtractionSettings, RExtractionResult,
@@ -269,47 +267,3 @@ def _shown(reference: NodeReference) -> str:
 
 def network_net_names(result: PEXResult) -> List[NetName]:
     return [network.net_name for network in result.top_cell_extraction_result.r_result.networks]
-
-
-def stale_result_problems(result: PEXResult,
-                          top_circuit: kdb.Circuit,
-                          substrate_net_name: Optional[NetName]) -> List[str]:
-    """
-    A saved result is of nets, devices and device terminals of the circuit of its connectivity snapshot,
-    which its netlists can be written from only if it has them
-
-    :param top_circuit: of the connectivity snapshot that the result refers to (see connectivity_netlist)
-    :return: what the connectivity snapshot lacks of the result
-    """
-    cell = result.top_cell_extraction_result
-    net_names = {net.expanded_name() for net in top_circuit.each_net()}
-    problems: List[str] = []
-    if cell.cell_name != top_circuit.name:
-        problems.append(f"the result is of the cell {cell.cell_name}, "
-                        f"the connectivity snapshot of the cell {top_circuit.name}")
-    capacitances = cell.c_result.analytical_result
-    if cell.c_result.HasField('analytical_result') and capacitances.substrate_net_name != (substrate_net_name or ''):
-        problems.append(f"the substrate net is {substrate_net_name}, "
-                        f"the result has its capacitances to {capacitances.substrate_net_name}")
-    for network in cell.r_result.networks:
-        if network.net_name not in net_names:
-            problems.append(f"the connectivity snapshot has no net {network.net_name} of a resistor network")
-            continue
-        for node in network.nodes:
-            if not node.HasField('device_terminal'):
-                continue
-            terminal = node.device_terminal
-            device = top_circuit.device_by_id(terminal.device_id)
-            net = device.net_for_terminal(terminal.terminal_id) if device is not None and \
-                terminal.terminal_id < len(device.device_class().terminal_definitions()) else None
-            if net is None or net.expanded_name() != network.net_name:
-                problems.append(f"the device {terminal.device_id} of the connectivity snapshot has no terminal "
-                                f"{terminal.name} on the net {network.net_name}")
-    for capacitance in capacitances.capacitances:
-        for reference in (capacitance.node_a, capacitance.node_b):
-            if reference.net_name not in net_names and reference.net_name != capacitances.substrate_net_name:
-                problems.append(f"the connectivity snapshot has no net {reference.net_name} of a capacitance")
-    for device_id in cell.rcx25_extraction.exclusion_outcome.removed_device_ids:
-        if top_circuit.device_by_id(device_id) is None:
-            problems.append(f"the connectivity snapshot has no device {device_id} that the exclusions removed")
-    return list(dict.fromkeys(problems))

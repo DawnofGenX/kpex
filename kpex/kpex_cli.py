@@ -64,7 +64,9 @@ from .common.artifacts import (
 )
 from .common.connectivity_snapshot import read_connectivity_snapshot, write_connectivity_snapshot
 from .common.extraction_geometry import write_extraction_geometry
-from .common.pex_result import input_artifacts, read_pex_result, remove_pex_result, write_pex_result
+from .common.pex_result import (
+    input_artifacts, read_pex_result, remove_pex_result, stale_result_problems, write_pex_result,
+)
 from .common.path_validation import (
     FileValidationResult, create_directory, create_file_directory, output_alias_problems, same_file, validate_files,
     write_destination
@@ -167,7 +169,7 @@ from .rcx25.netlist_checks import (
 )
 from .rcx25.extraction_result import (
     exclusion_marker_mode_setting, extraction_inputs, mode_setting, network_net_names, port_label_policy_setting,
-    rcx25_extraction_settings, rcx25_pex_result, rcx25_result_summary, stale_result_problems,
+    rcx25_extraction_settings, rcx25_pex_result, rcx25_result_summary,
 )
 from .rcx25.netlist_expander import RCX25NetlistExpander
 from .rcx25.pex_mode import PEXMode
@@ -2299,20 +2301,21 @@ class KpexCLI:
         snapshot_path = artifact_path(result_dir, reference.path)
         info(f"Reading the connectivity snapshot of the saved result, without the LVS database: {snapshot_path}")
         # NOTE: verified again as read, as the file can be replaced after the check above
-        connectivity = connectivity_netlist(read_connectivity_snapshot(snapshot_path, sha256=reference.sha256))
-        extraction = result.top_cell_extraction_result.rcx25_extraction
-        removed_device_ids = set(extraction.exclusion_outcome.removed_device_ids)
-        self.run_result.devices = self.device_counts(connectivity.top_circuit, tech_info.device_models,
-                                                     args.blackbox_devices, removed_device_ids)
-
+        snapshot = read_connectivity_snapshot(snapshot_path, sha256=reference.sha256)
         rule("kpex/2.5D netlists of a saved result")
         self.run_result.enter(Stage.K25D)
-        problems = stale_result_problems(result, connectivity.top_circuit, connectivity.substrate_net_name)
+        problems = stale_result_problems(result, snapshot)
         for problem in problems:
             error(problem)
         if problems:
             raise ArtifactError(f"--from-result {args.from_result_path}: the result is inconsistent with "
                                 f"its connectivity snapshot ({len(problems)} differences). Extract it again")
+
+        connectivity = connectivity_netlist(snapshot)
+        extraction = result.top_cell_extraction_result.rcx25_extraction
+        removed_device_ids = set(extraction.exclusion_outcome.removed_device_ids)
+        self.run_result.devices = self.device_counts(connectivity.top_circuit, tech_info.device_models,
+                                                     args.blackbox_devices, removed_device_ids)
         self.check_coupling_policy(args, connectivity.top_circuit, tech_info, removed_device_ids)
         if args.pex_mode.need_capacitance():
             self.run_result.halo_um = extraction.settings.side_halo_um

@@ -40,14 +40,17 @@ from google.protobuf.internal.containers import RepeatedCompositeFieldContainer
 import pytest
 
 from kpex.common.artifacts import ArtifactError, ProtobufEncoding
-from kpex.common.pex_result import read_pex_result
+from kpex.common.connectivity_snapshot import read_connectivity_snapshot, validate_connectivity_snapshot
+from kpex.common.pex_result import read_pex_result, stale_result_problems
 from kpex.rcx25.extraction_result import FEMTOFARADS_PER_FARAD, node_name_of, node_names_by_network, \
     rcx25_result_summary
 from kpex.rcx25.extraction_results import NetCoupleKey
 from kpex.rcx25.pex_mode import PEXMode
+from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import DeviceClass
 from kpex_protobuf.kpex.r.r_network_pb2 import RNetwork, RNode, RNodeRef
 from kpex_protobuf.kpex.result.pex_result_pb2 import NodeCapacitance, NodeReference, PEXResult, \
     RCX25ExtractionSettings as Settings
+from tests.common.cli_runner import run_python_script
 from tests.common.numeric_assertions import approx
 from tests.common.pdk_test_config import PDKName, PDKTestConfig
 from tests.common.saved_pex_result import rewrite_result
@@ -82,6 +85,73 @@ def test_saved_result_reads_back_unchanged(tmp_path: Path, mode: Settings.Mode, 
     saved = save_rcx25_result(tmp_path / 'run', mode=mode, encoding=encoding)
     assert read_pex_result(saved.path) == rcx25_result(saved.path.parent, saved.lvs_database,
                                                        saved.connectivity_snapshot, saved.extraction_geometry, mode)
+
+
+def test_result_matches_snapshot_without_klayout(saved: SavedRCX25Result):
+    # A synthetic substrate may receive capacitances even though it has no net in the snapshot.
+    check = run_python_script(f"""
+import sys
+sys.modules['klayout'] = None
+from pathlib import Path
+from kpex.common.connectivity_snapshot import read_connectivity_snapshot
+from kpex.common.pex_result import read_pex_result, stale_result_problems
+
+result = read_pex_result(Path({str(saved.path)!r}))
+snapshot = read_connectivity_snapshot(Path({str(saved.connectivity_snapshot)!r}))
+assert stale_result_problems(result, snapshot) == []
+result.top_cell_extraction_result.c_result.analytical_result.substrate_net_name = 'B'
+assert 'the substrate net is VSUBS' in stale_result_problems(result, snapshot)[0]
+""")
+    assert check.returncode == 0, check.stderr
+
+
+@pytest.mark.parametrize('terminal_id,net_name,second_net_id,valid', [
+    (0, 'A', 2, True),   # First terminal
+    (1, 'B', 2, True),   # Last terminal
+    (2, 'B', 2, False),  # One past the last
+    (0, 'B', 2, False),  # Right device, wrong net
+    (1, 'B', 0, False),  # Unconnected
+])
+def test_terminal_must_connect_to_network_in_top_circuit(saved: SavedRCX25Result, terminal_id: int,
+                                                         net_name: str, second_net_id: int, valid: bool):
+    result = read_pex_result(saved.path)
+    snapshot = read_connectivity_snapshot(saved.connectivity_snapshot)
+    snapshot.device_classes.add(id=1, name='R', type=DeviceClass.RESISTOR, terminal_names=['P', 'N'])
+    top, = snapshot.circuits
+    top.devices.add(id=7, device_class_id=1, terminal_net_ids=[1, second_net_id])
+    # The child reuses the device ID and reverses the connections. Circuit order must not select the top.
+    child = snapshot.circuits.add(id=2, name='child')
+    child.nets.extend(top.nets)
+    child.devices.add(id=7, device_class_id=1, terminal_net_ids=[2, 1])
+    top.subcircuit_instances.add(id=1, circuit_id=child.id)
+    snapshot.circuits.reverse()
+    validate_connectivity_snapshot(snapshot)
+
+    node = network(result, net_name).nodes[0]
+    node.node_kind = RNode.KIND_DEVICE_TERMINAL
+    node.device_terminal.device_id = 7
+    node.device_terminal.terminal_id = terminal_id
+    node.device_terminal.name = 'P' if terminal_id == 0 else 'N'
+    problems = stale_result_problems(result, snapshot)
+    if valid:
+        assert problems == []
+    else:
+        assert problems == ['the device 7 of the connectivity snapshot has no terminal '
+                            f'{node.device_terminal.name} on the net {net_name}']
+
+
+def test_substrate_id_selects_top_net_by_id(saved: SavedRCX25Result):
+    result = read_pex_result(saved.path)
+    snapshot = read_connectivity_snapshot(saved.connectivity_snapshot)
+    top, = snapshot.circuits
+    top.nets.add(id=91, name='VSUBS')
+    snapshot.substrate_net_id = 91
+    validate_connectivity_snapshot(snapshot)
+    assert stale_result_problems(result, snapshot) == []
+    snapshot.substrate_net_id = 2
+    assert stale_result_problems(result, snapshot) == [
+        'the substrate net is B, the result has its capacitances to VSUBS'
+    ]
 
 
 def _set(field: str, value: Union[int, float]) -> Callable[[PEXResult], None]:
