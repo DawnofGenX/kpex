@@ -84,6 +84,7 @@ class FileKind(StrEnum):
     LOG = 'log'
     PEX25D_FILE = 'pex25d_file'  # --out-file of kpex pex25d
     PEX25D_SCENE = 'pex25d_scene'  # --out-scene of kpex pex25d
+    PEX_INPUT = 'pex_input'  # self-contained input to the analytical engine
     PEX_RESULT = 'pex_result'  # saved electrical result, e.g. of FasterCap
     CONNECTIVITY_SNAPSHOT = 'connectivity_snapshot'  # saved circuit that a saved result refers to
     EXTRACTION_GEOMETRY = 'extraction_geometry'  # saved shapes of that circuit

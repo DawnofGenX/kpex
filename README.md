@@ -338,6 +338,23 @@ as are instances whose terminals are on other nets than in the schematic.
 
 The devices keep the parameters of the schematic, without those of the layout (e.g. `AS`, `AD`, `PS`, `PD`).
 
+## Prepare a capacitance extraction
+
+To separate preparation from calculation, save the circuit, geometry, selected technology and
+extraction settings in one `PEXInput` file. For example, either prepare a layout and stop, or
+save the input while extracting from an existing LVS database.
+
+```bash
+kpex extract --pdk sky130A --2.5D --mode CC --gds inv.gds --prepare-only --out-pex-input inv.pb
+kpex extract --pdk sky130A --2.5D --mode C --lvsdb inv.lvsdb.gz --out-pex-input inv_c.pb
+```
+
+- `--prepare-only` skips the parasitic calculation, electrical result and netlists. Without an explicit
+  path it writes `<cell>_k25d_pex_input.pb` in the run directory
+- Give `--out-pex-input` a new path ending in `.pb` for binary protobuf or `.pb.json` for protobuf JSON
+- Use `--mode C` or `--mode CC` without a schematic, cuts, exclusions or device capacitance checks
+- Use a separate `--out-dir` if preparing a layout would replace the LVS database of a previous result
+
 ## Netlists of a saved extraction result
 
 Before it writes any netlist, the 2.5D engine saves its result into the run directory as

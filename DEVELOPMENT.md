@@ -758,8 +758,8 @@ Keys (`format_version` 1, which goes up when a key is removed or changes its mea
   of the run, e.g. its log), the netlists also with `format` (`spice`, `vacask` or `dspf`), `reduced` and
   `ports`, as the `.SUBCKT` line of the cell has them (`null` for VACASK, which names them differently)
   - kinds: `netlist`, `out_netlist` (`--out-netlist`), `netlist_csv`, `capacitance_matrix`, `report`,
-    `lvsdb`, `log`, `pex25d_file`, `pex25d_scene`, `pex_result` (the saved electrical result)
-    and `connectivity_snapshot` (the circuit that a saved result refers to)
+    `lvsdb`, `log`, `pex25d_file`, `pex25d_scene`, `pex_input` (the prepared input), `pex_result`
+    (the saved electrical result), `connectivity_snapshot` and `extraction_geometry`
   - not the intermediate files, e.g. the layout dumps and the solver input
 - `warnings`, `errors`: as logged (`--log-level error` leaves out the warnings)
 - the keys of what a run didn't get to, e.g. `devices` before LVS, or `halo_um` of MAGIC, are `null`
@@ -863,6 +863,34 @@ It has neither geometry, which the extraction geometry has, nor technology data.
 
 The extraction rejects a snapshot that its reader would reject, and writes none.
 
+### Prepared capacitance input
+
+`kpex extract --2.5D` with `--out-pex-input PATH` saves one `kpex.request.PEXInput` with
+`schema_version` 1 before calculating capacitances. With `--prepare-only` the run stops after
+writing this input. The run metadata still lists it as `pex_input`. The suffix selects binary
+protobuf (`.pb`) or protobuf JSON (`.pb.json`), independently of `--pex-result-format`.
+The reader and writer accept files up to and including 256 MiB in either encoding.
+
+A prepared input contains `ExtractionConnectivity`, `ExtractionGeometry`, the resolved
+`Technology`, its `TechnologySelectionRecord` and the effective `RCX25ExtractionSettings`.
+The selection records the corner and dataset identities. The resolved technology keeps its
+original side halo. The engine applies the halo in the settings after validation. The layout,
+LVS database and catalog paths record provenance only. Reading the input never opens them.
+
+`kpex.common.pex_input.read_pex_input` checks the message and the relationships between its parts.
+
+- Geometry names the SHA256 of the deterministic binary encoding of the embedded connectivity,
+  including when the file uses protobuf JSON
+- The resolved technology must match its recorded digest and the selected resistance,
+  capacitance and process stack digests
+- `content_sha256` covers the deterministic binary encoding of the whole input with this field
+  cleared. Reformatting JSON or reordering map entries leaves this digest unchanged
+- A supplied file SHA256 covers the exact bytes parsed, including JSON whitespace
+
+The checks detect changed data and inconsistent inputs. They do not authenticate the producer.
+The binary digests use the project's protobuf implementation. Deterministic serialization does
+not guarantee identical bytes across protobuf implementations or schema changes.
+
 ### Extraction geometry
 
 After the snapshot, the 2.5D engine saves the shapes of its circuit as `<cell>_k25d_pex_geometry.pb`,
@@ -873,11 +901,10 @@ The snapshot identifies the cell, substrate net and terminal pairs whose couplin
 model. Computing capacitances from these inputs still needs KLayout regions and the report writer.
 Only modes `R` and `RC` need a resistance extractor for the network and its node locations.
 
-The connectivity snapshot and geometry alone do not identify their technology. When using saved inputs,
-supply the accompanying `ExtractionInputProvenance.technology` and the matching catalog selection. The engine
-checks the digest of the resolved catalog data, as `--from-result` does. An effective `--halo` belongs
-to the extraction settings and leaves the recorded digest unchanged. Empty geometry and layers
-filtered out by device models can legitimately yield no capacitances.
+The live and saved calculations check the resolved technology digest before applying the effective
+`--halo` from the settings. Low-level callers of `RCX25Extractor` supply the matching catalog selection
+and apply the halo themselves. Empty geometry and layers filtered out by device models can legitimately
+yield no capacitances.
 
 Only callers that prepare the inputs together in memory, such as calibration, can pass
 `recorded_technology=None` to `RCX25Extractor`. They must ensure that the technology matches the
