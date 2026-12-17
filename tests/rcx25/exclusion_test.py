@@ -306,6 +306,21 @@ def results_with_pieces() -> CellExtractionResults:
 
 @allure.parent_suite(parent_suite)
 @allure.tag(*tags)
+def test_overlap_keeps_distinct_pieces_at_the_original_capacitance_per_area():
+    # The marker removes one quarter. The two retained pieces have twice
+    # and once the area of that quarter, respectively.
+    r = results_with_pieces()
+    cap = overlap_cap('N', 'B', 'Metal2', kdb.Box(-200, 0, 200, 100), cap_value=12.0)
+    r.add_overlap_cap(cap)
+    parts = sorted((part.key.net_top, part.area.area(), part.cap_value)
+                   for entries in r.overlap_table.values() for part in entries)
+    assert [(net, area) for net, area, _ in parts] == [('N#left', 20_000), ('N#right', 10_000)]
+    assert [value for _, _, value in parts] == approx([6.0, 3.0])
+    assert cap.cap_value == approx(9.0)  # The report counts only the two retained parts.
+
+
+@allure.parent_suite(parent_suite)
+@allure.tag(*tags)
 def test_area_parts_by_piece():
     m = results_with_pieces().exclusions
     parts = m.area_parts(kdb.Region(kdb.Box(-100, 0, 200, 200)), 'N', 'Metal3')

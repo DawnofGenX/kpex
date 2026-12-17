@@ -43,6 +43,17 @@ class EdgeCapacitanceProfile:
         return EdgeCapacitanceProfile(self.integral, self.start + start * span, self.start + stop * span)
 
 
+def _overlap_capacitance(area_dbu2: int, dbu_um: float, coefficient_af_per_um2: float) -> float:
+    """Capacitance in fF of the unshielded overlap, given its area in square database units."""
+    area_um2 = area_dbu2 * dbu_um ** 2
+    return area_um2 * coefficient_af_per_um2 / 1000.0
+
+
+def _clipped_overlap_capacitance(capacitance_ff: float, area_dbu2: int, part_area_dbu2: int) -> float:
+    """Weight a retained part by the original positive overlap area, including excluded portions."""
+    return capacitance_ff / area_dbu2 * part_area_dbu2
+
+
 def sidewall_separation(distance_um: float, offset_um: float) -> float:
     """
     The fitted separation, bounded by half the physical distance for negative offsets.
