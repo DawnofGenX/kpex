@@ -28,7 +28,8 @@ from functools import cached_property
 import math
 from typing import *
 
-import klayout.db as kdb
+if TYPE_CHECKING:
+    import klayout.db as kdb
 
 from .netlist.spice_netlist import SpiceElement
 from .types import LVSDeviceClassName
