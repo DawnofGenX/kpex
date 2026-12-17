@@ -10,9 +10,9 @@ shielding conductor.
 and all eight wide plates. Both fits were `REJECTED` at the `10 aF` residual
 budget. The [surface-placement study](surface-probes.md) gives the
 minimum error achievable by any choice of coefficients.
-[Extending the physical stack margin](stack-margins.md) to `64 µm`
-raises that minimum to `11.938 aF` for narrow plates and `15.301 aF` for
-wide plates. The wide result still depends on margin.
+[Extending the physical stack margin](stack-margins.md) raises that
+minimum to `11.938 aF` for narrow plates at `64 µm` and `16.624 aF` for
+wide plates at `128 µm`. The wide training plates alone rule out the target.
 
 The [earlier study](study-report.md) used an [archived workflow](evidence/palace-eight-rectangles/workflow.pb.json)
 with 64 solves and zero normal flux at the outer boundary. Its eight cases

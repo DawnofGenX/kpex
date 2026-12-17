@@ -205,10 +205,11 @@ qualified all 16 plates and retained the nominal `met1` row. The [minimum
 worst errors](sky130-substrate/surface-probes.md#lower-bound-on-the-worst-absolute-residual)
 exceed `10 aF` at the reference and both probe placements in each range.
 The [stack margin extension](sky130-substrate/stack-margins.md)
-raises these minimum errors to `11.938` and `15.301 aF` at `64 µm`.
-The [grounded fringe study](sky130-fringe/grounded-study.md) stabilizes
-13 of 16 layouts. Even the seven stabilized training layouts require at
-least `104.321 aF` of worst error with the nominal overlap.
+raises the narrow minimum to `11.938 aF` at `64 µm` and the wide minimum
+to `16.624 aF` at `128 µm`. The [grounded fringe study](sky130-fringe/grounded-study.md)
+stabilized 13 of 16 layouts. The other three pass two finer mesh sequences.
+The original seven stabilized training layouts alone require at least
+`104.321 aF` of worst error with the nominal overlap.
 
 The compact 64-solve archives used zero normal flux. They support historical
 fit checks from native CSVs, including the [accepted overlap](sky130-overlap/eight-rectangle-study.md)

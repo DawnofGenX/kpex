@@ -26,13 +26,13 @@
 
 from pathlib import Path
 import tarfile
-from typing import Dict
+from typing import Dict, Tuple
 
 import numpy as np
 import pytest
 
 from kpex.calibration.fringe_fit import FringeGeometry, FringeModel
-from kpex.calibration.qualification import charge_rows
+from kpex.calibration.qualification import _diagnose, charge_rows
 from kpex.common.artifacts import read_message, sha256_file
 from kpex_protobuf.kpex.calibration.patterns_pb2 import PatternSetSpecification, TRAINING
 from kpex_protobuf.kpex.calibration.qualification_pb2 import (
@@ -53,15 +53,24 @@ INCOMPLETE = {'w046_r138_o115_l012': ('B', 'A', 9.95207, 8.19980),
               'w069_r138_oN046_l016': ('A', 'B', 59.85763, 49.89170)}
 
 
-@pytest.fixture(scope='module')
-def fringe(tmp_path_factory: pytest.TempPathFactory) -> Path:
-    evidence = FRINGE_EXAMPLE / 'evidence/palace-grounded-fringe'
-    root = tmp_path_factory.mktemp('grounded-fringe')
+def _unpack_fringe(tmp_path_factory: pytest.TempPathFactory, name: str) -> Path:
+    evidence = FRINGE_EXAMPLE / 'evidence' / name
+    root = tmp_path_factory.mktemp(name)
     path = evidence / 'native.tar.xz'
     assert (evidence / 'SHA256SUMS').read_text(encoding='ascii') == f'{sha256_file(path)}  {path.name}\n'
     with tarfile.open(path, 'r:xz') as archive:
         archive.extractall(root, filter='data')
     return root / 'fringe'
+
+
+@pytest.fixture(scope='module')
+def fringe(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return _unpack_fringe(tmp_path_factory, 'palace-grounded-fringe')
+
+
+@pytest.fixture(scope='module')
+def refinement(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return _unpack_fringe(tmp_path_factory, 'palace-mesh-refinement')
 
 
 def test_grounded_fringe_qualification(fringe: Path):
@@ -127,6 +136,70 @@ def test_grounded_fringe_qualification(fringe: Path):
                         failures.append((a, b, round(abs(current - previous) * 1e18, 5), round(limit * 1e18, 5)))
         assert failures == ([INCOMPLETE[name]] if name in INCOMPLETE else [])
     assert not hashes
+
+
+@pytest.mark.parametrize('name, percentages, defect, allowance, delta', [
+    (REJECTED, (44.6, 44.7), 13.740, 40.071, -20.471),
+    ('w046_r138_o115_l012', (14.1, 14.8), 4.682, 8.276, -1.848),
+    ('w069_r138_oN046_l016', (22.4, 19.9), 20.489, 50.135, -6.829),
+])
+def test_fringe_mesh_refinement(fringe: Path, refinement: Path, name: str, percentages: Tuple[float, float],
+                                defect: float, allowance: float, delta: float):
+    pytest.importorskip('klayout_pex_plugins.palace.options')
+    workflow = read_message(refinement / 'workflow.pb.json', CalibrationWorkflowSpecification())
+    original = read_message(fringe / 'workflow.pb.json', CalibrationWorkflowSpecification())
+    assert workflow.runs[:10] == original.runs[:] and workflow.tolerance == original.tolerance
+    runs = {run.id: run for run in workflow.runs}
+    matrices = []
+    for root, stage in [(fringe, 'mesh-medium'), (fringe, 'reference'),
+                        (refinement, 'mesh-540'), (refinement, 'mesh-510')]:
+        directory = root / 'cases' / name / stage
+        energy, charge = check_batch_measurement(directory, runs[stage], check_stamp=root == refinement)
+        assert list(energy.conductor_ids) == list(charge.conductor_ids) == ['subs', 'A', 'B']
+        for matrix, source in [(energy, Derivation.FIELD_ENERGY), (charge, Derivation.SURFACE_CHARGE)]:
+            assert not _diagnose(matrix, workflow.tolerance, source).violations
+        matrices.append(np.stack((charge_rows(energy), charge_rows(charge))) * 1e18)
+    values = np.stack(matrices)
+    for start, expected in enumerate(percentages):
+        # Track the active matrix and both directions to subs, excluding only subs/subs.
+        window = values[start:start + 3].reshape(3, 2, 9)[:, :, 1:]
+        ratios = np.abs(np.diff(window, axis=0)) / np.maximum(2, 0.02 * np.abs(window[-1]))
+        assert round(100 * ratios.max(), 1) == expected
+    ab, ba = -values[-1, 1, 1, 2], -values[-1, 1, 2, 1]
+    assert round(abs(ab - ba), 3) == defect
+    assert round(max(2, 0.02 * max(ab, ba)), 3) == allowance
+    assert round(values[1, 0, 1, 2] - values[-1, 0, 1, 2], 3) == delta
+
+
+def test_common_fringe_reference(fringe: Path, refinement: Path):
+    plugin = pytest.importorskip('klayout_pex_plugins.palace.options')
+    from kpex.calibration.batch_workflow import plan
+
+    original = read_message(fringe / 'workflow.pb.json', CalibrationWorkflowSpecification())
+    diagnostics = read_message(refinement / 'workflow.pb.json', CalibrationWorkflowSpecification())
+    workflow = read_message(FRINGE_EXAMPLE / 'workflow-palace.pb.json', CalibrationWorkflowSpecification())
+    study, tasks = plan(workflow)
+    assert len(study.cases) == 16 and len(tasks) == 160
+    assert workflow.cases == original.cases and workflow.patterns == original.patterns
+    assert workflow.fit == original.fit and workflow.tolerance == original.tolerance
+    assert workflow.memory_limit_bytes == 8 * 2**30
+    prior = {run.id: run for run in diagnostics.runs}
+    # Both follow-up runs must change just the mesh in the original reference controls.
+    for stage, scale in [('mesh-540', 1.8), ('mesh-510', 1.7)]:
+        expected = plugin.controls_message(prior['reference'].options.solver_controls)
+        expected.mesh_scale = scale
+        assert plugin.controls_message(prior[stage].options.solver_controls) == expected
+        assert prior[stage].domain_margin_um == prior['reference'].domain_margin_um
+    for run, stage in zip(workflow.runs[:3], ('mesh-medium', 'reference', 'mesh-540'), strict=True):
+        assert run.options == prior[stage].options and run.domain_margin_um == prior[stage].domain_margin_um
+    for run, previous in zip(workflow.runs, original.runs, strict=True):
+        assert run.id == previous.id and run.domain_margin_um == previous.domain_margin_um
+        controls = plugin.controls_message(run.options.solver_controls)
+        scale = {'mesh-coarse': 2.01, 'mesh-medium': 1.9}.get(run.id, 1.8)
+        assert controls.mesh_scale == approx(scale)
+        expected = plugin.controls_message(previous.options.solver_controls)
+        expected.mesh_scale = scale
+        assert controls == expected
 
 
 def test_grounded_fringe_lower_bound(fringe: Path):

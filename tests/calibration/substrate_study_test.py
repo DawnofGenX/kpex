@@ -485,26 +485,58 @@ def test_stack_margin_bounds(stack_margins: Path, size: str, bounds: Tuple[float
             assert round(max(map(abs, fit[3:])), 5) == worst
 
 
+@pytest.fixture(scope='module')
+def wide_margins(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    return _unpack_plates(tmp_path_factory, 'palace-wide-margins', 27, 0)
+
+
+def test_wide_stack_margin_extension(stack_margins: Path, wide_margins: Path):
+    # The final step spans twice as many micrometres as the previous one.
+    # Predict it from the earlier samples before using it in the trend fit.
+    margins = np.array([48, 56, 64, 80, 96, 128])
+    bounds = []
+    worst = []
+    for margin in margins:
+        root = stack_margins if margin <= 64 else wide_margins
+        fit, bound = _plate_fit_and_bound(root, 'wide', f'margin-{margin}')
+        bounds.append(bound)
+        worst.append(max(map(abs, fit[3:])))
+    assert np.round(bounds[-3:], 5).tolist() == [15.92180, 16.21359, 16.62411]
+    assert np.round(worst[-3:], 5).tolist() == [23.30065, 23.50629, 24.52518]
+    assert round(bounds[-1] - bounds[2], 6) == 1.323024
+    for term, limit, error in [(1 / margins, 17.917, 0.029), (1 / (margins + 16), 18.388, 0.135),
+                               (1 / margins**2, 16.836, -0.229)]:
+        design = np.column_stack((np.ones(len(margins)), term))
+        coefficients = np.linalg.lstsq(design, bounds, rcond=None)[0]
+        assert round(coefficients[0], 3) == limit
+        prediction = design[-1] @ np.linalg.lstsq(design[:-1], bounds[:-1], rcond=None)[0]
+        assert round(prediction - bounds[-1], 3) == error
+
+
 @pytest.mark.parametrize('size, pilot', [('narrow', 'plate_6x12'), ('wide', 'plate_36x36')])
-def test_stack_margin_measurements(stack_margins: Path, grounded_plates: Path, size: str, pilot: str):
+def test_stack_margin_measurements(stack_margins: Path, wide_margins: Path, grounded_plates: Path,
+                                   size: str, pilot: str):
     pytest.importorskip('klayout_pex_plugins.palace.options')
-    workflow = read_message(stack_margins / size / 'workflow.pb.json', CalibrationWorkflowSpecification())
     baseline = read_message(grounded_plates / size / 'workflow.pb.json', CalibrationWorkflowSpecification())
-    assert workflow.patterns == baseline.patterns
     reference, = (run for run in baseline.runs if run.id == 'reference')
-    runs = {run.id: run for run in workflow.runs}
-    # Only the largest plate gets an extra coarse pilot. Its margin is
-    # identical to the first sweep point, so select stages by ID as well.
-    for pattern in workflow.patterns.patterns:
-        stages = [f'margin-{margin}' for margin in range(32, 65, 8)]
-        if pattern.id == pilot:
-            stages.append('pilot-32')
-        for stage in stages:
-            directory = stack_margins / size / 'cases' / pattern.id / stage
-            run = runs[stage]
-            assert run.domain_margin_um == stage.split('-')[1]
-            assert (run.options.solver_controls == reference.options.solver_controls) == (stage != 'pilot-32')
-            check_batch_measurement(directory, run)
+    sweeps = [(stack_margins, (32, 40, 48, 56, 64), (32,))]
+    if size == 'wide':
+        sweeps.append((wide_margins, (80, 96, 128), (80, 96, 128)))
+    for root, margins, pilots in sweeps:
+        workflow = read_message(root / size / 'workflow.pb.json', CalibrationWorkflowSpecification())
+        assert workflow.patterns == baseline.patterns
+        runs = {run.id: run for run in workflow.runs}
+        for pattern in workflow.patterns.patterns:
+            stages = [f'margin-{margin}' for margin in margins]
+            if pattern.id == pilot:
+                stages.extend(f'pilot-{margin}' for margin in pilots)
+            for stage in stages:
+                directory = root / size / 'cases' / pattern.id / stage
+                run = runs[stage]
+                assert run.domain_margin_um == stage.split('-')[1]
+                # The largest plate also has a coarser pilot at the same margin.
+                assert (run.options.solver_controls == reference.options.solver_controls) == stage.startswith('margin-')
+                check_batch_measurement(directory, run, check_stamp=root == wide_margins)
 
 
 @pytest.mark.parametrize('size', ['narrow', 'wide'])

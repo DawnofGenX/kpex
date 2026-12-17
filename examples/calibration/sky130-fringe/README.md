@@ -17,9 +17,12 @@ but the reference matrix fails `met2`–substrate reciprocity.
 Keep the full `FasterCap` study on hold. Its workflow retains the pilot controls.
 
 The [grounded `Palace` study](grounded-study.md) completed all 160 solves.
-Both substrate pairs passed, but three layouts failed mutual charge
-checks. The stabilized training subset alone rules out the `10 aF` budget
+Both substrate pairs passed. Three layouts failed mutual charge checks
+and passed [two finer mesh sequences](grounded-study.md#finer-mesh-checks).
+The original stabilized training subset alone rules out the `10 aF` budget
 with the nominal overlap. Retain both directional coefficients.
+The [next workflow](grounded-study.md#common-reference-workflow) uses
+one finer reference for every layout and refinement axis.
 
 ## Geometry and fit
 

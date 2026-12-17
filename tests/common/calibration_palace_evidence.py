@@ -59,12 +59,15 @@ def read_palace_matrices(directory: Path, reference_conductor: str
     return energy, charge
 
 
-def check_batch_measurement(directory: Path, run: CalibrationWorkflowRun
+def check_batch_measurement(directory: Path, run: CalibrationWorkflowRun, *, check_stamp: bool = False
                             ) -> Tuple[MaxwellCapacitanceMatrix, MaxwellCapacitanceMatrix]:
     """Bind the saved native CSVs to one requested case, run and collection."""
     receipt = (directory / 'resources.txt').read_text(encoding='utf-8').splitlines()
     assert {'Worker exit 0', 'Guard none', 'OOM kills before 0, last 0'} <= set(receipt)
     energy, charge = read_palace_matrices(directory, 'subs')
+    if check_stamp:
+        stamp = (directory / 'success.sha256').read_text(encoding='ascii')
+        assert stamp.split()[0] == sha256_file(directory / 'collection.pb.json')
     collection = read_message(directory / 'collection.pb.json', CalibrationCollection())
     record, = collection.cases
     assert record.case_id == directory.parent.name

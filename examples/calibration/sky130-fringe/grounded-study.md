@@ -30,6 +30,27 @@ The numerical allowance is the greater of `2 aF` and 2% of the applicable
 magnitude. For a refinement change, the reference entry sets the relative
 allowance. This criterion is separate from the fit budget.
 
+## Finer mesh checks
+
+Each of the three layouts passes two overlapping mesh sequences.
+Both track field energy and surface charge, including both directions
+of each substrate coupling. Each percentage is the largest absolute
+step change divided by its allowance over both steps and all tracked
+entries. The last columns give the mutual charge reciprocity check at
+`0.510 µm` and the change in field-energy coupling from `0.570` to
+`0.510 µm`.
+
+| Case | 0.603 → 0.570 → 0.540 µm | 0.570 → 0.540 → 0.510 µm | Defect / allowance (aF) | Coupling change (aF) |
+| --- | ---: | ---: | ---: | ---: |
+| `c0003` | 44.6% | 44.7% | 13.740 / 40.071 | −20.471 |
+| `c0008` | 14.1% | 14.8% | 4.682 / 8.276 | −1.848 |
+| `c0011` | 22.4% | 19.9% | 20.489 / 50.135 | −6.829 |
+
+For `c0003` the cumulative change is about 1.02% of the original coupling.
+Its magnitude of `20.471 aF` exceeds the `10 aF` fit budget. The original qualification remains
+**13 of 16**. Its other axes were measured at `0.570 µm`. Substituting
+three finer references would mix mesh settings across the fit.
+
 ## A lower bound independent of the two coefficients
 
 Exclude the three non-stabilized layouts, the `12 µm` length holdouts and
@@ -65,6 +86,31 @@ minimum. This diagnostic uses a fixed overlap, an `8 µm` normalized halo
 and the recorded solver data. It establishes neither a qualified fit nor
 accuracy against silicon.
 
+## Common reference workflow
+
+The [next study](workflow-palace.pb.json) uses the coarsest sequence
+that passed the finer checks, with a `0.540 µm` reference for all 16
+layouts. Solver tolerance, physical stack margin and exterior padding
+must each be checked again at that mesh. The `0.510 µm` results remain
+diagnostic. The holdouts, nominal overlap and budgets stay fixed.
+
+Generate and inspect the plan from the repository root with the
+`Palace` and `Gmsh` plugins installed.
+
+```sh
+kpex calibrate makefile \
+  --specification examples/calibration/sky130-fringe/workflow-palace.pb.json \
+  --out-dir grounded-fringe
+make -C grounded-fringe help
+```
+
+The plan has 160 measurements. With complete, verified collections,
+32 earlier measurements at `0.603` and `0.570 µm` and three at
+`0.540 µm` match the new requests. This leaves 13 references and
+112 measurements on the other axes. A fresh run needs all 160.
+Use the resource guard with an `8 GiB` hard limit per worker and one
+thread. The compact evidence below cannot resume a run.
+
 ## Offline replay
 
 The [archive](evidence/palace-grounded-fringe/native.tar.xz) retains the
@@ -72,7 +118,9 @@ workflow, study, original qualification report, run manifests, native
 energy, excitation and flux CSVs, collection records and resource receipts.
 The runs used `KPEX 0.15.0`, `kpex-plugin-palace 0.5.0` and
 `kpex-plugin-gmsh 0.4.0`. The bound runs without plugins. Install the
-matching `Palace` plugin to check all 160 measurements and directed changes.
+matching `Palace` plugin to check the original 160 measurements and the
+[six finer runs](evidence/palace-mesh-refinement/native.tar.xz), including
+the directed changes and the shared controls in the next workflow.
 
 ```sh
 poetry run pytest tests/calibration/grounded_fringe_test.py

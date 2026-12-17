@@ -117,7 +117,7 @@ Retention records the failed acceptance checks. Agreement with silicon
 remains untested.
 
 The [extended stack margin sweep](stack-margins.md) follows the same
-plates to `64 µm` while holding exterior padding fixed.
+narrow plates to `64 µm` and wide plates to `128 µm` at fixed exterior padding.
 
 ## Evidence and offline replay
 
