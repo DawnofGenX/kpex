@@ -30,6 +30,7 @@ from typing import Optional, TYPE_CHECKING
 
 import klayout.db as kdb
 
+from ..common.artifacts import ArtifactError
 from ..common.connectivity_snapshot import snapshot_substrate_net_name, snapshot_top_circuit
 from ..klayout.extraction_geometry import ExtractionGeometryRegions
 from ..klayout.lvsdb_extractor import DEVICE_CAPACITOR_PLATE_PROPERTY, KLayoutExtractionContext
@@ -58,6 +59,7 @@ import kpex_protobuf.kpex.tech.tech_pb2 as tech_pb2
 
 if TYPE_CHECKING:
     from .r.r_extractor import RExtractor
+    from kpex_protobuf.kpex.tech.tech_selection_pb2 import TechnologySelectionRecord
 
 
 class CExtractionTechError(Exception):
@@ -302,13 +304,23 @@ class RCX25Extractor:
                  report_caps: bool,
                  r_extractor: Optional[RExtractor] = None,
                  exclusions: Optional[Exclusions] = None,
-                 device_capacitance_checks: Optional[DeviceCapacitanceChecks] = None):
+                 device_capacitance_checks: Optional[DeviceCapacitanceChecks] = None,
+                 *,
+                 recorded_technology: Optional[TechnologySelectionRecord]):
         """
         :param geometry: the validated geometry, connectivity snapshot and resolved technology
+        :param recorded_technology: the selection recorded with the inputs. Pass None only for inputs
+                                    prepared together in memory from the same technology.
         :param r_extractor: only for R and RC modes, prepared from the same layout and exclusions
         :param report_caps: the report has each capacitance contribution with its shapes (see ExtractionReporter)
         :param exclusions: what a model has the parasitics of (see exclusion.py), after prepare_exclusions
         """
+        if recorded_technology is not None and not geometry.tech.matches_recorded_technology(recorded_technology):
+            selection = geometry.tech.selection
+            actual = (f"{selection.technology_id} (SHA256 {selection.resolved_technology_sha256})"
+                      if selection is not None else "no catalog selection")
+            raise ArtifactError(f"Extraction inputs require technology {recorded_technology.technology_id} "
+                                f"(SHA256 {recorded_technology.resolved_technology_sha256}), got {actual}")
         if pex_mode.need_resistance() and r_extractor is None:
             raise ValueError(f"Mode {pex_mode} requires a resistance extractor")
         if not pex_mode.need_resistance() and r_extractor is not None:

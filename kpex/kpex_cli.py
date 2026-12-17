@@ -1826,6 +1826,7 @@ class KpexCLI:
 
         r_extractor = RExtractor(pex_context, exclusions=exclusions) if args.pex_mode.need_resistance() else None
         extractor = RCX25Extractor(geometry=geometry,
+                                   recorded_technology=args.rcx25_inputs.technology,
                                    r_extractor=r_extractor,
                                    pex_mode=args.pex_mode,
                                    scale_ratio_to_fit_halo=args.scale_ratio_to_fit_halo,
@@ -2175,7 +2176,7 @@ class KpexCLI:
             problems.append(f"--cell {args.cell_name}: the result is of the cell {cell.cell_name}")
         selection = args.tech_info.selection
         saved_technology = result.inputs.technology
-        if selection is None or selection.resolved_technology_sha256 != saved_technology.resolved_technology_sha256:
+        if not args.tech_info.matches_recorded_technology(saved_technology):
             problems.append(f"--from-result {path}: the result was extracted with the technology "
                             f"{saved_technology.scenario_id} (SHA256 {saved_technology.resolved_technology_sha256}), "
                             f"this run has "

@@ -857,6 +857,16 @@ The snapshot identifies the cell, substrate net and terminal pairs whose couplin
 model. Computing capacitances from these inputs still needs KLayout regions and the report writer.
 Only modes `R` and `RC` need a resistance extractor for the network and its node locations.
 
+The connectivity snapshot and geometry alone do not identify their technology. When using saved inputs,
+supply the accompanying `ExtractionInputs.technology` and the matching catalog selection. The engine
+checks the digest of the resolved catalog data, as `--from-result` does. An effective `--halo` belongs
+to the extraction settings and leaves the recorded digest unchanged. Empty geometry and layers
+filtered out by device models can legitimately yield no capacitances.
+
+Only callers that prepare the inputs together in memory, such as calibration, can pass
+`recorded_technology=None` to `RCX25Extractor`. They must ensure that the technology matches the
+LVS layers and device models.
+
 The CLI prepares these inputs from the LVS database. It also uses the database for resistance extraction,
 exclusions and device capacitance checks. `--from-result` re-emits netlists without computing capacitances.
 

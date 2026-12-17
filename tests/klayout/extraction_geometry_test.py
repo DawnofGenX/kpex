@@ -40,7 +40,9 @@ import pytest
 
 from kpex.common.artifacts import ArtifactError, ProtobufEncoding
 from kpex.common.connectivity_snapshot import read_connectivity_snapshot, validate_connectivity_snapshot
-from kpex.common.extraction_geometry import read_extraction_geometry, write_extraction_geometry
+from kpex.common.extraction_geometry import (
+    read_extraction_geometry, validate_extraction_geometry, write_extraction_geometry,
+)
 from kpex.common.pex_result import read_pex_result
 from kpex.klayout.connectivity_snapshot import export_connectivity_snapshot
 from kpex.klayout.extraction_geometry import (
@@ -215,7 +217,9 @@ def test_extract_capacitances_from_saved_inputs(tmp_path: Path, mode: PEXMode, d
     result = read_pex_result(path)
     inputs = result.inputs
     settings = result.top_cell_extraction_result.rcx25_extraction.settings
-    tech = tech_info(pdk)
+    tech = TechInfo.from_catalog(PDK.SKY130A.config.tech_catalog_path, None, scenario_id=inputs.technology.scenario_id)
+    # The catalog selection remains the same when the recorded extraction overrides its halo.
+    assert tech.tech.process_parasitics.side_halo != settings.side_halo_um
     tech.tech.process_parasitics.side_halo = settings.side_halo_um
     report = tmp_path / 'saved.rdb'
     # Mode C grounds the coupling later, when the netlist is written. Compare every original pair here.
@@ -228,7 +232,7 @@ def test_extract_capacitances_from_saved_inputs(tmp_path: Path, mode: PEXMode, d
                                             snapshot_sha256=inputs.connectivity_snapshot.sha256)
         assert snapshot.HasField('substrate_net_id') == existing_substrate
         regions = ExtractionGeometryRegions(geometry, snapshot, tech)
-        extractor = RCX25Extractor(geometry=regions, pex_mode=mode,
+        extractor = RCX25Extractor(geometry=regions, recorded_technology=inputs.technology, pex_mode=mode,
                                    scale_ratio_to_fit_halo=settings.scale_ratio_to_fit_halo,
                                    report_path=str(report), report_caps=False)
         actual = extractor.extract()
@@ -237,13 +241,49 @@ def test_extract_capacitances_from_saved_inputs(tmp_path: Path, mode: PEXMode, d
     assert list(actual.cell_extraction_results) == [result.top_cell_extraction_result.cell_name]
 
 
+@pytest.mark.parametrize('layer_name', [None, 'via2_ind', 'auxiliary'])
+def test_matching_technology_can_have_no_extracted_layers(tmp_path: Path, layer_name: Optional[str]):
+    # A model owns via2_ind. An auxiliary LVS layer need not have an entry in the technology at all.
+    tech = TechInfo.from_catalog(PDK.SKY130A.config.tech_catalog_path, None)
+    snapshot = mosfet_snapshot()
+    geometry = mosfet_geometry()
+    geometry.ClearField('terminal_regions')
+    if layer_name is None:
+        geometry.ClearField('layers')
+    else:
+        del geometry.layers[1:]
+        geometry.layers[0].lvs_layer_name = layer_name
+    validate_extraction_geometry(geometry, snapshot, SNAPSHOT_SHA256)
+    regions = ExtractionGeometryRegions(geometry, snapshot, tech)
+    assert not regions.lvs_layer_names_by_gds_pair
+    extractor = RCX25Extractor(geometry=regions, recorded_technology=tech.selection.to_proto(),
+                               pex_mode=PEXMode.C, scale_ratio_to_fit_halo=False,
+                               report_path=str(tmp_path / 'empty.rdb'), report_caps=False)
+    assert not extractor.extract().summarize().capacitances
+
+
+@pytest.mark.parametrize('corner', [None, 'capiche-low-c'])
+def test_recorded_technology_needs_the_same_resolved_selection(tmp_path: Path, corner: Optional[str]):
+    # The other corner maps the same metal. A raw technology file has no evidence of a catalog selection.
+    catalog = PDK.SKY130A.config.tech_catalog_path
+    recorded = TechInfo.from_catalog(catalog, None).selection.to_proto()
+    tech = TechInfo.from_catalog(catalog, None, scenario_id=corner) if corner else tech_info(PDKName.SKY130A)
+    geometry = with_shapes(polygon(0, 0, 10, 0, 10, 10))
+    regions = ExtractionGeometryRegions(geometry, mosfet_snapshot(), tech)
+    report = tmp_path / 'invalid.rdb'
+    with pytest.raises(ArtifactError, match=recorded.resolved_technology_sha256):
+        RCX25Extractor(geometry=regions, recorded_technology=recorded, pex_mode=PEXMode.C,
+                       scale_ratio_to_fit_halo=False, report_path=str(report), report_caps=False).extract()
+    assert not report.exists()
+
+
 @pytest.mark.parametrize('mode', [PEXMode.C, PEXMode.CC, PEXMode.R, PEXMode.RC])
 def test_resistance_extractor_must_match_mode(tmp_path: Path, mode: PEXMode):
     # A missing backend in RC mode must not silently produce a network of lumped capacitances.
     regions = ExtractionGeometryRegions(mosfet_geometry(), mosfet_snapshot(), tech_info(PDKName.SKY130A))
     backend = None if mode in (PEXMode.R, PEXMode.RC) else mock.Mock()
     with pytest.raises(ValueError, match='resistance extractor'):
-        RCX25Extractor(geometry=regions, pex_mode=mode, scale_ratio_to_fit_halo=False,
+        RCX25Extractor(geometry=regions, recorded_technology=None, pex_mode=mode, scale_ratio_to_fit_halo=False,
                        report_path=str(tmp_path / 'report.rdb'), report_caps=False, r_extractor=backend)
 
 

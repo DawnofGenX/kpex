@@ -33,6 +33,7 @@ import google.protobuf.json_format
 
 if TYPE_CHECKING:
     from .tech_catalog import TechnologySelection
+    from kpex_protobuf.kpex.tech.tech_selection_pb2 import TechnologySelectionRecord
 
 from .device_models import DeviceModels
 from .types import CanonicalLayerName, GDSPair, LayerName, LVSLayerName
@@ -215,6 +216,11 @@ class TechInfo:
         self.tech = tech
         self.selection = selection
         self.dielectric_filter = dielectric_filter or MultipleChoicePattern(pattern='all')
+
+    def matches_recorded_technology(self, recorded: TechnologySelectionRecord) -> bool:
+        """Compare catalog payloads before any --halo override, which the settings record separately."""
+        return (self.selection is not None and
+                self.selection.resolved_technology_sha256 == recorded.resolved_technology_sha256)
 
     @cached_property
     def gds_pair_for_computed_layer_name(self) -> Dict[LVSLayerName, GDSPair]:

@@ -254,6 +254,29 @@ def test_connectivity_snapshot_replaced_after_writing_is_not_published(tmp_path:
     assert "nfet_li1_k25d_pex_connectivity.pb' has changed (SHA256 mismatch)" in ' '.join(run.output.split())
 
 
+def test_extraction_rejects_technology_swapped_after_preparation(tmp_path: Path):
+    from typing import Any
+    from kpex.pdk_config import PDK
+    from kpex.rcx25.extraction_results import ExtractionResults
+    from kpex.tech_info import TechInfo
+
+    # This other technology maps none of the plates. Previously that yielded a successful empty result.
+    design = Design(PDKName.SKY130A, ('test_patterns', 'overlap_plates_100um_x_100um_li1_m1.gds.gz'))
+    other = TechInfo.from_catalog(PDK.GF180MCUD.config.tech_catalog_path, None)
+    run_engine = KpexCLI.run_kpex_2_5d_engine
+
+    def with_other_technology(cli: KpexCLI, **arguments: Any) -> ExtractionResults:
+        arguments['tech_info'] = other
+        return run_engine(cli, **arguments)
+
+    with mock.patch.object(KpexCLI, 'run_kpex_2_5d_engine', with_other_technology):
+        run = extract(tmp_path, design, '--mode', 'C')
+    assert run.code == ExitCode.DIAGNOSTIC_ERRORS, run.output
+    assert 'technology' in run.output and other.selection.resolved_technology_sha256 in run.output, run.output
+    assert not run.written(), run.output
+    assert not any(f.kind == FileKind.PEX_RESULT for f in run.cli.run_result.files), run.output
+
+
 def test_extraction_geometry_replaced_after_writing_is_not_published(tmp_path: Path):
     # NOTE: the capacitances derive from the geometry as written: its result must not record the digest of
     #       a valid geometry that replaced it

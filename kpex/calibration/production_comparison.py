@@ -111,7 +111,8 @@ def _predict(technology: TechInfo, bindings: Dict[str, LayerProfileBinding],
     try:
         context = KLayoutExtractionContext.from_isolated_plates(technology, dbu, boxes)
         geometry = extraction_geometry_regions(context)
-        extractor = RCX25Extractor(geometry=geometry, pex_mode=PEXMode.CC, scale_ratio_to_fit_halo=scale,
+        extractor = RCX25Extractor(geometry=geometry, recorded_technology=None,
+                                   pex_mode=PEXMode.CC, scale_ratio_to_fit_halo=scale,
                                    report_path=str(report_path), report_caps=False)
         capacitances_ff = extractor.extract().summarize().capacitances
     except (LVSDBError, CExtractionTechError, RuntimeError) as exc:
