@@ -1,0 +1,2 @@
+INFO     __kpex__:extractor.py:632 Peak memory (resident set size) after the capacitance extraction: 261.8 MiB
+INFO     __kpex__:extractor.py:632 Peak memory (resident set size) after the capacitance extraction: 261.8 MiB
