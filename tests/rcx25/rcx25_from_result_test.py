@@ -55,7 +55,7 @@ from kpex.klayout.lvsdb_extractor import KLayoutExtractionContext
 from kpex.klayout.rex_core import extract_resistor_network
 from kpex.kpex_cli import KpexCLI
 from kpex.pex25d.diagnostics import ExitCode
-from kpex.run_result import NETLIST_KINDS, FileKind
+from kpex.run_result import NETLIST_KINDS, RESULT_FILE_NAME, FileKind
 from kpex.util.disjoint_sets import DisjointSets
 from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
 from kpex_protobuf.kpex.layout.extraction_geometry_pb2 import ExtractionGeometry
@@ -662,6 +662,65 @@ def extract_again_with_its_lvs(out_dir: Path, result_path: Path, *arguments: str
                                           '--gds', NFET.gds_path, '--out-dir', str(out_dir),
                                           '--from-result', str(result_path), *arguments])
     return Run(cli, code, output)
+
+
+@pytest.mark.parametrize('separate, name', [(False, 'nfet_li1.lvsdb.gz'), (True, 'nfet_li1.lvsdb.gz'),
+                                            (True, 'nfet_li1.lvs_fingerprint.pb.json')])
+def test_result_preserves_lvs_cache_on_retry(tmp_path: Path, separate: bool, name: str):
+    # A separate cache can be hit even before the first run in this output directory. If its fingerprint
+    # survives but its database is replaced, every later hit tries to read JSON as an LVS database.
+    out_dir = tmp_path / 'out'
+    cache = tmp_path / 'cache' if separate else out_dir / '.kpex_cache'
+    options = ['--cache-lvs', 'y']
+    if separate:
+        options += ['--cache-dir', str(cache)]
+    seed = extract_with_its_lvs(tmp_path / 'seed' if separate else out_dir, *options)
+    assert seed.code == 0, seed.output
+    cached = cache.joinpath('sky130A', *Path(NFET.gds_path).parts[1:], name)
+    original = cached.read_bytes()
+    retry = extract_with_its_lvs(out_dir, *options, '--out-result', str(cached))
+    assert retry.code == 1, retry.output
+    assert f'--out-result {cached} would overwrite' in ' '.join(retry.output.split())
+    assert cached.read_bytes() == original
+    again = extract_with_its_lvs(out_dir, *options)
+    assert again.code == 0 and 'Cache hit' in again.output, again.output
+
+
+@pytest.mark.parametrize('default', [False, True])
+def test_result_preserves_cache_traversal_before_parent(tmp_path: Path, default: bool):
+    out = tmp_path / 'out'
+    result = out / 'nfet_li1__nfet_li1' / RESULT_FILE_NAME if default else tmp_path / 'meta'
+    cache = result / 'child' / '..' / '..' / 'cache'
+    options = ['--cache-lvs', 'y', '--cache-dir', str(cache)]
+    # On Windows the OS drops the names before '..'. On POSIX the writer must traverse both.
+    drops_names = (tmp_path / 'missing' / '..').is_dir()
+    extra = [] if default else ['--out-result', str(result)]
+    first = extract_with_its_lvs(out, *options, *extra)
+    if drops_names:
+        assert first.code == 0, first.output
+        assert result.is_file()
+    else:
+        assert first.code == 1, first.output
+        assert f'would overwrite the directory {result}' in ' '.join(first.output.split())
+        assert not result.exists()
+    retry = extract_with_its_lvs(out) if default else extract_with_its_lvs(out, *options)
+    assert retry.code == 0, retry.output
+
+
+@pytest.mark.parametrize('collision', ['database', 'directory', 'default'])
+def test_result_cannot_take_lvs_cache_directories(tmp_path: Path, collision: str):
+    out_dir = tmp_path / 'out'
+    metadata = out_dir / 'nfet_li1__nfet_li1' / RESULT_FILE_NAME
+    cache = metadata if collision == 'default' else tmp_path / 'cache'
+    database = cache.joinpath('sky130A', *Path(NFET.gds_path).parts[1:], 'nfet_li1.lvsdb.gz')
+    destination = database / 'run.json' if collision == 'database' else cache
+    options = [] if collision == 'default' else ['--out-result', str(destination)]
+    run = extract_with_its_lvs(out_dir, '--cache-lvs', 'y', '--cache-dir', str(cache), *options)
+    assert run.code == 1, run.output
+    problem = f'would use the file {database} as a directory' if collision == 'database' else \
+        f'would overwrite the directory {cache}'
+    assert problem in ' '.join(run.output.split())
+    assert not cache.exists()
 
 
 @pytest.mark.parametrize('out_dir', ['output', 'work/../output'])

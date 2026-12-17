@@ -261,12 +261,26 @@ by a name that the file system doesn't tell apart, e.g. in another case on macOS
 in another Unicode normalization on macOS:
 - a file that the run reads, e.g. `--lvsdb` or `--from-result`
 - another output option
+- the run's own `kpex_result.json`, unless the option is `--out-result`
 - a result that the run saves, or a file that it refers to: its connectivity snapshot, extraction geometry
   or LVS database
 - a file that the result of `--from-result` refers to
 
-It exits with code 2 for the files of the command line, and with 1 for the others, which it knows
-only from the saved result or the run directory. Standard output, `-`, takes one artifact:
+Both copies of the run metadata must leave inputs and generated files free, including the logs,
+netlists, engine scripts, solver input list, active LVS cache and both encodings of saved results.
+Neither copy may occupy a directory these files need. The directories of `--out-result` must also
+leave the files themselves free. For example, `--out-result out/kpex_plain.log/run.json` would
+prevent the next run with `--out-dir out` from opening its log.
+
+The solver input directory reserves `.geo` and `.stl` names, and the geometry preview directory
+reserves `.stl` names. Both directories must be readable to check for links from earlier runs.
+The layout determines the individual names only during export, when they are checked again.
+On POSIX, the directories a writer needs include those it traverses before `..`, for example
+`work` in `--cache-dir work/../cache`.
+
+It exits with code 2 for files named on the command line and the initial logs in `--out-dir`,
+and with 1 for collisions known only from the saved result or the run directory.
+Standard output, `-`, takes one artifact:
 `--out-file -` or `--out-scene -`, not both.
 
 ### Preparing calibration patterns
@@ -706,13 +720,14 @@ It is written:
   leaves again with `..`. A path that can't be written fails the run with exit code 2, also one that
   names a directory, e.g. with a separator or `.` at its end, or with `..` after a name that the OS
   finds no directory for, e.g. a file, a symbolic link to nothing or a missing directory
-- but with `--from-result`, whose result names the files that it refers to, or below `--out-dir`,
-  also in a run directory that links to elsewhere, or if `--out-dir` can't be listed to find such
-  links, where it could be a file of the run, to `--out-result` only once the arguments are checked:
-  not if they fail before they name these files, nor if it is one of them
+- with `--from-result` or a destination under `--out-dir`, only once the arguments identify the
+  files of the run. The same delay applies if `--out-dir` contains a directory or link, or cannot
+  be listed, or if the run uses a separate LVS cache. An individual file in an earlier run can
+  link to the destination or a parent outside `--out-dir`, so the check also precedes creation of
+  any missing directories
 - at the start of each stage, so that a run killed by the OS (e.g. for its memory) leaves the
   stage it was in, with `exit_code` `null`
-- when the run ends, also if it fails
+- when the run ends, also if it fails. Each copy is written only if its path has passed the checks
 - not for `--help`, nor for a command line with an unknown option or an invalid value (exit code 2)
 
 Keys (`format_version` 1, which goes up when a key is removed or changes its meaning, not for new keys):

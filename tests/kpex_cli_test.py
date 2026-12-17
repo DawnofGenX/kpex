@@ -954,6 +954,376 @@ def test_out_result_of_arguments_that_name_no_run_directory(tmp_path, out_dir: s
 
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File")
+def test_result_writes_leave_every_reported_spice_netlist_readable(tmp_path: Path):
+    # The last metadata write used to rename the requested netlist over run.json (#810).
+    result_path = tmp_path / 'run.json'
+    netlist_path = tmp_path / 'run.json.tmp'
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, tmp_path / 'out', '--out-result', str(result_path),
+                                     '--out-netlist', str(netlist_path))
+    assert code == 0, output
+    result = json.loads(result_path.read_text(encoding='utf-8'))
+    netlists = [item for item in result['files'] if item['kind'] in ('netlist', 'out_netlist')]
+    assert [(item['kind'], item['format']) for item in netlists] == [('netlist', 'spice'), ('out_netlist', 'spice')]
+    assert netlists[-1]['path'] == str(netlist_path)
+    for item in netlists:
+        assert spice_netlist_ports(item['path']) == item['ports'] == ['D', 'G', 'S', 'sky130_gnd']
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('option', ['--out-netlist', '--out_spice'])
+def test_netlist_cannot_replace_default_result_file(tmp_path: Path, option: str):
+    destination = tmp_path / 'nfet_li1__nfet_li1' / RESULT_FILE_NAME
+    destination.parent.mkdir()
+    destination.write_bytes(b'earlier output')
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, tmp_path, option, str(destination))
+    assert code == 1, output
+    assert f'{option} {destination} would overwrite the result file {destination}' in ' '.join(output.split())
+    assert destination.read_bytes() == b'earlier output'
+    assert not (destination.parent / 'nfet_li1_k25d_pex_netlist.spice').exists()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+def test_out_result_may_name_default_metadata_but_not_generated_netlist(tmp_path: Path):
+    run_dir = tmp_path / 'nfet_li1__nfet_li1'
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, tmp_path, '--out-result', str(run_dir / RESULT_FILE_NAME))
+    assert code == 0, output
+    netlist = run_dir / 'nfet_li1_k25d_pex_netlist.spice'
+    original = netlist.read_bytes()
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, tmp_path, '--out-result', str(netlist))
+    assert code == 1, output
+    assert f'--out-result {netlist} would overwrite' in ' '.join(output.split())
+    assert netlist.read_bytes() == original
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('below', [False, True], ids=['file', 'directory'])
+def test_result_preserves_external_netlist_target(tmp_path: Path, below: bool):
+    # The run directory is ordinary. Only the generated netlist links outside --out-dir.
+    out_dir = tmp_path / 'out'
+    netlist = out_dir / 'nfet_li1__nfet_li1' / 'nfet_li1_k25d_pex_netlist.spice'
+    netlist.parent.mkdir(parents=True)
+    target = tmp_path / 'external'
+    netlist.symlink_to(target)
+    original_link = netlist.readlink()
+    if not below:
+        target.write_bytes(b'earlier netlist')
+    destination = target / 'run.json' if below else target
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, out_dir, '--out-result', str(destination))
+    assert code == 1, output
+    assert f'--out-result {destination} would' in ' '.join(output.split())
+    assert netlist.readlink() == original_link
+    if below:
+        assert not target.exists()
+    else:
+        assert target.read_bytes() == b'earlier netlist'
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, out_dir)
+    assert code == 0, output
+    # On retry the netlist writer may replace the link (Windows) or follow it (POSIX).
+    assert spice_netlist_ports(str(netlist)) == ['D', 'G', 'S', 'sky130_gnd']
+    if netlist.is_symlink():
+        assert netlist.samefile(target)
+    elif below:
+        assert not target.exists()
+    else:
+        assert target.read_bytes() == b'earlier netlist'
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('alias', ['input', 'netlist'])
+def test_unsafe_default_result_stays_unwritten_on_failure(tmp_path: Path, alias: str):
+    out_dir = tmp_path / 'out'
+    metadata = out_dir / 'nfet_li1__nfet_li1' / RESULT_FILE_NAME
+    metadata.parent.mkdir(parents=True)
+    database = tmp_path / 'nfet_li1.lvsdb.gz'
+    original = Path(lvsdb_fixture_path('sky130A', NFET_GDS_PATH)).read_bytes()
+    if alias == 'input':
+        metadata.write_bytes(original)
+        database.symlink_to(metadata)
+    else:
+        database.write_bytes(original)
+        (metadata.parent / 'nfet_li1_k25d_pex_netlist.spice').symlink_to(metadata)
+    # The safe second copy still records why validation failed.
+    other = tmp_path / 'other.json'
+    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'RC',
+                                            '--lvsdb', str(database), '--out-dir', str(out_dir),
+                                            '--out-result', str(other)])
+    assert code == 1, output
+    assert f'the result file {metadata} of the run would overwrite' in ' '.join(output.split())
+    assert database.read_bytes() == original
+    assert metadata.exists() == (alias == 'input')
+    assert json.loads(other.read_text(encoding='utf-8'))['exit_code'] == 1
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+def test_rejected_encoding_change_keeps_earlier_geometry_replayable(tmp_path: Path):
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, tmp_path, '--pex-result-format', 'json')
+    assert code == 0, output
+    run_dir = tmp_path / 'nfet_li1__nfet_li1'
+    geometry = run_dir / 'nfet_li1_k25d_pex_geometry.pb.json'
+    original = geometry.read_bytes()
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, tmp_path, '--pex-result-format', 'pb',
+                                     '--out-result', str(geometry), '--out-netlist', str(run_dir / RESULT_FILE_NAME))
+    assert code == 1, output
+    assert geometry.read_bytes() == original
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, tmp_path, '--from-result',
+                                     str(run_dir / 'nfet_li1_k25d_pex_result.pb.json'))
+    assert code == 0, output
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+def test_reported_netlist_follows_link_before_parent_where_os_does(tmp_path: Path):
+    run_dir = tmp_path / 'nfet_li1__nfet_li1'
+    run_dir.mkdir()
+    child = tmp_path / 'external' / 'child'
+    child.mkdir(parents=True)
+    link = run_dir / 'link'
+    link.symlink_to(child, target_is_directory=True)
+    requested = link / '..' / RESULT_FILE_NAME
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, tmp_path, '--out-netlist', str(requested))
+    if requested.parent.samefile(run_dir):
+        assert code == 1, output  # Windows drops link and '..', leaving the default metadata path.
+    else:
+        assert code == 0, output
+        written = next(item for item in run_result(run_dir)['files'] if item['kind'] == 'out_netlist')
+        assert requested.samefile(written['path'])
+        assert spice_netlist_ports(written['path']) == written['ports']
+
+
+def run_to_engine_validation(out_dir: Path, engine: str, *options: str) -> Tuple[int, str]:
+    args = ['kpex', 'extract', '--pdk', 'sky130A', engine, '--out-dir', str(out_dir), *options]
+    if engine == '--magic':
+        magicrc = out_dir / 'magicrc'
+        magicrc.touch()
+        args += ['--gds', NFET_GDS_PATH, '--magicrc', str(magicrc), '--magic-mode', 'CC']
+    else:
+        args += ['--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH)]
+    with mock.patch.dict(os.environ, {'KPEX_MAGIC_EXE': sys.executable, 'KPEX_FASTCAP_EXE': sys.executable,
+                                     'KPEX_FASTERCAP_EXE': sys.executable}), \
+            mock.patch('kpex.kpex_cli.check_tool_versions', return_value=True), \
+            mock.patch.object(KpexCLI, 'run_extraction', side_effect=AssertionError('runs')):
+        return run_cli(KpexCLI().main, args)
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('engine, relative', [
+    ('--magic', 'magic_CC/nfet_li1_MAGIC_CC_Script.tcl'),
+    ('--fastercap', 'nfet_li1_FasterCap_Output.txt'),
+    ('--fastercap', 'FasterCap_Input_Files/FasterCap_Input.pex25d.scene.pb'),
+    ('--fastercap', 'FasterCap_Input_Files/FasterCap_Input_.lst'),
+    ('--fastcap', 'FasterCap_Input_Files/FasterCap_Input_body_names.json'),
+    ('--fastercap', 'FasterCap_Input_Files/FasterCap_Input_accounting.json'),
+    ('--fastercap', 'FasterCap_Input_Files/FasterCap_Input_1_outside=(void)_inside=oxide.geo'),
+    ('--fastcap', 'Geometries/cond_N.stl'),
+    ('--fastcap', 'nfet_li1_FastCap2_Expanded_Netlist.cir'),
+    ('--magic', 'magic_CC/'),
+    ('--fastercap', 'FasterCap_Input_Files/'),
+    ('--fastcap', 'Geometries/'),
+])
+def test_result_directory_preserves_engine_outputs(tmp_path: Path, engine: str, relative: str):
+    destination = tmp_path / 'nfet_li1__nfet_li1' / relative
+    directory = relative.endswith('/')
+    result = destination if directory else destination / 'run.json'
+    code, output = run_to_engine_validation(tmp_path, engine, '--out-result', str(result))
+    assert code == 1, output
+    problem = f'would overwrite the directory {destination}' if directory else \
+        f'would use the file {destination} as a directory'
+    assert problem in ' '.join(output.split())
+    assert not destination.exists()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('relative, collision', [
+    ('FasterCap_Input_Files/FasterCap_Input_1_outside=(void)_net=N.geo', 'parent'),
+    ('FasterCap_Input_Files/FasterCap_Input_1_outside=(void)_net=N.geo', 'default'),
+    ('FasterCap_Input_Files/FasterCap_Input_cond_N.stl', 'file'),
+    ('FasterCap_Input_Files/FasterCap_Input_cond_N.stl', 'hardlink'),
+    ('Geometries/cond_N.stl', 'parent'),
+])
+def test_result_preserves_linked_solver_outputs(tmp_path: Path, relative: str, collision: str):
+    # Neither the external target nor the default result has the suffix of the generated file.
+    out = tmp_path / 'out'
+    run = out / 'nfet_li1__nfet_li1'
+    generated = run / relative
+    generated.parent.mkdir(parents=True)
+    target = run / RESULT_FILE_NAME if collision == 'default' else tmp_path / 'external'
+    if collision == 'hardlink':
+        target.write_bytes(b'earlier preview')
+        generated.hardlink_to(target)
+    else:
+        generated.symlink_to(target)
+    result = target / 'subdir' / 'result.json' if collision == 'parent' else target
+    options = [] if collision == 'default' else ['--out-result', str(result)]
+    code, output = run_to_engine_validation(out, '--fastercap', *options)
+    assert code == 1, output
+    problem = 'would use' if collision == 'parent' else 'would overwrite'
+    assert f'{problem} the file {generated}' in ' '.join(output.split())
+    if collision == 'hardlink':
+        assert generated.samefile(target) and target.read_bytes() == b'earlier preview'
+    else:
+        assert generated.is_symlink() and not target.exists()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+def test_unresolvable_panel_link_keeps_both_results_unwritten(tmp_path: Path):
+    out = tmp_path / 'out'
+    run = out / 'nfet_li1__nfet_li1'
+    panel = run / 'FasterCap_Input_Files' / 'unused.geo'
+    panel.parent.mkdir(parents=True)
+    panel.symlink_to(panel.name)
+    result = tmp_path / 'external' / 'run.json'
+    code, output = run_to_engine_validation(out, '--fastercap', '--out-result', str(result))
+    assert code == 1, output
+    assert f'Cannot check solver output {panel}' in ' '.join(output.split())
+    assert panel.is_symlink()
+    assert not result.parent.exists()
+    assert not (run / RESULT_FILE_NAME).exists()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('name, loop', [('1_outside=(void)_inside=oxide.geo', False),
+                                        ('diel_oxide.stl', False), ('diel_oxide.stl', True)])
+def test_solver_output_linked_during_export_cannot_truncate_metadata(tmp_path: Path, name: str, loop: bool):
+    from kpex.fastercap.fastercap_model_generator import FasterCapModelGenerator, HDielKey, Point, Triangle
+
+    run = tmp_path / 'nfet_li1__nfet_li1'
+    path = run / 'FasterCap_Input_Files' / f'FasterCap_Input_{name}'
+    metadata = run / RESULT_FILE_NAME
+
+    def build(*args: Any) -> FasterCapModelGenerator:
+        # Enter the real writers with one triangle and a link that appeared after argument validation.
+        path.parent.mkdir(exist_ok=True)
+        path.symlink_to(path.name if loop else metadata)
+        generator = FasterCapModelGenerator(0.001, 1.0, 0.1, 0.5, {'oxide': 4.0}, [])
+        generator.diel_data[HDielKey(None, 'oxide')] = [Triangle(Point(0, 0, 0), Point(1, 0, 0), Point(0, 1, 0))]
+        return generator
+
+    with mock.patch.dict(os.environ, KPEX_FASTERCAP_EXE=sys.executable), \
+            mock.patch('kpex.kpex_cli.check_tool_versions', return_value=True), \
+            mock.patch('kpex.fastercap.pex25d_exporter.build_fastercap_model', side_effect=build), \
+            mock.patch.object(KpexCLI, 'run_fastercap_extraction', side_effect=AssertionError('solver')):
+        code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--fastercap',
+                                                '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
+                                                '--out-dir', str(tmp_path)])
+    assert code == 1, output
+    problem = f'Cannot check solver output {path}' if loop else f'{path} would overwrite'
+    assert problem in ' '.join(output.split())
+    assert run_result(run)['exit_code'] == 1
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('name, subdir', [('kpex_plain.log', ''), ('kpex.log', 'nested')])
+def test_out_result_below_log_is_rejected_and_retry_succeeds(tmp_path: Path, name: str, subdir: str):
+    # The preliminary log moves into the run directory. Recreating its old name as a directory breaks
+    # the next run even if this one succeeds (#819).
+    out_dir = tmp_path / 'out'
+    log = out_dir / name
+    destination = log / subdir / 'run.json'
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, out_dir, '--out-result', str(destination))
+    assert code == ExitCode.USAGE, output
+    assert f'--out-result {destination} would use the file {log} as a directory' in ' '.join(output.split())
+    assert not log.exists()
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, out_dir)
+    assert code == 0, output
+    assert (out_dir / 'nfet_li1__nfet_li1' / name).is_file()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('name', ['kpex.log', RESULT_FILE_NAME, 'nfet_li1_k25d_pex_result.pb',
+                                  'nfet_li1_k25d_pex_connectivity.pb', 'nfet_li1_k25d_pex_geometry.pb',
+                                  'nfet_li1_k25d_pex_geometry.pb.json', 'nfet_li1_k25d_pex_netlist.spice',
+                                  'nfet_li1_k25d_pex_netlist_reduced.options.inc', 'nfet_li1_l2n_internal.oas'])
+def test_out_result_cannot_create_directories_at_run_files(tmp_path: Path, name: str):
+    # The cell and its files are known only after reading the database. A rerun removes both encodings.
+    out_dir = tmp_path / 'out'
+    reserved = out_dir / 'nfet_li1__nfet_li1' / name
+    destination = reserved / 'nested' / 'run.json'
+    with mock.patch.object(KpexCLI, 'run_extraction', side_effect=AssertionError('runs')):
+        code, output = rc_run_from_lvsdb(NFET_GDS_PATH, out_dir, '--out-result', str(destination),
+                                         '--reduce', 'floating', '--netlist-format', 'vacask')
+    assert code == 1, output
+    assert f'--out-result {destination} would use the file {reserved} as a directory' in ' '.join(output.split())
+    assert not reserved.is_dir()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+def test_result_cannot_take_parent_of_requested_netlist(tmp_path: Path):
+    destination = tmp_path / 'new'
+    netlist = destination / 'subdir' / 'output.spice'
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, tmp_path / 'out', '--out-result', str(destination),
+                                     '--out-netlist', str(netlist))
+    assert code == ExitCode.USAGE, output
+    assert f'--out-result {destination} would overwrite the directory {destination}' in ' '.join(output.split())
+    assert not destination.exists()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+def test_out_result_below_netlist_outside_output_directory(tmp_path: Path):
+    netlist = tmp_path / 'circuit.spice'
+    destination = netlist / 'results' / 'run.json'
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, tmp_path / 'out', '--out-netlist', str(netlist),
+                                     '--out-result', str(destination))
+    assert code == ExitCode.USAGE, output
+    assert f'--out-result {destination} would use the file {netlist} as a directory' in ' '.join(output.split())
+    assert not netlist.exists()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('target_exists', [True, False])
+def test_out_result_directory_in_linked_run_directory(tmp_path: Path, target_exists: bool):
+    # The target lies outside --out-dir. Only a higher ancestor of the result is the linked run directory.
+    out_dir, linked = tmp_path / 'out', tmp_path / 'linked'
+    out_dir.mkdir()
+    if target_exists:
+        linked.mkdir()
+    (out_dir / 'nfet_li1__nfet_li1').symlink_to(linked, target_is_directory=True)
+    geometry = linked / 'nfet_li1_k25d_pex_geometry.pb'
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, out_dir, '--out-result', str(geometry / 'nested' / 'run.json'))
+    assert code == 1, output
+    assert linked.exists() == target_exists
+    assert not geometry.exists()
+    linked.mkdir(exist_ok=True)
+    destination = linked / 'results' / 'nested' / 'run.json'
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, out_dir, '--out-result', str(destination))
+    assert code == 0, output
+    assert geometry.is_file()
+    assert json.loads(destination.read_text(encoding='utf-8')) == run_result(linked)
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+def test_out_result_checks_parent_reference_before_run_directory_exists(tmp_path: Path):
+    # On POSIX a missing directory followed by '..' is invalid even if the run would create it later (#814).
+    out_dir = tmp_path / 'out'
+    out_dir.mkdir()
+    run_dir = out_dir / 'nfet_li1__nfet_li1'
+    destination = run_dir / '..' / 'run.json'
+    traversable = destination.parent.is_dir()
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, out_dir, '--out-result', str(destination))
+    if traversable:
+        assert code == 0, output
+        assert json.loads(destination.read_text(encoding='utf-8')) == run_result(run_dir)
+    else:
+        assert code == ExitCode.USAGE, output
+        assert list(out_dir.iterdir()) == []
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
 def test_outputs_that_alias_each_other_are_a_usage_error(tmp_path):
     # NOTE: --out-result is written first, and then at each stage, over the netlist
     out_result_path = tmp_path / 'run.json'
