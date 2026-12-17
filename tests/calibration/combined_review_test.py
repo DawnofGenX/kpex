@@ -50,17 +50,17 @@ from kpex_protobuf.kpex.calibration.qualification_pb2 import (
     CalibrationQualificationCaseResult, CalibrationQualificationReport, CalibrationQualificationStatus,
 )
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import FIELD_ENERGY, SURFACE_CHARGE
-from tests.common.calibration_study_evidence import EXAMPLES
+from tests.common.calibration_study_evidence import STUDY_ROOT
 from tests.common.numeric_assertions import approx
 from tests.common.tech_catalog import read_catalog
 from tests.rcx25.plate_displacement_review import displacement_review
 
 
-ROOT = EXAMPLES / 'combined-review'
-OVERLAP = EXAMPLES / 'sky130-overlap/evidence/palace-grounded-rectangles'
-SIDEWALL = EXAMPLES / 'sky130-sidewall/evidence/fastercap-full-study'
-SUBSTRATE = EXAMPLES / 'sky130-substrate/evidence/palace-grounded-rectangles'
-FRINGE = EXAMPLES / 'sky130-fringe/evidence/palace-common-reference'
+ROOT = STUDY_ROOT / 'combined-review'
+OVERLAP = STUDY_ROOT / 'overlap/evidence/palace-grounded-rectangles'
+SIDEWALL = STUDY_ROOT / 'sidewall/evidence/fastercap-full-study'
+SUBSTRATE = STUDY_ROOT / 'substrate/evidence/palace-grounded-rectangles'
+FRINGE = STUDY_ROOT / 'fringe/evidence/palace-common-reference'
 
 
 @pytest.fixture(scope='module')

@@ -27,10 +27,10 @@
 from pathlib import Path
 from typing import Tuple
 
-from tests.common.calibration_study_evidence import unpack_study_archive
+from tests.common.calibration_study_evidence import STUDY_ROOT, unpack_study_archive
 
 
-FRINGE_EXAMPLE = Path(__file__).resolve().parents[2] / 'examples/calibration/sky130-fringe'
+FRINGE_EXAMPLE = STUDY_ROOT / 'fringe'
 
 
 def unpack_fringe_pilot(tmp_path: Path, bundles: Tuple[str, ...]):

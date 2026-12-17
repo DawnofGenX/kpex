@@ -32,11 +32,12 @@ import tarfile
 import pytest
 
 from scripts.calibration_batch.bundle import main
+from tests.common.calibration_study_evidence import STUDY_ROOT
 from tests.common.cli_runner import run_cli
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS = ROOT / 'scripts/calibration_batch'
-WORKFLOW = ROOT / 'examples/calibration/sky130-substrate/workflow-palace.pb.json'
+WORKFLOW = STUDY_ROOT / 'substrate/workflow-palace.pb.json'
 
 
 @pytest.fixture
@@ -51,7 +52,7 @@ def wheels(tmp_path: Path) -> Path:
 def test_portable_batch_contains_only_selected_inputs(tmp_path: Path, wheels: Path):
     # Both legal name lengths. Content and modes must survive the move to Linux.
     short = copyfile(WORKFLOW, tmp_path / 'a.pb.json')
-    overlap = ROOT / 'examples/calibration/sky130-overlap/workflow-palace.pb.json'
+    overlap = STUDY_ROOT / 'overlap/workflow-palace.pb.json'
     long = copyfile(overlap, tmp_path / ('B_' * 32 + '.pb.json'))
     expected = {name: SCRIPTS / name for name in ('batch', 'Dockerfile', 'README.md')}
     expected.update({f'wheels/{path.name}': path for path in wheels.iterdir()})

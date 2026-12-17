@@ -45,17 +45,18 @@ from kpex_protobuf.kpex.calibration.solving_pb2 import (
 from kpex_protobuf.kpex.pex25d.pex25d_scene_pb2 import PEX25DScene
 
 
-EXAMPLES = Path(__file__).resolve().parents[2] / 'examples/calibration'
+STUDY_ROOT = Path(__file__).resolve().parents[2] / 'calibration/sky130A/nominal/magic-compatible'
 FULL_ARCHIVES = os.environ.get('KPEX_CALIBRATION_ARCHIVES')
 
 
 def unpack_study_archive(path: Path, destination: Path):
     # The first sidewall pilot already ships with its complete solver inputs.
     if FULL_ARCHIVES and path.parent.name != 'fastercap-initial-mesh':
-        folder, evidence, *parts = path.relative_to(EXAMPLES).parts
+        folder, evidence, *parts = path.relative_to(STUDY_ROOT).parts
         assert evidence == 'evidence'
-        path = Path(FULL_ARCHIVES) / '--'.join([folder, *parts])
-        manifest = EXAMPLES / 'full-archives.sha256'
+        # The checksum file records the original names of the local archives.
+        path = Path(FULL_ARCHIVES) / '--'.join([f'sky130-{folder}', *parts])
+        manifest = STUDY_ROOT / 'full-archives.sha256'
         key = path.name
     else:
         manifest = next(parent / 'SHA256SUMS' for parent in path.parents if (parent / 'SHA256SUMS').is_file())

@@ -37,9 +37,10 @@ from kpex_protobuf.kpex.calibration.patterns_pb2 import PatternSetSpecification,
 from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationRefinementAxis as Axis
 from kpex_protobuf.kpex.calibration.workflow_pb2 import CalibrationWorkflowFit, CalibrationWorkflowSpecification
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import ElectrostaticBoundaryConditions as Boundary
+from tests.common.calibration_study_evidence import STUDY_ROOT
 from tests.common.numeric_assertions import approx
 
-ROOT = Path(__file__).resolve().parents[2] / 'examples/calibration/sky130-substrate'
+ROOT = STUDY_ROOT / 'substrate'
 
 
 @pytest.mark.parametrize('workflow', ['workflow-palace.pb.json', 'workflow-wide-palace.pb.json'])

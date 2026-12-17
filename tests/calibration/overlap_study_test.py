@@ -46,11 +46,13 @@ from kpex_protobuf.kpex.calibration.workflow_pb2 import CalibrationWorkflowSpeci
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import FIELD_ENERGY, SURFACE_CHARGE
 from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverExecution
 from tests.common.calibration_palace_evidence import PalaceRectangleEvidence
-from tests.common.calibration_study_evidence import FULL_ARCHIVES, archived_collection, replay_study, unpack_study_archive
+from tests.common.calibration_study_evidence import (
+    FULL_ARCHIVES, STUDY_ROOT, archived_collection, replay_study, unpack_study_archive,
+)
 from tests.common.numeric_assertions import approx
 
 
-ROOT = Path(__file__).resolve().parents[2] / 'examples/calibration/sky130-overlap'
+ROOT = STUDY_ROOT / 'overlap'
 PILOT = ROOT / 'evidence/palace-grounded-pilot'
 PILOT_28UM = ROOT / 'evidence/palace-28um'
 COMMON_MESH = ROOT / 'evidence/palace-common-mesh'

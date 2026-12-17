@@ -58,7 +58,7 @@ After that, you should be able to run `kpex --help`.
 
 ## Capacitance calibration
 
-The [nominal `sky130A` walkthrough](examples/calibration/README.md) replays saved
+The [nominal `sky130A` walkthrough](calibration/sky130A/nominal/magic-compatible/replay.md) replays saved
 3D results and fits the `met1` sidewall row offline. The optional end-to-end
 catalog export requires the original solver inputs.
 

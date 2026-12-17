@@ -42,11 +42,10 @@ from kpex_protobuf.kpex.calibration.qualification_pb2 import (
 )
 from kpex_protobuf.kpex.calibration.sidewall_fit_pb2 import CalibrationSidewallFitReport, CalibrationSidewallFitResult
 from kpex_protobuf.kpex.calibration.workflow_pb2 import CalibrationWorkflowFit, CalibrationWorkflowSpecification
-from tests.common.calibration_study_evidence import FULL_ARCHIVES, replay_study, unpack_study_archive
+from tests.common.calibration_study_evidence import STUDY_ROOT, FULL_ARCHIVES, replay_study, unpack_study_archive
 from tests.common.numeric_assertions import approx
 
-SPECIFICATION = (Path(__file__).resolve().parents[2]
-                 / 'examples/calibration/sky130-sidewall/workflow-fastercap.pb.json')
+SPECIFICATION = STUDY_ROOT / 'sidewall/workflow-fastercap.pb.json'
 
 
 def test_sidewall_example_separates_length_and_gap_holdouts(tmp_path: Path):

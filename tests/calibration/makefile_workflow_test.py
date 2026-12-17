@@ -42,6 +42,7 @@ from kpex_protobuf.kpex.calibration.workflow_pb2 import CalibrationWorkflowSpeci
 from kpex.calibration.validation import CalibrationError
 from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationQualificationStudy
 from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationCollection
+from tests.common.calibration_study_evidence import STUDY_ROOT
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / 'examples/calibration/length'
@@ -473,7 +474,7 @@ def test_plugin_workflow_writes_typed_options_without_running_solver(tmp_path: P
     from klayout_pex_plugins.palace.protobuf.calibration_pb2 import CalibrationControls
     # Use the complete plugin workflow: physical extent and exterior padding
     # are independent required studies, alongside mesh and solver tolerance.
-    source = read_message(ROOT / 'examples/calibration/sky130-overlap/workflow-palace.pb.json',
+    source = read_message(STUDY_ROOT / 'overlap/workflow-palace.pb.json',
                           CalibrationWorkflowSpecification())
     path = write_message(tmp_path / 'workflow.pb.json', source)
     files = generate_makefile(path, tmp_path / 'generated')

@@ -270,7 +270,7 @@ only from the saved result or the run directory. Standard output, `-`, takes one
 
 ### Preparing calibration patterns
 
-Follow the [nominal calibration walkthrough](examples/calibration/README.md)
+Follow the [nominal calibration walkthrough](calibration/sky130A/nominal/magic-compatible/replay.md)
 to check the recorded fits offline. With the original solver inputs,
 you can also replay the complete workflow and review the resulting catalog
 in production extraction.
@@ -537,7 +537,7 @@ reference accuracy before those measurements are used to update coefficients.
 
 `kpex calibrate solve` runs the selected backend and collects its results.
 The following example uses `FasterCap >= 6.4.0` and its full-precision
-numerical report. Run the solve under the [resource guard](examples/calibration/README.md#starting-new-measurements)
+numerical report. Run the solve under the [resource guard](calibration/sky130A/nominal/magic-compatible/replay.md#starting-new-measurements)
 after preparing `calibration-cases-sky130A`.
 
 ```bash
@@ -627,7 +627,7 @@ hashes. Each case names a common reference and the refinement series required
 by the backend. For `FasterCap`, vary GMRES tolerance, initial maximum triangle
 area and physical stack margin independently. Include `ADAPTIVE_MESH_REFINEMENT`
 to check the solver's panel refinement parameter (`-m`) separately. The
-[`Palace` workflows](examples/calibration/sky130-overlap/README.md#experiment)
+[`Palace` workflows](calibration/sky130A/nominal/magic-compatible/overlap/README.md#experiment)
 also vary exterior padding independently of physical stack margin.
 
 An initial triangle area sweep needs increasing **input** panel counts. An adaptive

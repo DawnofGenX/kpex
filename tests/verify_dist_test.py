@@ -158,8 +158,10 @@ def test_packaged_pdk_target_must_be_regular_despite_matching_bytes(
 
 
 @pytest.mark.parametrize('suffix', ['.tar.xz', '.tar.gz'])
-def test_distribution_rejects_restored_calibration_archives(tmp_path: Path, verifier: ModuleType, suffix: str):
-    name = 'examples/calibration/example/evidence/pilot/refinement/native' + suffix
+@pytest.mark.parametrize('folder', ['examples/calibration', 'calibration/process/nominal/model'])
+def test_distribution_rejects_restored_calibration_archives(tmp_path: Path, verifier: ModuleType,
+                                                            suffix: str, folder: str):
+    name = f'{folder}/example/evidence/pilot/refinement/native' + suffix
     wheel = tmp_path / 'kpex-test.whl'
     generated_wheel(wheel)
     with ZipFile(wheel, 'a') as archive:

@@ -48,14 +48,14 @@ from kpex_protobuf.kpex.calibration.substrate_fit_pb2 import CalibrationSubstrat
 from kpex_protobuf.kpex.calibration.workflow_pb2 import CalibrationWorkflowSpecification
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import CapacitanceDerivation
 from tests.common.calibration_palace_evidence import PalaceRectangleEvidence, check_batch_measurement, read_palace_matrices
-from tests.common.calibration_study_evidence import replay_study, unpack_study_archive
+from tests.common.calibration_study_evidence import STUDY_ROOT, replay_study, unpack_study_archive
 from tests.common.numeric_assertions import approx
 
 if TYPE_CHECKING:
     from klayout_pex_plugins.palace.protobuf.calibration_pb2 import CalibrationInput
 
 
-ROOT = Path(__file__).resolve().parents[2] / 'examples/calibration/sky130-substrate'
+ROOT = STUDY_ROOT / 'substrate'
 
 # Saved mesh scale, energy coupling, then subs <- A and A <- subs charge couplings in aF.
 # The follow-up studies reuse solver runs from both original pilots.

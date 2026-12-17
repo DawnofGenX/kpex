@@ -63,8 +63,7 @@ def is_regular_zip_member(member: zipfile.ZipInfo) -> bool:
 
 
 def is_calibration_archive(path: PurePosixPath) -> bool:
-    return path.name.endswith(('.tar.xz', '.tar.gz')) and any(
-        parent.parts[-2:] == ('examples', 'calibration') for parent in path.parents)
+    return path.name.endswith(('.tar.xz', '.tar.gz')) and 'calibration' in path.parts[:-1]
 
 
 def verify_wheel(wheel_path: Path, links: List[Link], package_dirs: PackageDirs) -> List[str]:
