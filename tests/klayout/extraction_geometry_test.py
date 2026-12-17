@@ -56,6 +56,7 @@ from kpex.rcx25.extractor import RCX25Extractor
 from kpex.rcx25.pex_mode import PEXMode
 from kpex.tech_info import TechInfo
 from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
+from kpex_protobuf.kpex.geometry.planar_shapes_pb2 import Polygon2D
 from kpex_protobuf.kpex.layout.extraction_geometry_pb2 import ExtractionGeometry
 from tests.common.connectivity_snapshot_test import snapshot as mosfet_snapshot
 from tests.common.extraction_geometry_test import SNAPSHOT_SHA256, polygon, ring, set_bounds
@@ -529,6 +530,59 @@ def with_shapes(*polygons) -> ExtractionGeometry:
     geometry.layers[0].ClearField('net_shapes')
     geometry.layers[0].net_shapes.add(net_id=1).polygons.extend(polygons)
     return geometry
+
+
+def test_only_selected_lvs_layers_are_converted(monkeypatch: pytest.MonkeyPatch):
+    from kpex.klayout import extraction_geometry
+
+    tech = tech_info(PDKName.SKY130A)
+    geometry = mosfet_geometry()
+    # Plate and routing share a GDS pair. Looking up one must not build the other or an unrelated layer.
+    geometry.layers[0].lvs_layer_name = 'met3_ncap'
+    geometry.layers[1].lvs_layer_name = 'met3_cap'
+    geometry.layers.add(id=3, lvs_layer_name='met1_con').net_shapes.add(net_id=1).polygons.append(
+        polygon(0, 0, 10, 0, 10, 10))
+    pair = tech.gds_pair_for_computed_layer_name['met3_cap']
+    regions = ExtractionGeometryRegions(geometry, mosfet_snapshot(), tech)
+    converted = []
+    convert = extraction_geometry.klayout_polygon
+
+    def observe(message: Polygon2D, what: str) -> kdb.Polygon:
+        converted.append(message)
+        return convert(message, what)
+
+    monkeypatch.setattr(extraction_geometry, 'klayout_polygon', observe)
+    assert regions.shapes_of_layer(pair, lvs_layer_names=['met1_con']) is None
+    assert not converted
+    routing = regions.shapes_of_layer(pair, lvs_layer_names=['met3_ncap'])
+    assert [shape.property('net') for shape in routing.each()] == ['G']
+    assert len(converted) == 1
+    # Reuse the routing region when a second caller requests both layers.
+    assert regions.shapes_of_layer(pair).size() == 4
+    assert regions.shapes_of_layer(pair, lvs_layer_names=['met3_cap']).size() == 3
+    assert len(converted) == 4
+    assert regions.shapes_of_layer(tech.gds_pair_for_computed_layer_name['met1_con']).size() == 1
+    assert len(converted) == 5
+
+
+def test_coordinate_error_is_local_to_selected_layer_and_never_caches_a_partial_region():
+    tech = tech_info(PDKName.SKY130A)
+    geometry = with_shapes(polygon(0, 0, 10, 0, 10, 10))
+    other = geometry.layers[1]
+    other.lvs_layer_name = 'met2_con'
+    # One polygon is already in the region when the next one exceeds KLayout's coordinate range.
+    outside = KLAYOUT_COORDINATE_MAX + 1
+    other.net_shapes[0].polygons.append(polygon(0, 0, outside, 0, 0, 1))
+    regions = ExtractionGeometryRegions(geometry, mosfet_snapshot(), tech)
+    good = tech.gds_pair_for_computed_layer_name['met1_con']
+    bad = tech.gds_pair_for_computed_layer_name['met2_con']
+
+    before = regions.shapes_of_layer(good).dup()
+    assert before.area() == 50
+    for _ in range(2):
+        with pytest.raises(ArtifactError, match=rf"'met2_con'.*\({outside}, 0\), outside the coordinates"):
+            regions.shapes_of_layer(bad)
+    assert_same_shapes(before, regions.shapes_of_layer(good), 'met1_con after failed met2_con conversion')
 
 
 def test_island_in_a_hole_stays_apart_from_its_polygon():
