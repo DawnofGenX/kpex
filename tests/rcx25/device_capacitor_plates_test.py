@@ -31,10 +31,10 @@ import klayout.db as kdb
 from kpex.klayout.connectivity_snapshot import export_connectivity_snapshot
 from kpex.klayout.lvsdb_extractor import DEVICE_CAPACITOR_PLATE_PROPERTY
 from kpex.rcx25.c.device_capacitor_plates import DeviceCapacitorPlates
-from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
+from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ExtractionConnectivity
 
 
-def snapshot_of_chip() -> ConnectivitySnapshot:
+def snapshot_of_chip() -> ExtractionConnectivity:
     """
     A MOM cap between the nets A and B, a VPP cap between D and E, its bulk on the substrate (SUB),
     and an nmos between A and C

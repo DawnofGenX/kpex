@@ -41,7 +41,7 @@ from kpex.fastercap.fastercap_error import FasterCapError, FasterCapExecutionErr
 from kpex.fastercap.fastercap_runner import run_fastercap
 from kpex.fastercap.numerical_report import read_numerical_report
 from tests.common.saved_fastercap_result import (
-    CELL_NAME, FasterCapDeckFiles, fastercap_extraction_args, write_fastercap_deck,
+    CELL_NAME, FasterCapDeckFiles, fastercap_console, fastercap_extraction_args, fastercap_process, write_fastercap_deck,
 )
 
 pytestmark = allure.parent_suite('Unit Tests')
@@ -206,7 +206,6 @@ def test_extraction_selects_report_by_version_and_replaces_previous_output(
     from packaging.version import Version
     from kpex.kpex_cli import KpexCLI
     from kpex.tool_version_constraints import Tool
-    from kpex.fastercap.fastercap_runner import FasterCapRunResult
     raw = tmp_path / f'{CELL_NAME}_FasterCap_Result_Matrix_Raw.csv'
     report = tmp_path / f'{CELL_NAME}_FasterCap_Report.json'
     report.write_text('stale report', encoding='utf-8')
@@ -216,17 +215,8 @@ def test_extraction_selects_report_by_version_and_replaces_previous_output(
     if reports_supported:
         report_data['build']['version'] = f'FasterCap version {version}'
 
-    def run(**kwargs: Any) -> FasterCapRunResult:
-        Path(kwargs['log_path']).write_text('Capacitance matrix is:\nDimension 2 x 2\n'
-                                           'g1_A 9e-9 -2e-9\ng2_B -3e-9 8e-9\n', encoding='utf-8')
-        if reports_supported:
-            assert kwargs['report_path'] == str(report)
-            assert not report.exists()
-            report.write_text(json.dumps(report_data), encoding='utf-8')
-        else:
-            assert kwargs['report_path'] is None
-        return FasterCapRunResult(('FasterCap', deck.list_file), 0, 0.1,
-                                   str(report) if reports_supported else None)
+    console = 'Capacitance matrix is:\nDimension 2 x 2\ng1_A 9e-9 -2e-9\ng2_B -3e-9 8e-9\n'
+    report_text = json.dumps(report_data) if reports_supported else None
 
     class MatrixObserved(Exception):
         pass
@@ -245,13 +235,14 @@ def test_extraction_selects_report_by_version_and_replaces_previous_output(
     cli = KpexCLI()
     cli.run_result = mock.Mock()
     with mock.patch.object(Tool, 'detect_version', return_value=Version(version) if version else None), \
-         mock.patch('kpex.kpex_cli.run_fastercap', side_effect=run), \
+         fastercap_process(console, report_text) as launch, \
          mock.patch('kpex.common.capacitance_matrix.symmetrized_capacitance_matrix', observe), \
          mock.patch.dict('os.environ', {}):
         for _ in range(2):
             with pytest.raises(MatrixObserved):
                 cli.run_fastercap_extraction(extraction_args, mock.Mock(), deck, str(deck_files.scene),
                                              None, mock.Mock())
+            assert (f'--report={report}' in launch.call_args.args[0]) == reports_supported
 
 
 @pytest.mark.parametrize('version', ['6.2.1', '6.3.0'])
@@ -266,7 +257,6 @@ def test_extraction_collects_exactly_the_conductors_of_its_deck(
     from kpex.kpex_cli import KpexCLI
     from kpex.pex25d.accounting import SceneCapacitanceMap
     from kpex.tool_version_constraints import Tool
-    from kpex.fastercap.fastercap_runner import FasterCapRunResult
     from kpex.fastercap.pex25d_exporter import FasterCapSceneExporter
     from tests.common.fastercap_report import numerical_report
     from tests.pex25d.pex25d_fixtures import buried_accounting_part_scene
@@ -279,14 +269,7 @@ def test_extraction_collects_exactly_the_conductors_of_its_deck(
     labels = [f'g{index + 1}_{name}' for index, name in enumerate(solved)]
     rows = [[3e-9 if i == j else -1e-9 for j in range(len(labels))] for i in range(len(labels))]
 
-    def run(**kwargs: Any) -> FasterCapRunResult:
-        Path(kwargs['log_path']).write_text(
-            f'Capacitance matrix is:\nDimension {len(labels)} x {len(labels)}\n' +
-            ''.join(f'{label} {" ".join(map(str, row))}\n' for label, row in zip(labels, rows)), encoding='utf-8')
-        if kwargs['report_path'] is not None:
-            Path(kwargs['report_path']).write_text(
-                json.dumps(numerical_report(labels, rows, input_file=deck.list_file)), encoding='utf-8')
-        return FasterCapRunResult(('FasterCap', deck.list_file), 0, 0.1, kwargs['report_path'])
+    report = json.dumps(numerical_report(labels, rows, deck.list_file)) if version == '6.3.0' else None
 
     class MatrixObserved(Exception):
         pass
@@ -298,7 +281,7 @@ def test_extraction_collects_exactly_the_conductors_of_its_deck(
     cli = KpexCLI()
     cli.run_result = mock.Mock()
     with mock.patch.object(Tool, 'detect_version', return_value=Version(version)), \
-         mock.patch('kpex.kpex_cli.run_fastercap', side_effect=run), \
+         fastercap_process(fastercap_console(labels, rows), report), \
          mock.patch('kpex.common.capacitance_matrix.symmetrized_capacitance_matrix', observe), \
          mock.patch.dict('os.environ', {}):
         expected = (MatrixObserved, None) if complete else \
@@ -315,23 +298,15 @@ def test_extraction_keeps_failure_report_without_writing_matrix(
     from packaging.version import Version
     from kpex.kpex_cli import KpexCLI
     from kpex.tool_version_constraints import Tool
-    from kpex.fastercap.fastercap_runner import FasterCapRunResult
 
     deck = deck_files.deck(['A'])
 
-    def run(**kwargs: Any) -> FasterCapRunResult:
-        report = Path(kwargs['report_path'])
-        report.write_text('{"schema_version":1,', encoding='utf-8')
-        Path(kwargs['log_path']).write_text('Capacitance matrix is:\nDimension 1 x 1\ng1_A 1e-9\n', encoding='utf-8')
-        result = FasterCapRunResult(('FasterCap', deck.list_file), 75 if failed_exit else 0, 0.1, str(report))
-        if failed_exit:
-            raise FasterCapExecutionError('GMRES failed', result=result)
-        return result
+    console = fastercap_console(['g1_A'], [[1e-9]])
 
     cli = KpexCLI()
     cli.run_result = mock.Mock()
     with mock.patch.object(Tool, 'detect_version', return_value=Version('6.3.0')), \
-         mock.patch('kpex.kpex_cli.run_fastercap', side_effect=run), \
+         fastercap_process(console, '{"schema_version":1,', returncode=75 if failed_exit else 0), \
          mock.patch.dict('os.environ', {}):
         with pytest.raises(FasterCapError):
             cli.run_fastercap_extraction(extraction_args, mock.Mock(), deck, str(deck_files.scene),

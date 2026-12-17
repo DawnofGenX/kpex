@@ -34,7 +34,7 @@ from kpex.klayout.lvsdb_extractor import DEVICE_CAPACITOR_PLATE_PROPERTY
 from kpex.types import NetName
 
 if TYPE_CHECKING:
-    from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
+    from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ExtractionConnectivity
     from .device_capacitance_checks import DeviceCapacitanceChecks
 
 Shape = Union[kdb.PolygonWithProperties, kdb.EdgeWithProperties]
@@ -58,7 +58,7 @@ class DeviceCapacitorPlates:
 
     @classmethod
     def from_snapshot(cls,
-                      snapshot: ConnectivitySnapshot,
+                      snapshot: ExtractionConnectivity,
                       device_class_names: Set[str],
                       checks: Optional[DeviceCapacitanceChecks] = None) -> DeviceCapacitorPlates:
         """

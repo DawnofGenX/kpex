@@ -41,7 +41,7 @@ from .connectivity_snapshot import snapshot_top_circuit
 from .pex_result import pex_result_max_bytes
 
 if TYPE_CHECKING:
-    from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
+    from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ExtractionConnectivity
     from kpex_protobuf.kpex.geometry.planar_shapes_pb2 import Polygon2D
     from kpex_protobuf.kpex.layout.extraction_geometry_pb2 import ExtractionGeometry
     from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
@@ -52,7 +52,7 @@ EXTRACTION_GEOMETRY_SCHEMA_VERSION: Final[int] = 1
 def write_extraction_geometry(path: Path,
                               root: Path,
                               geometry: ExtractionGeometry,
-                              snapshot: ConnectivitySnapshot,
+                              snapshot: ExtractionConnectivity,
                               snapshot_sha256: str) -> ArtifactReference:
     """
     :param path: of the geometry, below the directory root of the result that refers to it,
@@ -74,7 +74,7 @@ def write_extraction_geometry(path: Path,
 def read_extraction_geometry(path: Path,
                              *,
                              sha256: str,
-                             snapshot: ConnectivitySnapshot,
+                             snapshot: ExtractionConnectivity,
                              snapshot_sha256: str) -> ExtractionGeometry:
     """
     :param path: of the geometry, whose suffix names its encoding
@@ -96,7 +96,7 @@ def read_extraction_geometry(path: Path,
 
 
 def validate_extraction_geometry(geometry: ExtractionGeometry,
-                                 snapshot: ConnectivitySnapshot,
+                                 snapshot: ExtractionConnectivity,
                                  snapshot_sha256: str):
     """
     :param snapshot: the connectivity snapshot whose IDs the geometry refers to, valid

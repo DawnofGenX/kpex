@@ -39,6 +39,7 @@ from packaging.version import Version
 
 from ..common.capacitance_matrix import CapacitanceMatrix
 from .fastercap_error import FasterCapError
+from .fastercap_runner import _matrix_text
 
 
 def _object(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
@@ -77,7 +78,8 @@ def _numbers(rows: Any, count: int, name: str) -> List[List[float]]:
 
 
 def read_numerical_report(path: Path, *, expected_input: Optional[str] = None,
-                          expected_version: Optional[str] = None) -> CapacitanceMatrix:
+                          expected_version: Optional[str] = None,
+                          _sha256: Optional[str] = None) -> CapacitanceMatrix:
     """Read the final successful real 3D matrix, preserving native excitation-row order.
 
     A present but invalid report is an error, never a reason to use rounded console
@@ -85,7 +87,7 @@ def read_numerical_report(path: Path, *, expected_input: Optional[str] = None,
     capacitance results. Complex and 2D matrices need different result contracts.
     """
     try:
-        data = json.loads(path.read_text(encoding='utf-8'), object_pairs_hook=_object,
+        data = json.loads(_matrix_text(path, _sha256), object_pairs_hook=_object,
                           parse_constant=_invalid_constant)
         if _integer(data['schema_version'], 'schema_version') != 1:
             raise ValueError('unsupported numerical report schema version')

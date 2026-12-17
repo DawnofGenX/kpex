@@ -37,19 +37,19 @@ from .pex_result import pex_result_max_bytes
 
 if TYPE_CHECKING:
     from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import (
-        Circuit, ConnectivitySnapshot, DeviceClass,
+        Circuit, ExtractionConnectivity, DeviceClass,
     )
     from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
 
 CONNECTIVITY_SNAPSHOT_SCHEMA_VERSION: Final[int] = 1
 
 
-def snapshot_top_circuit(snapshot: ConnectivitySnapshot) -> Circuit:
+def snapshot_top_circuit(snapshot: ExtractionConnectivity) -> Circuit:
     """The circuit whose shapes are extracted, in a validated snapshot."""
     return next(circuit for circuit in snapshot.circuits if circuit.id == snapshot.top_circuit_id)
 
 
-def snapshot_substrate_net_name(snapshot: ConnectivitySnapshot) -> str:
+def snapshot_substrate_net_name(snapshot: ExtractionConnectivity) -> str:
     """The existing substrate net, or the one the netlist creates for substrate capacitances."""
     if snapshot.HasField('substrate_net_id'):
         return next(net.name for net in snapshot_top_circuit(snapshot).nets if net.id == snapshot.substrate_net_id)
@@ -76,7 +76,7 @@ def fixed_terminal_count(device_type: DeviceClass.Type) -> int:
             raise NotImplementedError(f"Terminal count of device class type {device_type!r}")
 
 
-def write_connectivity_snapshot(path: Path, root: Path, snapshot: ConnectivitySnapshot) -> ArtifactReference:
+def write_connectivity_snapshot(path: Path, root: Path, snapshot: ExtractionConnectivity) -> ArtifactReference:
     """
     :param path: of the snapshot, below the directory root of the result that refers to it,
                  whose suffix names its encoding; an earlier snapshot there is replaced
@@ -92,15 +92,15 @@ def write_connectivity_snapshot(path: Path, root: Path, snapshot: ConnectivitySn
                                   max_bytes=pex_result_max_bytes(encoding))
 
 
-def read_connectivity_snapshot(path: Path, *, sha256: Optional[str] = None) -> ConnectivitySnapshot:
+def read_connectivity_snapshot(path: Path, *, sha256: Optional[str] = None) -> ExtractionConnectivity:
     """
     :param path: of the snapshot, whose suffix names its encoding
     :param sha256: the digest that its result records, which the bytes read must have
     :raise ArtifactError: for a snapshot that is unreadable, differs from its digest or violates its contract
     """
-    from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
+    from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ExtractionConnectivity
     encoding = ProtobufEncoding.of_path(path)
-    snapshot = read_message(path, ConnectivitySnapshot(), max_bytes=pex_result_max_bytes(encoding), encoding=encoding,
+    snapshot = read_message(path, ExtractionConnectivity(), max_bytes=pex_result_max_bytes(encoding), encoding=encoding,
                             sha256=sha256)
     try:
         validate_connectivity_snapshot(snapshot)
@@ -109,7 +109,7 @@ def read_connectivity_snapshot(path: Path, *, sha256: Optional[str] = None) -> C
     return snapshot
 
 
-def validate_connectivity_snapshot(snapshot: ConnectivitySnapshot):
+def validate_connectivity_snapshot(snapshot: ExtractionConnectivity):
     """
     :raise ValueError: naming the first violation of the contract
     """

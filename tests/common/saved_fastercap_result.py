@@ -27,14 +27,17 @@
 from __future__ import annotations
 
 from argparse import Namespace
+from contextlib import contextmanager
 from dataclasses import dataclass
+import io
 import json
 from pathlib import Path
 import sys
-from typing import List, Optional, Sequence
+from typing import Any, Iterator, List, Optional, Sequence
+from unittest import mock
 
 from kpex.common.artifacts import ProtobufEncoding, artifact_reference, write_message
-from kpex.common.solver_runner import SolverInputs
+from kpex.common.solver_runner import SolverInputs, SolverRunResult
 from kpex.fastercap.pex25d_exporter import FasterCapDeck
 
 CELL_NAME = 'cell'
@@ -83,6 +86,31 @@ def write_fastercap_deck(directory: Path) -> FasterCapDeckFiles:
     return FasterCapDeckFiles(scene=scene, inputs=[list_file, geometry])
 
 
+def fastercap_console(labels: Sequence[str], rows: Sequence[Sequence[float]]) -> str:
+    return (f'Capacitance matrix is:\nDimension {len(labels)} x {len(labels)}\n' +
+            ''.join(f'{label} {" ".join(map(repr, row))}\n' for label, row in zip(labels, rows)))
+
+
+@contextmanager
+def fastercap_process(console: str, report: Optional[str], *, returncode: int = 0,
+                      missing_report: bool = False) -> Iterator[mock.Mock]:
+    """Only substitute the child. The runner must capture its actual stream and choose the report path."""
+    def launch(arguments: List[str], **kwargs: Any) -> mock.Mock:
+        paths = [Path(arg.removeprefix('--report=')) for arg in arguments if arg.startswith('--report=')]
+        if missing_report:
+            assert report is None and len(paths) == 1
+        elif report is None:
+            assert not paths
+        else:
+            path, = paths
+            with path.open('x', encoding='utf-8') as stream:
+                stream.write(report)
+        return mock.Mock(returncode=returncode, stdout=io.StringIO(console))
+
+    with mock.patch('kpex.common.solver_runner.subprocess.Popen', side_effect=launch) as start:
+        yield start
+
+
 def write_fastercap_outputs(log: Path, report: Optional[Path], list_file: str,
                             labels: Sequence[str], rows: Sequence[Sequence[float]]):
     """
@@ -90,9 +118,7 @@ def write_fastercap_outputs(log: Path, report: Optional[Path], list_file: str,
     and the numerical report if requested
     """
     from tests.common.fastercap_report import numerical_report
-    log.write_text(f'Capacitance matrix is:\nDimension {len(labels)} x {len(labels)}\n' +
-                   ''.join(f'{label} {" ".join(map(repr, row))}\n' for label, row in zip(labels, rows)),
-                   encoding='utf-8')
+    log.write_text(fastercap_console(labels, rows), encoding='utf-8')
     if report is not None:
         report.write_text(json.dumps(numerical_report(list(labels), [list(row) for row in rows],
                                                       input_file=list_file)), encoding='utf-8')
@@ -109,8 +135,7 @@ def save_fastercap_result(directory: Path, rows: Sequence[Sequence[float]], *,
     """
     from packaging.version import Version
     from kpex.fastercap.extraction_result import fastercap_extraction_result, fastercap_solver_identity
-    from kpex.fastercap.fastercap_runner import FasterCapRunResult
-    from kpex.fastercap.result_collection import collect_native_fastercap_matrix
+    from kpex.fastercap.result_collection import _FasterCapSources, collect_native_fastercap_matrix
 
     files = write_fastercap_deck(directory / 'FasterCap_Input_Files')
     scene, list_file = files.scene, files.inputs[0]
@@ -122,10 +147,12 @@ def save_fastercap_result(directory: Path, rows: Sequence[Sequence[float]], *,
                                              expected_input=str(list_file), expected_version=FASTERCAP_VERSION)
     invocation, solver = fastercap_solver_identity(sys.executable, Version(FASTERCAP_VERSION))
     result = fastercap_extraction_result(
-        cell_name=CELL_NAME, scene=artifact_reference(scene, directory), log=log, report=report,
+        cell_name=CELL_NAME, scene=artifact_reference(scene, directory),
+        sources=_FasterCapSources(artifact_reference(log, directory),
+                                  artifact_reference(report, directory) if report else None),
         inputs=SolverInputs(directory, solver, tuple(artifact_reference(path, directory) for path in files.inputs),
                             invocation),
-        run=FasterCapRunResult(('FasterCap', str(list_file)), 0, 0.25, str(report) if report else None),
+        run=SolverRunResult(('FasterCap', str(list_file)), 0, 0.25),
         controlled_environment={'OMP_NUM_THREADS': '1'}, native_matrix=matrix)
     path = write_message(directory / f'{CELL_NAME}_FasterCap_Result{encoding.suffix}', result, encoding=encoding)
     return SavedFasterCapResult(path=path, encoding=encoding, conductor_ids=list(conductor_ids), scene=scene,

@@ -37,7 +37,7 @@ from ..plugin.calibration_registry import FASTERCAP_BACKEND_NAME
 from ..calibration.validation import CalibrationError
 from ..tool_version_constraints import Tool, effective_version_range
 from .fastercap_error import FasterCapError
-from .result_collection import CAPACITANCE_DERIVATION, collect_fastercap_matrix
+from .result_collection import CAPACITANCE_DERIVATION, _FasterCapSources, collect_fastercap_matrix
 from ..calibration.run_artifacts import output_for_role
 from ..common.artifacts import artifact_reference
 from ..common.capacitance_evaluation import select_evaluation
@@ -155,10 +155,10 @@ class FasterCapCalibrationBackend:
     def prepare_case(self, scene: PEX25DScene, directory: Path, options: 'FasterCapSolveOptions',
                      solver: 'SolverIdentity', case: CalibrationRunCase) -> Tuple[List[Path], Path]:
         from .calibration_execution import export_inputs
-        from ..tool_version_constraints import FASTERCAP_NUMERICAL_REPORT
+        from .fastercap_runner import _supports_numerical_report
         inputs = export_inputs(scene, directory, options)
         primary = next(path for path in inputs if path.suffix == '.lst')
-        if FASTERCAP_NUMERICAL_REPORT.is_satisfied_by(Version(solver.version)):
+        if _supports_numerical_report(Version(solver.version)):
             case.outputs.add(path=f'cases/{case.case_id}/numerical-report.json', role=Role.NUMERICAL_REPORT, required=True)
         return inputs, primary
 
@@ -195,21 +195,22 @@ class FasterCapCalibrationBackend:
                        record: CalibrationCaseResult):
         log = root / case.log_path
         try:
-            report, expected_input = None, None
             specification = output_for_role(case, Role.NUMERICAL_REPORT)
+            report = None
             if specification is not None:
-                if not any(item.artifact.path == specification.path for item in checkpoint.outputs) or not checkpoint.execution.arguments:
+                report = next((item.artifact for item in checkpoint.outputs
+                               if item.artifact.path == specification.path), None)
+                if report is None:
                     raise FasterCapError('Requested numerical report or recorded solver arguments are missing')
-                report = root / specification.path
-                expected_input = checkpoint.execution.arguments[-1].removeprefix('"').removesuffix('"')
-            native, measured = collect_fastercap_matrix(
-                log, list(pattern.measurement.conductor_order), pattern.measurement.reference.profile,
-                numerical_report=report, expected_input=expected_input, expected_version=version)
+            sources = _FasterCapSources(checkpoint.log, report)
+            with sources.verified(root, checkpoint.execution.arguments) as (console, numerical_report, expected_input):
+                native, measured = collect_fastercap_matrix(
+                    console, list(pattern.measurement.conductor_order), pattern.measurement.reference.profile,
+                    numerical_report=numerical_report, expected_input=expected_input, expected_version=version,
+                    _source_sha256=sources.matrix_sha256)
             evaluation = record.evaluations.add(derivation=CAPACITANCE_DERIVATION,
                                                 native_matrix=native, measured_matrix=measured)
-            evaluation.source_artifacts.append(artifact_reference(log, root))
-            if report is not None:
-                evaluation.source_artifacts.append(artifact_reference(report, root))
+            evaluation.source_artifacts.extend(sources.artifacts)
             record.primary_derivation = CAPACITANCE_DERIVATION
             record.status = CalibrationCaseResult.COLLECTED
         except FasterCapError as exc:

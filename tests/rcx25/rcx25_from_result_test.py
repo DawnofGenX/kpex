@@ -57,7 +57,7 @@ from kpex.kpex_cli import KpexCLI
 from kpex.pex25d.diagnostics import ExitCode
 from kpex.run_result import NETLIST_KINDS, RESULT_FILE_NAME, FileKind
 from kpex.util.disjoint_sets import DisjointSets
-from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
+from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ExtractionConnectivity
 from kpex_protobuf.kpex.layout.extraction_geometry_pb2 import ExtractionGeometry
 from kpex_protobuf.kpex.r.r_network_pb2 import RNetwork, RNode
 from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
@@ -199,11 +199,11 @@ def test_replay_rechecks_the_supplied_database_before_writing_the_netlists(tmp_p
     assert not run.written()
 
 
-def changed_transistor_length(snapshot: ConnectivitySnapshot) -> ConnectivitySnapshot:
+def changed_transistor_length(snapshot: ExtractionConnectivity) -> ExtractionConnectivity:
     """
     :return: a copy of the snapshot of NFET, valid, but with a transistor length that its netlist would show
     """
-    changed = ConnectivitySnapshot()
+    changed = ExtractionConnectivity()
     changed.CopyFrom(snapshot)
     top = next(circuit for circuit in changed.circuits if circuit.id == changed.top_circuit_id)
     transistor, = top.devices
@@ -226,7 +226,7 @@ def test_changed_connectivity_snapshot_writes_no_netlist(tmp_path: Path, nfet_re
         snapshot.write_bytes(changed)
         output = rejected(tmp_path, copy, '--mode', 'RC')
     else:
-        def replace_before_parsing(path: Path, **keywords) -> ConnectivitySnapshot:
+        def replace_before_parsing(path: Path, **keywords) -> ExtractionConnectivity:
             snapshot.write_bytes(changed)
             return read_connectivity_snapshot(path, **keywords)
 
@@ -241,7 +241,7 @@ def test_changed_connectivity_snapshot_writes_no_netlist(tmp_path: Path, nfet_re
 def test_connectivity_snapshot_replaced_after_writing_is_not_published(tmp_path: Path):
     # NOTE: the netlists of the extraction derive from the snapshot as written: its result must not record
     #       the digest of a valid snapshot that replaced it, from which the netlists of the result would differ
-    def replace_after_writing(path: Path, root: Path, snapshot: ConnectivitySnapshot) -> ArtifactReference:
+    def replace_after_writing(path: Path, root: Path, snapshot: ExtractionConnectivity) -> ArtifactReference:
         reference = write_connectivity_snapshot(path, root, snapshot)
         write_connectivity_snapshot(path, root, changed_transistor_length(snapshot))
         return reference
@@ -280,7 +280,7 @@ def test_extraction_rejects_technology_swapped_after_preparation(tmp_path: Path)
 def test_extraction_geometry_replaced_after_writing_is_not_published(tmp_path: Path):
     # NOTE: the capacitances derive from the geometry as written: its result must not record the digest of
     #       a valid geometry that replaced it
-    def replace_after_writing(path: Path, root: Path, geometry: ExtractionGeometry, snapshot: ConnectivitySnapshot,
+    def replace_after_writing(path: Path, root: Path, geometry: ExtractionGeometry, snapshot: ExtractionConnectivity,
                               snapshot_sha256: str) -> ArtifactReference:
         reference = write_extraction_geometry(path, root, geometry, snapshot, snapshot_sha256)
         changed = ExtractionGeometry()

@@ -21,7 +21,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # --------------------------------------------------------------------------------
 #
+from contextlib import contextmanager
 from dataclasses import dataclass
+import hashlib
+from pathlib import Path
 import math
 import os
 from numbers import Real
@@ -40,7 +43,8 @@ from .fastercap_error import FasterCapError, FasterCapExecutionError, FasterCapT
 
 
 if TYPE_CHECKING:
-    from ..common.solver_runner import SolverInputs
+    from packaging.version import Version
+    from ..common.solver_runner import SolverInputs, SolverRunResult
 
 
 # NOTE: the exit codes of FasterCap 6.2 (see the README of iic-jku/FasterCap), earlier versions exit 0 or 1.
@@ -65,6 +69,11 @@ class FasterCapRunResult:
     returncode: Optional[int]
     duration_seconds: float
     report_path: Optional[str] = None
+
+
+def _supports_numerical_report(version: Optional['Version']) -> bool:
+    from ..tool_version_constraints import FASTERCAP_NUMERICAL_REPORT
+    return version is not None and FASTERCAP_NUMERICAL_REPORT.is_satisfied_by(version)
 
 
 def _positive_finite(value: float, name: str):
@@ -163,8 +172,6 @@ def run_fastercap(exe_path: str,
     ``mesh_refinement`` and ``gmres_tolerance``. Mixing the modes is an error:
     FasterCap silently overrides manual controls when ``-a`` is present.
     """
-    from ..common.solver_runner import run_solver, SolverExecutionError, SolverTimeoutError, SolverCancelledError
-
     if timeout_seconds is not None:
         _positive_finite(timeout_seconds, 'timeout_seconds')
         if timeout_seconds > threading.TIMEOUT_MAX:
@@ -175,11 +182,25 @@ def run_fastercap(exe_path: str,
                                report_path=report_path)
     if report_path is not None:
         report_path = os.path.abspath(os.path.join(cwd or os.getcwd(), report_path))
+    with _run_fastercap_command(args, log_path, report_path=report_path, inputs=_inputs, env=env,
+                                timeout_seconds=timeout_seconds, cwd=cwd, cancel_event=cancel_event) as result:
+        return FasterCapRunResult(result.arguments, result.returncode, result.duration_seconds,
+                                  report_path if report_path and os.path.isfile(report_path) else None)
+
+
+@contextmanager
+def _run_fastercap_command(args: Sequence[str], log_path: str, *, report_path: Optional[str],
+                           inputs: Optional['SolverInputs'], env: Optional[Mapping[str, str]],
+                           timeout_seconds: Optional[float] = None, cwd: Optional[str] = None,
+                           cancel_event: Optional[threading.Event] = None) -> Iterator['SolverRunResult']:
+    """Let the caller bind its outputs before any completion logging can notify observers."""
+    from ..common.solver_runner import run_solver, SolverExecutionError, SolverTimeoutError, SolverCancelledError
+
     info('Calling FasterCap')
     subproc(f"{' '.join(args)}, output file: {log_path}")
     rule('FasterCap Output')
     try:
-        run = run_solver if _inputs is None else _inputs.run
+        run = run_solver if inputs is None else inputs.run
         result = run(args, log_path, name='FasterCap', timeout_seconds=timeout_seconds,
                      cwd=cwd, env=env, cancel_event=cancel_event)
     except SolverExecutionError as exc:
@@ -194,18 +215,26 @@ def run_fastercap(exe_path: str,
                        f"{f' ({meaning})' if meaning else ''} after {result.duration_seconds:.4g}s, "
                        f'see log file: {log_path}')
         raise kind(message, result=result) from exc
+    else:
+        yield result
     finally:
         rule()
     info(f'FasterCap succeeded after {result.duration_seconds:.4g}s')
-    return FasterCapRunResult(result.arguments, result.returncode, result.duration_seconds,
-                              report_path if report_path and os.path.isfile(report_path) else None)
 
 
-def fastercap_parse_capacitance_matrix(log_path: str) -> CapacitanceMatrix:
+def _matrix_text(path: Path, sha256: Optional[str]) -> str:
+    """Check the very bytes being decoded, before any text-mode newline conversion."""
+    data = path.read_bytes()
+    if sha256 is not None and hashlib.sha256(data).hexdigest() != sha256:
+        from ..common.artifacts import ArtifactError
+        raise ArtifactError(f"Artifact '{path}' has changed (SHA256 mismatch)")
+    return data.decode('utf-8')
+
+
+def fastercap_parse_capacitance_matrix(log_path: str, *, _sha256: Optional[str] = None) -> CapacitanceMatrix:
     """Read the final complete square matrix; preserve native labels and signs."""
     try:
-        with open(log_path, 'r', encoding='utf-8') as stream:
-            lines = stream.read().splitlines()
+        lines = _matrix_text(Path(log_path), _sha256).splitlines()
         starts = [i for i, line in enumerate(lines) if line.strip() == 'Capacitance matrix is:']
         if not starts:
             raise ValueError('no capacitance matrix')

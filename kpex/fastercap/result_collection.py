@@ -24,17 +24,23 @@
 
 """Collect FasterCap electrical data without KLayout or solver execution."""
 
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 import re
-from typing import Collection, Final, List, Optional, Pattern, Tuple
+from typing import Collection, Final, Iterator, List, Optional, Pattern, Sequence, Tuple, TYPE_CHECKING
 
 from .fastercap_error import FasterCapError
 from .fastercap_runner import fastercap_parse_capacitance_matrix
+from ..common.artifacts import verify_artifacts
 from ..common.capacitance_matrix import CapacitanceMatrix
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import (
     CapacitanceDerivation as Derivation, MaxwellCapacitanceMatrix as Matrix,
     ElectrostaticBoundaryConditions as Boundary,
 )
+
+if TYPE_CHECKING:
+    from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
 
 # FasterCap labels each conductor of its input g<group>_<name>, the name as the input file gives it
 NATIVE_LABEL: Final[Pattern[str]] = re.compile(r'g[0-9]+_(.+)')
@@ -44,6 +50,33 @@ SOURCE_VALUE_SCALE_TO_FARADS: Final[float] = 1e-6
 
 # FasterCap's matrix is the charge on the panels of each conductor per excitation, without symmetrization
 CAPACITANCE_DERIVATION: Final[int] = Derivation.SURFACE_CHARGE
+
+
+@dataclass(frozen=True)
+class _FasterCapSources:
+    """Evidence from one execution, in the order used by layout and calibration."""
+
+    log: 'ArtifactReference'
+    report: Optional['ArtifactReference']
+
+    @property
+    def artifacts(self) -> Tuple['ArtifactReference', ...]:
+        return (self.log,) if self.report is None else (self.log, self.report)
+
+    @property
+    def matrix_sha256(self) -> str:
+        return (self.report if self.report is not None else self.log).sha256
+
+    @contextmanager
+    def verified(self, root: Path, arguments: Sequence[str]) -> Iterator[Tuple[Path, Optional[Path], Optional[str]]]:
+        # A relocated report still names the original, possibly quoted, input.
+        if self.report is not None and not arguments:
+            raise FasterCapError('Requested numerical report or recorded solver arguments are missing')
+        paths = verify_artifacts(root, self.artifacts)
+        expected_input = arguments[-1].removeprefix('"').removesuffix('"') if self.report is not None else None
+        yield paths[0], paths[1] if self.report is not None else None, expected_input
+        # Do not publish a matrix if the files changed while the parser read them.
+        verify_artifacts(root, self.artifacts)
 
 
 def native_fastercap_matrix(parsed: CapacitanceMatrix, conductor_ids: Collection[str]) -> Matrix:
@@ -80,7 +113,8 @@ def native_fastercap_matrix(parsed: CapacitanceMatrix, conductor_ids: Collection
 def collect_native_fastercap_matrix(log: Path, conductor_ids: Collection[str], *,
                                     numerical_report: Optional[Path] = None,
                                     expected_input: Optional[str] = None,
-                                    expected_version: Optional[str] = None) -> Matrix:
+                                    expected_version: Optional[str] = None,
+                                    _source_sha256: Optional[str] = None) -> Matrix:
     """
     The matrix of all conductors of a completed run (see native_fastercap_matrix),
     of the numerical report if requested, which a run with a log only can't fall back from
@@ -90,18 +124,19 @@ def collect_native_fastercap_matrix(log: Path, conductor_ids: Collection[str], *
     :param expected_version: the FasterCap version the report must name
     """
     if numerical_report is None:
-        parsed = fastercap_parse_capacitance_matrix(str(log))
+        parsed = fastercap_parse_capacitance_matrix(str(log), _sha256=_source_sha256)
     else:
         from .numerical_report import read_numerical_report
         parsed = read_numerical_report(numerical_report, expected_input=expected_input,
-                                       expected_version=expected_version)
+                                       expected_version=expected_version, _sha256=_source_sha256)
     return native_fastercap_matrix(parsed, conductor_ids)
 
 
 def collect_fastercap_matrix(log: Path, signals: List[str], ground: str, *,
                              numerical_report: Optional[Path] = None,
                              expected_input: Optional[str] = None,
-                             expected_version: Optional[str] = None) -> Tuple[Matrix, Matrix]:
+                             expected_version: Optional[str] = None,
+                             _source_sha256: Optional[str] = None) -> Tuple[Matrix, Matrix]:
     """
     :return: the native matrix of the signals and the finite ground, exactly those,
              and the principal submatrix of the signals with the ground held at zero
@@ -109,7 +144,8 @@ def collect_fastercap_matrix(log: Path, signals: List[str], ground: str, *,
     if not signals or len(set(signals)) != len(signals) or ground in signals or not ground:
         raise FasterCapError('Measured conductors and ground must be distinct nonempty identities')
     native = collect_native_fastercap_matrix(log, {*signals, ground}, numerical_report=numerical_report,
-                                             expected_input=expected_input, expected_version=expected_version)
+                                             expected_input=expected_input, expected_version=expected_version,
+                                             _source_sha256=_source_sha256)
     names = list(native.conductor_ids)
     measured = Matrix(unit=Matrix.FARAD, conductor_ids=signals,
                       conductor_selection=Matrix.GROUNDED_PRINCIPAL_SUBMATRIX,

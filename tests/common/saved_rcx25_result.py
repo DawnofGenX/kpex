@@ -33,7 +33,7 @@ from kpex.common.artifacts import ProtobufEncoding, artifact_reference, write_me
 from kpex.common.connectivity_snapshot import CONNECTIVITY_SNAPSHOT_SCHEMA_VERSION, write_connectivity_snapshot
 from kpex.common.extraction_geometry import EXTRACTION_GEOMETRY_SCHEMA_VERSION, write_extraction_geometry
 from kpex.common.pex_result import PEX_RESULT_SCHEMA_VERSION
-from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
+from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ExtractionConnectivity
 from kpex_protobuf.kpex.layout.extraction_geometry_pb2 import ExtractionGeometry
 from kpex_protobuf.kpex.r.r_network_pb2 import RNode, RNodeRef
 from kpex_protobuf.kpex.result.pex_result_pb2 import NodeReference, PEXResult, RCX25ExtractionSettings as Settings
@@ -52,11 +52,11 @@ class SavedRCX25Result:
     extraction_geometry: Path
 
 
-def connectivity_snapshot() -> ConnectivitySnapshot:
+def connectivity_snapshot() -> ExtractionConnectivity:
     """
     The circuit of rcx25_result: the nets A and B, without devices, and the substrate net, which it lacks
     """
-    snapshot = ConnectivitySnapshot(schema_version=CONNECTIVITY_SNAPSHOT_SCHEMA_VERSION, kpex_version='0.0.0',
+    snapshot = ExtractionConnectivity(schema_version=CONNECTIVITY_SNAPSHOT_SCHEMA_VERSION, kpex_version='0.0.0',
                                     top_circuit_id=1, new_substrate_net_name=SUBSTRATE_NET_NAME)
     circuit = snapshot.circuits.add(id=1, name=CELL_NAME)
     for net_id, net_name in enumerate(('A', 'B'), start=1):
