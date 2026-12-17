@@ -46,7 +46,7 @@ from .connectivity_snapshot import export_connectivity_snapshot
 from .lvsdb_extractor import (
     KLayoutExtractionContext, LVSDBError, extracted_lvs_layer_names, layer_region, net_polygons,
 )
-from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot, DeviceClass
+from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ExtractionConnectivity, DeviceClass
 from kpex_protobuf.kpex.geometry.planar_shapes_pb2 import Point2D, Polygon2D
 from kpex_protobuf.kpex.layout.extraction_geometry_pb2 import ExtractionGeometry
 
@@ -64,7 +64,7 @@ KLAYOUT_COORDINATE_MAX: Final[int] = 2 ** 31 - 1
 
 
 def export_extraction_geometry(pex_context: KLayoutExtractionContext,
-                               snapshot: ConnectivitySnapshot,
+                               snapshot: ExtractionConnectivity,
                                snapshot_sha256: str,
                                kpex_version: str) -> ExtractionGeometry:
     """
@@ -483,7 +483,7 @@ class ExtractionGeometryRegions:
 
     def __init__(self,
                  geometry: ExtractionGeometry,
-                 snapshot: ConnectivitySnapshot,
+                 snapshot: ExtractionConnectivity,
                  tech: TechInfo):
         """
         :param geometry: valid, of the snapshot (see validate_extraction_geometry)

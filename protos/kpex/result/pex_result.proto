@@ -140,7 +140,7 @@ message CellExtractionResult {
 }
 
 // The inputs that an extraction result derives from, to tell a stale result.
-message ExtractionInputs {
+message ExtractionInputProvenance {
     oneof lvs_database {
         // Written by the LVS of the extraction run, relative to the result's directory
         ArtifactReference lvs_database_artifact = 10;
@@ -151,7 +151,7 @@ message ExtractionInputs {
     kpex.klayout.FileFingerprint schematic = 40; // --schematic, if given
     kpex.tech.TechnologySelectionRecord technology = 50;
     // Written by the extraction run, relative to the result's directory:
-    // the circuit whose nets and devices the result refers to (see kpex.connectivity.ConnectivitySnapshot)
+    // the circuit whose nets and devices the result refers to (see kpex.connectivity.ExtractionConnectivity)
     ArtifactReference connectivity_snapshot = 60;
     // Written by the extraction run, relative to the result's directory:
     // the shapes of the nets and device terminals of that circuit (see kpex.layout.ExtractionGeometry)
@@ -163,5 +163,5 @@ message PEXResult {
     uint32 schema_version = 1; // Currently 1; other versions are rejected.
     string kpex_version = 2;
     CellExtractionResult top_cell_extraction_result = 10;
-    ExtractionInputs inputs = 20; // Of a result of the 2.5D engine
+    ExtractionInputProvenance inputs = 20; // Of a result of the 2.5D engine
 }

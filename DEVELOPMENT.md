@@ -777,8 +777,9 @@ as saved. It has:
 - the extraction settings: mode, black-boxing, side halo, scaling to fit the halo, port-label policy,
   dielectric filter and the exclusion options
 - what the exclusions removed: the IDs of the devices, the floating nets, the nets only cut cells name
-- the inputs: the technology selection with its `resolved_technology_sha256`, and the SHA256 of the
-  `--gds` and `--schematic` files
+- the input provenance in `PEXResult.inputs` (`kpex.result.ExtractionInputProvenance`), including the
+  technology selection with its `resolved_technology_sha256` and the SHA256 of the `--gds` and
+  `--schematic` files
 - the LVS database: the one the run's LVS wrote, as an artifact of the result's directory, or the
   `--lvsdb` file, by its SHA256
 - the connectivity snapshot and the extraction geometry of the run (see below), as artifacts of the
@@ -828,11 +829,11 @@ It skips the layer dumps, the exclusions, the extraction and the report, and kee
 - whose connectivity snapshot, extraction geometry or LVS database artifact is missing, a symlink,
   outside the result's directory or changed
 
-### Connectivity snapshot
+### Extraction connectivity
 
 Before it extracts, the 2.5D engine saves the circuit of the extraction as
 `<cell>_k25d_pex_connectivity.pb`, or `.pb.json` with `--pex-result-format json`, a
-`kpex.connectivity.ConnectivitySnapshot` with `schema_version` 1, listed as `connectivity_snapshot`.
+`kpex.connectivity.ExtractionConnectivity` with `schema_version` 1, listed as `connectivity_snapshot`.
 It is the LVS netlist as prepared for the extraction: nets named uniquely, after labels and the
 schematic, and the pins of the port labels. Its netlists derive from it, also with `--from-result`.
 It has, independent of KLayout's objects:
@@ -873,7 +874,7 @@ model. Computing capacitances from these inputs still needs KLayout regions and 
 Only modes `R` and `RC` need a resistance extractor for the network and its node locations.
 
 The connectivity snapshot and geometry alone do not identify their technology. When using saved inputs,
-supply the accompanying `ExtractionInputs.technology` and the matching catalog selection. The engine
+supply the accompanying `ExtractionInputProvenance.technology` and the matching catalog selection. The engine
 checks the digest of the resolved catalog data, as `--from-result` does. An effective `--halo` belongs
 to the extraction settings and leaves the recorded digest unchanged. Empty geometry and layers
 filtered out by device models can legitimately yield no capacitances.

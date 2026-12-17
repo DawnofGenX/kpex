@@ -40,7 +40,7 @@ from ..common.connectivity_snapshot import (
 )
 from ..schematic_names import SchematicNames
 from ..types import NetName
-from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot, DeviceClass
+from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ExtractionConnectivity, DeviceClass
 
 # NOTE: by the exact class, as a subclass may compare or combine devices otherwise
 DEVICE_CLASS_TYPE_BY_KLAYOUT_CLASS: Final[Mapping[Type[kdb.DeviceClass], DeviceClass.Type]] = MappingProxyType({
@@ -79,7 +79,7 @@ def export_connectivity_snapshot(netlist: kdb.Netlist,
                                  top_cell_name: str,
                                  substrate_net_name: NetName,
                                  schematic_device_names: Mapping[int, str],
-                                 kpex_version: str) -> ConnectivitySnapshot:
+                                 kpex_version: str) -> ExtractionConnectivity:
     """
     :param netlist: as prepared for the extraction (see KLayoutExtractionContext.prepare_extraction),
                     whose nets have unique names
@@ -88,7 +88,7 @@ def export_connectivity_snapshot(netlist: kdb.Netlist,
     :return: of the circuits, with the IDs of their devices and subcircuit instances,
              to which extraction results refer
     """
-    snapshot = ConnectivitySnapshot(schema_version=CONNECTIVITY_SNAPSHOT_SCHEMA_VERSION, kpex_version=kpex_version)
+    snapshot = ExtractionConnectivity(schema_version=CONNECTIVITY_SNAPSHOT_SCHEMA_VERSION, kpex_version=kpex_version)
     class_ids: Dict[str, int] = {}
     for device_class in netlist.each_device_class():
         device_type = DEVICE_CLASS_TYPE_BY_KLAYOUT_CLASS.get(type(device_class))
@@ -145,7 +145,7 @@ def export_connectivity_snapshot(netlist: kdb.Netlist,
     return snapshot
 
 
-def connectivity_netlist(snapshot: ConnectivitySnapshot) -> ConnectivityNetlist:
+def connectivity_netlist(snapshot: ExtractionConnectivity) -> ConnectivityNetlist:
     """
     :param snapshot: valid (see validate_connectivity_snapshot)
     :raise ArtifactError: for IDs of devices or subcircuit instances that KLayout doesn't give them,

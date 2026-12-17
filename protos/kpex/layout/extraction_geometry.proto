@@ -26,7 +26,7 @@ package kpex.layout;
 import "kpex/geometry/planar_shapes.proto";
 
 // The shapes that an extraction is of, flat: those of the nets and the device terminals of the top circuit
-// of a connectivity snapshot (see kpex.connectivity.ConnectivitySnapshot) on the layers of LVS,
+// of a connectivity snapshot (see kpex.connectivity.ExtractionConnectivity) on the layers of LVS,
 // as the frontend prepared them (e.g. from an LVS database), in binary protobuf (.pb) or protobuf JSON (.pb.json).
 //
 // Coordinates are integer grid units of database_unit_um. IDs are positive. Those of layers are assigned
