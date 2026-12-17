@@ -1,2 +1,0 @@
-c0001-r01 stopped, see C:\Users\runneradmin\AppData\Local\Temp\pytest-of-runneradmin\pytest-0\test_only_publish_after_final_0\attempts\c0001-r01-ebf1c4cc3ab141fdb468b22467b1bacd
-sample
