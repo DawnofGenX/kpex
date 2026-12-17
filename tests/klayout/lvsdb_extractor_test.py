@@ -580,6 +580,33 @@ class TerminalShapesTest(unittest.TestCase):
 @allure.parent_suite("Unit Tests")
 @allure.tag("LVS", "LVSDB", "Devices")
 class TerminalOnNetTest(unittest.TestCase):
+    def test_terminal_uses_one_conductor_of_its_net(self):
+        # The layout has a much larger plate of another net under every candidate.
+        context, _ = pattern_context(PDKName.SKY130A, 'overlap_plates_100um_x_100um_li1_m1')
+        for name, box in [('li_con', kdb.Box(0, 0, 10, 8)), ('met1_con', kdb.Box(20, 0, 30, 16))]:
+            index = context.layer_index_map[context.lvsdb.layer_index(name)]
+            context.annotated_top_cell.shapes(index).insert(box).set_property('net', 'A')
+
+        # Equal overlaps choose the lower layer. One extra column changes the winner.
+        # A single square of overlap beats even a longer abutting edge on the other layer.
+        # Without overlap, compare only strips one grid unit wide, in the same layer order.
+        for terminal, layer, contact in [
+            (kdb.Box(6, 1, 24, 7), 'li_con', kdb.Box(6, 1, 10, 7)),
+            (kdb.Box(7, 1, 24, 7), 'met1_con', kdb.Box(20, 1, 24, 7)),
+            (kdb.Box(9, 7, 20, 16), 'li_con', kdb.Box(9, 7, 10, 8)),
+            (kdb.Box(10, 1, 20, 7), 'li_con', kdb.Box(9, 0, 10, 8)),
+            (kdb.Box(10, 1, 20, 8), 'met1_con', kdb.Box(20, 0, 21, 9)),
+        ]:
+            with self.subTest(terminal=terminal):
+                pair, region = context.terminal_region_on_net(kdb.Region(terminal), 'A')
+                self.assertEqual(context.tech.gds_pair_for_computed_layer_name[layer], pair)
+                self.assertTrue((region ^ kdb.Region(contact)).is_empty(), str(region))
+
+        # A one-unit gap gives no area. A pin without metal cannot carry a terminal either.
+        self.assertIsNone(context.terminal_region_on_net(kdb.Region(kdb.Box(11, 1, 19, 7)), 'A'))
+        context.tech.computed_layer_info_by_name['li_con'].kind = tech_pb2.ComputedLayerInfo.Kind.KIND_PIN
+        self.assertIsNone(context.terminal_region_on_net(kdb.Region(kdb.Box(2, 2, 8, 6)), 'A'))
+
     def test_terminal_abutting_a_conductor_of_its_net_is_on_it(self):
         # The ports of an IHP inductor are within its marker (IND), where the LVS deck leaves out the TopMetal2
         # of the winding, and abut their TopMetal2 leads outside it, which LVS joins to them by IND.pin over both,
