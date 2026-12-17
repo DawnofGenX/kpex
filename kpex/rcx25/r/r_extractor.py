@@ -309,17 +309,17 @@ def port_of_cut(strip: kdb.PolygonWithProperties,
 class RExtractor:
     def __init__(self,
                  pex_context: KLayoutExtractionContext,
-                 substrate_algorithm: pb_RExtractorTech.Algorithm,
-                 wire_algorithm: pb_RExtractorTech.Algorithm,
-                 delaunay_b: float,
-                 delaunay_amax: float,
-                 via_merge_distance: float,
-                 skip_simplify: bool,
+                 substrate_algorithm: pb_RExtractorTech.Algorithm = pb_RExtractorTech.ALGORITHM_SQUARE_COUNTING,
+                 wire_algorithm: pb_RExtractorTech.Algorithm = pb_RExtractorTech.ALGORITHM_SQUARE_COUNTING,
+                 delaunay_b: float = 0.5,
+                 delaunay_amax: float = 0.0,
+                 via_merge_distance: float = 0.0,
+                 skip_simplify: bool = True,
                  exclusions: Optional[Exclusions] = None):
         """
         :param pex_context: KLayout PEX extraction context
         :param substrate_algorithm: The KLayout PEXCore Algorithm for decomposing polygons.
-                                    Either SquareCounting or Tesselation (recommended)
+                                    Square counting by default (https://github.com/KLayout/klayout/issues/2100)
         :param wire_algorithm: The KLayout PEXCore Algorithm for decomposing polygons.
                                Either SquareCounting (recommended) or Tesselation
         :param delaunay_b: The "b" parameter for the Delaunay triangulation,
@@ -612,6 +612,7 @@ class RExtractor:
             ideal.resistance = 0
 
     def prepare_request(self) -> pex_request_pb2.RExtractionRequest:
+        info(f"LVSDB: found {self.pex_context.top_circuit.pin_count()}pins")
         rex_request = pex_request_pb2.RExtractionRequest()
 
         # prepare tech info

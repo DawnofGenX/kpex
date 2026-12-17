@@ -44,6 +44,18 @@ if TYPE_CHECKING:
 CONNECTIVITY_SNAPSHOT_SCHEMA_VERSION: Final[int] = 1
 
 
+def snapshot_top_circuit(snapshot: ConnectivitySnapshot) -> Circuit:
+    """The circuit whose shapes are extracted, in a validated snapshot."""
+    return next(circuit for circuit in snapshot.circuits if circuit.id == snapshot.top_circuit_id)
+
+
+def snapshot_substrate_net_name(snapshot: ConnectivitySnapshot) -> str:
+    """The existing substrate net, or the one the netlist creates for substrate capacitances."""
+    if snapshot.HasField('substrate_net_id'):
+        return next(net.name for net in snapshot_top_circuit(snapshot).nets if net.id == snapshot.substrate_net_id)
+    return snapshot.new_substrate_net_name
+
+
 def fixed_terminal_count(device_type: DeviceClass.Type) -> int:
     """
     :return: the number of leading terminals whose meaning the type of a device class fixes,
