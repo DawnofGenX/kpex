@@ -31,7 +31,7 @@ from typing import Dict, List, Set, Tuple
 
 import klayout.db as kdb
 
-from ..klayout.extraction_geometry import geometry_and_connectivity
+from ..klayout.extraction_geometry import extraction_geometry_regions
 from ..klayout.lvsdb_extractor import KLayoutExtractionContext, LVSDBError
 from ..klayout.native_coordinates import is_supported_native_coordinate
 from ..rcx25.extraction_results import NetCoupleKey
@@ -110,10 +110,8 @@ def _predict(technology: TechInfo, bindings: Dict[str, LayerProfileBinding],
              for name, box in bounds.items()}
     try:
         context = KLayoutExtractionContext.from_isolated_plates(technology, dbu, boxes)
-        geometry, connectivity = geometry_and_connectivity(context, technology)
-        extractor = RCX25Extractor(pex_context=context, geometry=geometry, connectivity=connectivity,
-                                   pex_mode=PEXMode.CC, scale_ratio_to_fit_halo=scale,
-                                   delaunay_amax=0.0, delaunay_b=0.5, tech_info=technology,
+        geometry = extraction_geometry_regions(context)
+        extractor = RCX25Extractor(geometry=geometry, pex_mode=PEXMode.CC, scale_ratio_to_fit_halo=scale,
                                    report_path=str(report_path), report_caps=False)
         capacitances_ff = extractor.extract().summarize().capacitances
     except (LVSDBError, CExtractionTechError, RuntimeError) as exc:

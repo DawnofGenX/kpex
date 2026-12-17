@@ -172,7 +172,7 @@ from .rcx25.extraction_result import (
 from .rcx25.netlist_expander import RCX25NetlistExpander
 from .rcx25.pex_mode import PEXMode
 from .rcx25.coupling import CouplingPolicy, CouplingPolicyError, apply_coupling_policy
-from .rcx25.r.r_extractor import RExtractionTechError
+from .rcx25.r.r_extractor import RExtractionTechError, RExtractor
 from .rcx25.c.device_capacitance_checks import (
     DeviceCapacitanceChecks, describe_device_capacitance_check,
 )
@@ -1805,11 +1805,6 @@ class KpexCLI:
         geometry = ExtractionGeometryRegions(
             self.save_extraction_geometry(args, pex_context, snapshot, snapshot_reference.sha256), snapshot, tech_info)
 
-        # TODO: make this separatly configurable
-        #       for now we use 0
-        args.rcx25d_delaunay_amax = 0
-        args.rcx25d_delaunay_b = 0.5
-
         if args.pex_mode.need_capacitance():
             halo_source = '--halo' if args.halo is not None else f"tech info of {args.pdk}"
             info(f"Sidewall halo: {tech_info.tech.process_parasitics.side_halo:g} µm ({halo_source})")
@@ -1829,14 +1824,11 @@ class KpexCLI:
             device_capacitance_checks = DeviceCapacitanceChecks.prepare(
                 references, pex_context, args.layout.cell(args.effective_cell_name))
 
-        extractor = RCX25Extractor(pex_context=pex_context,
-                                   geometry=geometry,
-                                   connectivity=connectivity,
+        r_extractor = RExtractor(pex_context, exclusions=exclusions) if args.pex_mode.need_resistance() else None
+        extractor = RCX25Extractor(geometry=geometry,
+                                   r_extractor=r_extractor,
                                    pex_mode=args.pex_mode,
-                                   delaunay_amax=args.rcx25d_delaunay_amax,
-                                   delaunay_b=args.rcx25d_delaunay_b,
                                    scale_ratio_to_fit_halo=args.scale_ratio_to_fit_halo,
-                                   tech_info=tech_info,
                                    report_path=report_path,
                                    report_caps=args.report_caps,
                                    exclusions=exclusions,

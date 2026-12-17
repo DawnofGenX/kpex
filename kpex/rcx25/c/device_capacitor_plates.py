@@ -24,14 +24,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import *
+from itertools import combinations
+from typing import FrozenSet, Optional, Set, TYPE_CHECKING, Union
 
 import klayout.db as kdb
 
+from kpex.common.connectivity_snapshot import snapshot_top_circuit
 from kpex.klayout.lvsdb_extractor import DEVICE_CAPACITOR_PLATE_PROPERTY
 from kpex.types import NetName
 
 if TYPE_CHECKING:
+    from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
     from .device_capacitance_checks import DeviceCapacitanceChecks
 
 Shape = Union[kdb.PolygonWithProperties, kdb.EdgeWithProperties]
@@ -54,24 +57,25 @@ class DeviceCapacitorPlates:
     checks: Optional[DeviceCapacitanceChecks] = None
 
     @classmethod
-    def from_circuit(cls,
-                     circuit: kdb.Circuit,
-                     device_class_names: Set[str],
-                     checks: Optional[DeviceCapacitanceChecks] = None) -> DeviceCapacitorPlates:
+    def from_snapshot(cls,
+                      snapshot: ConnectivitySnapshot,
+                      device_class_names: Set[str],
+                      checks: Optional[DeviceCapacitanceChecks] = None) -> DeviceCapacitorPlates:
         """
         :param device_class_names: the device classes of the capacitors (e.g. the metal capacitors),
                                    whose terminal on the substrate net has the substrate shapes as a plate
         """
         terminal_net_pairs: Set[FrozenSet[NetName]] = set()
-        for d in circuit.each_device():
-            if d.device_class().name not in device_class_names:
+        circuit = snapshot_top_circuit(snapshot)
+        class_ids = {c.id for c in snapshot.device_classes if c.name in device_class_names}
+        names = {net.id: net.name for net in circuit.nets}
+        for device in circuit.devices:
+            if device.device_class_id not in class_ids:
                 continue
-            net_names = sorted({net.expanded_name()
-                                for td in d.device_class().terminal_definitions()
-                                if (net := d.net_for_terminal(td.id())) is not None})
-            net_pairs = {frozenset((n1, n2)) for idx, n1 in enumerate(net_names) for n2 in net_names[idx + 1:]}
-            terminal_net_pairs.update(net_pairs)
-        return DeviceCapacitorPlates(terminal_net_pairs=terminal_net_pairs, checks=checks)
+            # A terminal with ID 0 for its net is unconnected. Shorted terminals name only one plate.
+            net_names = sorted({names[net_id] for net_id in device.terminal_net_ids if net_id})
+            terminal_net_pairs.update(frozenset(pair) for pair in combinations(net_names, 2))
+        return cls(terminal_net_pairs=terminal_net_pairs, checks=checks)
 
     def are_plates_of_a_device(self, shape1: Shape, net1: NetName, shape2: Shape, net2: NetName) -> bool:
         """

@@ -37,16 +37,16 @@ from typing import Dict, Final, Iterable, List, Optional, Sequence, Set, Tuple
 import klayout.db as kdb
 
 from ..common.artifacts import ArtifactError
-from ..common.connectivity_snapshot import validate_connectivity_snapshot
+from ..common.connectivity_snapshot import snapshot_top_circuit, validate_connectivity_snapshot
 from ..common.extraction_geometry import EXTRACTION_GEOMETRY_SCHEMA_VERSION, validate_extraction_geometry
 from ..tech_info import TechInfo
 from ..types import GDSPair, LVSLayerName, NetName
 from ..version import __version__
-from .connectivity_snapshot import ConnectivityNetlist, connectivity_netlist, export_connectivity_snapshot
+from .connectivity_snapshot import export_connectivity_snapshot
 from .lvsdb_extractor import (
     KLayoutExtractionContext, LVSDBError, extracted_lvs_layer_names, layer_region, net_polygons,
 )
-from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import Circuit, ConnectivitySnapshot, DeviceClass
+from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot, DeviceClass
 from kpex_protobuf.kpex.geometry.planar_shapes_pb2 import Point2D, Polygon2D
 from kpex_protobuf.kpex.layout.extraction_geometry_pb2 import ExtractionGeometry
 
@@ -89,7 +89,7 @@ def export_extraction_geometry(pex_context: KLayoutExtractionContext,
     geometry.layout_bounds.lower_left.x, geometry.layout_bounds.lower_left.y = bounds.left, bounds.bottom
     geometry.layout_bounds.upper_right.x, geometry.layout_bounds.upper_right.y = bounds.right, bounds.top
 
-    top_circuit = _top_circuit(snapshot)
+    top_circuit = snapshot_top_circuit(snapshot)
     net_ids = {net.name: net.id for net in top_circuit.nets}
 
     lvs_layer_names = {index: lvsdb.layer_name(index) for index in lvsdb.layer_indexes()}
@@ -148,13 +148,9 @@ def export_extraction_geometry(pex_context: KLayoutExtractionContext,
     return geometry
 
 
-def geometry_and_connectivity(pex_context: KLayoutExtractionContext,
-                              tech: TechInfo) -> Tuple[ExtractionGeometryRegions, ConnectivityNetlist]:
+def extraction_geometry_regions(pex_context: KLayoutExtractionContext) -> ExtractionGeometryRegions:
     """
-    The geometry and the netlist of a context for an extraction that saves neither (e.g. of calibration patterns),
-    exported and checked as an extraction run saves them (see KpexCLI.run_kpex_2_5d_engine)
-
-    :param pex_context: as prepared for the extraction (see KLayoutExtractionContext.prepare_extraction)
+    Prepare the same validated inputs in memory for extractions that save no files, e.g. calibration patterns.
     """
     snapshot = export_connectivity_snapshot(netlist=pex_context.lvsdb.netlist(),
                                             top_cell_name=pex_context.annotated_top_cell.name,
@@ -166,7 +162,7 @@ def geometry_and_connectivity(pex_context: KLayoutExtractionContext,
     snapshot_sha256 = hashlib.sha256(snapshot.SerializeToString(deterministic=True)).hexdigest()
     geometry = export_extraction_geometry(pex_context, snapshot, snapshot_sha256, __version__)
     validate_extraction_geometry(geometry, snapshot, snapshot_sha256)
-    return ExtractionGeometryRegions(geometry, snapshot, tech), connectivity_netlist(snapshot)
+    return ExtractionGeometryRegions(geometry, snapshot, pex_context.tech)
 
 
 def simple_polygons(polygon: kdb.Polygon) -> List[kdb.Polygon]:
@@ -479,10 +475,6 @@ def exact_polygon(outer: List[kdb.Point], holes: Iterable[List[kdb.Point]]) -> k
     return polygon
 
 
-def _top_circuit(snapshot: ConnectivitySnapshot) -> Circuit:
-    return next(circuit for circuit in snapshot.circuits if circuit.id == snapshot.top_circuit_id)
-
-
 class ExtractionGeometryRegions:
     """
     The shapes of an extraction geometry as KLayout regions, as the capacitance extraction of the 2.5D engine takes
@@ -519,7 +511,7 @@ class ExtractionGeometryRegions:
         """
         The net shapes of each layer that has net shapes, in the order of the geometry
         """
-        net_names = {net.id: net.name for net in _top_circuit(self.snapshot).nets}
+        net_names = {net.id: net.name for net in snapshot_top_circuit(self.snapshot).nets}
         regions: Dict[LVSLayerName, kdb.Region] = {}
         for layer in self.geometry.layers:
             if not layer.net_shapes:
@@ -564,7 +556,7 @@ class ExtractionGeometryRegions:
                                if self.tech.gds_pair_for_computed_layer_name.get(layer.lvs_layer_name) ==
                                gate_poly_gds_pair}
         type_by_class_id = {device_class.id: device_class.type for device_class in self.snapshot.device_classes}
-        mosfet_ids = {device.id for device in _top_circuit(self.snapshot).devices
+        mosfet_ids = {device.id for device in snapshot_top_circuit(self.snapshot).devices
                       if type_by_class_id[device.device_class_id] in (DeviceClass.MOSFET_3, DeviceClass.MOSFET_4)}
         channels = kdb.Region()
         for region in self.geometry.terminal_regions:

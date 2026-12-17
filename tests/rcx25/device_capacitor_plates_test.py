@@ -28,11 +28,13 @@ import unittest
 
 import klayout.db as kdb
 
+from kpex.klayout.connectivity_snapshot import export_connectivity_snapshot
 from kpex.klayout.lvsdb_extractor import DEVICE_CAPACITOR_PLATE_PROPERTY
 from kpex.rcx25.c.device_capacitor_plates import DeviceCapacitorPlates
+from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
 
 
-def netlist() -> kdb.Netlist:
+def snapshot_of_chip() -> ConnectivitySnapshot:
     """
     A MOM cap between the nets A and B, a VPP cap between D and E, its bulk on the substrate (SUB),
     and an nmos between A and C
@@ -51,16 +53,14 @@ def netlist() -> kdb.Netlist:
         device = circuit.create_device(device_class, device_name)
         for terminal, net_name in terminal_nets.items():
             device.connect_terminal(terminal, nets[net_name])
-    return netlist
+    return export_connectivity_snapshot(netlist, 'chip', 'SUB', {}, '0.0.0')
 
 
 def plates_of(*device_class_names: str) -> DeviceCapacitorPlates:
     """
     The plates of the devices of these classes
     """
-    chip = netlist()
-    return DeviceCapacitorPlates.from_circuit(chip.circuit_by_name('chip'),
-                                              device_class_names=set(device_class_names))
+    return DeviceCapacitorPlates.from_snapshot(snapshot_of_chip(), device_class_names=set(device_class_names))
 
 
 def properties(net: str, plate: bool) -> Dict[str, Any]:
@@ -80,6 +80,20 @@ def edge(net: str, plate: bool) -> kdb.EdgeWithProperties:
 class Test(unittest.TestCase):
     def test_terminal_nets_of_the_capacitor_devices(self):
         self.assertEqual({frozenset(('A', 'B'))}, plates_of('mom').terminal_net_pairs)
+
+    def test_shared_and_unconnected_terminals_create_no_extra_pairs(self):
+        snapshot = snapshot_of_chip()
+        top = snapshot.circuits[0]
+        device = next(d for d in top.devices if d.name == 'C2')
+        device.terminal_net_ids[2] = device.terminal_net_ids[0]
+        # Only the selected circuit counts. Its device and net IDs can occur in other circuits too.
+        other = snapshot.circuits.add()
+        other.CopyFrom(top)
+        other.id, other.name = 2, 'sub'
+        other.nets[0].name = 'other'
+        snapshot.circuits.reverse()
+        plates = DeviceCapacitorPlates.from_snapshot(snapshot, {'vpp', 'nmos'})
+        self.assertEqual({frozenset(('D', 'E')), frozenset(('A', 'C'))}, plates.terminal_net_pairs)
 
     def test_substrate_terminal_pairs_the_nets_with_the_substrate(self):
         self.assertEqual({frozenset(('D', 'E')), frozenset(('D', 'SUB')), frozenset(('E', 'SUB'))},

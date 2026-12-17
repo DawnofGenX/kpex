@@ -37,6 +37,7 @@ from pathlib import Path
 from typing import Dict, Final, Iterable, Set, Tuple, TYPE_CHECKING
 
 from .artifacts import ArtifactError, ProtobufEncoding, is_sha256_digest, read_message, write_message_artifact
+from .connectivity_snapshot import snapshot_top_circuit
 from .pex_result import pex_result_max_bytes
 
 if TYPE_CHECKING:
@@ -126,7 +127,7 @@ def validate_extraction_geometry(geometry: ExtractionGeometry,
         supported = ', '.join(name for name, number in ExtractionGeometry.DeviceModeling.items() if number)
         raise ValueError(f'unsupported device modeling {geometry.device_modeling}, supported: {supported}')
 
-    top_circuit = next(circuit for circuit in snapshot.circuits if circuit.id == snapshot.top_circuit_id)
+    top_circuit = snapshot_top_circuit(snapshot)
     net_ids = {net.id for net in top_circuit.nets}
     terminal_counts = _terminal_counts_by_device(snapshot)
 
@@ -177,7 +178,7 @@ def _terminal_counts_by_device(snapshot: ConnectivitySnapshot) -> Dict[int, int]
     """
     terminal_counts_by_class = {device_class.id: len(device_class.terminal_names)
                                 for device_class in snapshot.device_classes}
-    top_circuit = next(circuit for circuit in snapshot.circuits if circuit.id == snapshot.top_circuit_id)
+    top_circuit = snapshot_top_circuit(snapshot)
     return {device.id: terminal_counts_by_class[device.device_class_id] for device in top_circuit.devices}
 
 

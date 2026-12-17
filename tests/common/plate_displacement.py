@@ -29,7 +29,7 @@ from typing import Dict, Optional, Tuple
 import klayout.db as kdb
 import numpy as np
 
-from kpex.klayout.extraction_geometry import geometry_and_connectivity
+from kpex.klayout.extraction_geometry import extraction_geometry_regions
 from kpex.klayout.lvsdb_extractor import KLayoutExtractionContext
 from kpex.rcx25.exclusion import Exclusions
 from kpex.rcx25.extraction_results import ExtractionResults, NetCoupleKey
@@ -64,11 +64,9 @@ def two_plates_extraction(tech: TechInfo, shapes: Tuple[kdb.Polygon, kdb.Polygon
     if marker is not None:
         exclusions = Exclusions.from_region(kdb.Region(marker), substrate_layer_name=tech.internal_substrate_layer_name)
         prepare_exclusions(exclusions, context, tech)
-    geometry, connectivity = geometry_and_connectivity(context, tech)
-    extractor = RCX25Extractor(pex_context=context, geometry=geometry, connectivity=connectivity,
-                               pex_mode=PEXMode.CC,
+    geometry = extraction_geometry_regions(context)
+    extractor = RCX25Extractor(geometry=geometry, pex_mode=PEXMode.CC,
                                scale_ratio_to_fit_halo=scale_ratio_to_fit_halo,
-                               delaunay_amax=0.0, delaunay_b=0.5, tech_info=tech,
                                report_path=str(report_path), report_caps=False, exclusions=exclusions)
     return extractor.extract(), context.substrate_net_name
 

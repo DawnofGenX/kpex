@@ -32,14 +32,16 @@ from pathlib import Path
 import random
 import tracemalloc
 from typing import Dict, Iterator, List, Optional, Set, Tuple
+from unittest import mock
 
 import allure
 import klayout.db as kdb
 import pytest
 
 from kpex.common.artifacts import ArtifactError, ProtobufEncoding
-from kpex.common.connectivity_snapshot import validate_connectivity_snapshot
+from kpex.common.connectivity_snapshot import read_connectivity_snapshot, validate_connectivity_snapshot
 from kpex.common.extraction_geometry import read_extraction_geometry, write_extraction_geometry
+from kpex.common.pex_result import read_pex_result
 from kpex.klayout.connectivity_snapshot import export_connectivity_snapshot
 from kpex.klayout.extraction_geometry import (
     KLAYOUT_COORDINATE_MAX, KLAYOUT_COORDINATE_MIN, ExtractionGeometryRegions, export_extraction_geometry,
@@ -48,6 +50,8 @@ from kpex.klayout.extraction_geometry import (
 from kpex.klayout.lvsdb_extractor import KLayoutExtractionContext, LVSDBError
 from kpex.pex25d.validator import ring_is_simple, ring_strictly_inside, rings_meet
 from kpex.pdk_config import PDK
+from kpex.rcx25.extractor import RCX25Extractor
+from kpex.rcx25.pex_mode import PEXMode
 from kpex.tech_info import TechInfo
 from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot
 from kpex_protobuf.kpex.layout.extraction_geometry_pb2 import ExtractionGeometry
@@ -58,6 +62,7 @@ from tests.common.lvsdb_fixtures import lvsdb_fixture_path
 from tests.common.numeric_assertions import approx
 from tests.common.pdk_test_config import PDKName, PDKTestConfig
 from tests.common.plate_displacement import two_plates_extraction
+from tests.rcx25.rcx25_test_helpers import RCX25Extraction
 
 pytestmark = [allure.parent_suite('Unit Tests'), allure.tag('2.5D', 'Extraction geometry')]
 
@@ -192,6 +197,54 @@ def test_layer_regions_of_the_saved_geometry_are_those_of_the_context(tmp_path: 
             names = [source_layer.lvs_layer_name]
             assert_same_shapes(context.shapes_of_layer(gds_pair, lvs_layer_names=names),
                                regions.shapes_of_layer(gds_pair, lvs_layer_names=names), f'{gds_pair}, {names}')
+
+
+@pytest.mark.parametrize('mode,design,blackbox,existing_substrate,pairs', [
+    # A new substrate net under two plates, and an existing substrate terminal of a retained device.
+    (PEXMode.C, 'overlap_plates_100um_x_100um_li1_m1.gds.gz', False, False, 3),
+    (PEXMode.CC, 'cap_vpp_04p4x04p6_l1m1m2_noshield_m2_wire.gds.gz', True, True, 6),
+])
+def test_extract_capacitances_from_saved_inputs(tmp_path: Path, mode: PEXMode, design: str, blackbox: bool,
+                                               existing_substrate: bool, pairs: int):
+    pdk = PDKName.SKY130A
+    live = RCX25Extraction(PDKTestConfig(pdk), mode, blackbox).run_kpex(
+        'test_patterns', design, extra_args=['--out-dir', str(tmp_path / 'live')])
+    expected = live.rcx25_extraction_results.summarize().capacitances
+    assert len(expected) == pairs
+    path = Path(live.rcx25_result_path)
+    result = read_pex_result(path)
+    inputs = result.inputs
+    settings = result.top_cell_extraction_result.rcx25_extraction.settings
+    tech = tech_info(pdk)
+    tech.tech.process_parasitics.side_halo = settings.side_halo_um
+    report = tmp_path / 'saved.rdb'
+    # Mode C grounds the coupling later, when the netlist is written. Compare every original pair here.
+    with mock.patch.object(kdb, 'LayoutVsSchematic', side_effect=AssertionError('opens an LVS database')), \
+            mock.patch.object(kdb, 'Netlist', side_effect=AssertionError('rebuilds the circuit')):
+        snapshot = read_connectivity_snapshot(path.parent / inputs.connectivity_snapshot.path,
+                                              sha256=inputs.connectivity_snapshot.sha256)
+        geometry = read_extraction_geometry(path.parent / inputs.extraction_geometry.path,
+                                            sha256=inputs.extraction_geometry.sha256, snapshot=snapshot,
+                                            snapshot_sha256=inputs.connectivity_snapshot.sha256)
+        assert snapshot.HasField('substrate_net_id') == existing_substrate
+        regions = ExtractionGeometryRegions(geometry, snapshot, tech)
+        extractor = RCX25Extractor(geometry=regions, pex_mode=mode,
+                                   scale_ratio_to_fit_halo=settings.scale_ratio_to_fit_halo,
+                                   report_path=str(report), report_caps=False)
+        actual = extractor.extract()
+    assert report.is_file()
+    assert actual.summarize().capacitances == approx(expected)
+    assert list(actual.cell_extraction_results) == [result.top_cell_extraction_result.cell_name]
+
+
+@pytest.mark.parametrize('mode', [PEXMode.C, PEXMode.CC, PEXMode.R, PEXMode.RC])
+def test_resistance_extractor_must_match_mode(tmp_path: Path, mode: PEXMode):
+    # A missing backend in RC mode must not silently produce a network of lumped capacitances.
+    regions = ExtractionGeometryRegions(mosfet_geometry(), mosfet_snapshot(), tech_info(PDKName.SKY130A))
+    backend = None if mode in (PEXMode.R, PEXMode.RC) else mock.Mock()
+    with pytest.raises(ValueError, match='resistance extractor'):
+        RCX25Extractor(geometry=regions, pex_mode=mode, scale_ratio_to_fit_halo=False,
+                       report_path=str(tmp_path / 'report.rdb'), report_caps=False, r_extractor=backend)
 
 
 def test_device_without_layout_geometry_has_no_terminal_regions():

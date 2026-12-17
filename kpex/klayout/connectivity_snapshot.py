@@ -35,7 +35,9 @@ from typing import Dict, Final, List, Mapping, Optional, Type
 import klayout.db as kdb
 
 from ..common.artifacts import ArtifactError
-from ..common.connectivity_snapshot import CONNECTIVITY_SNAPSHOT_SCHEMA_VERSION
+from ..common.connectivity_snapshot import (
+    CONNECTIVITY_SNAPSHOT_SCHEMA_VERSION, snapshot_substrate_net_name, snapshot_top_circuit,
+)
 from ..schematic_names import SchematicNames
 from ..types import NetName
 from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ConnectivitySnapshot, DeviceClass
@@ -219,12 +221,9 @@ def connectivity_netlist(snapshot: ConnectivitySnapshot) -> ConnectivityNetlist:
                 if net_id:
                     subcircuit.connect_pin(pin, nets[net_id])
 
-    top = next(message for message in snapshot.circuits if message.id == snapshot.top_circuit_id)
-    if snapshot.HasField('substrate_net_id'):
-        substrate_net_name = next(net.name for net in top.nets if net.id == snapshot.substrate_net_id)
-    else:
-        substrate_net_name = snapshot.new_substrate_net_name
+    top = snapshot_top_circuit(snapshot)
     schematic_names = SchematicNames(device_names={device.id: device.schematic_name for device in top.devices
                                                    if device.schematic_name})
-    return ConnectivityNetlist(netlist=netlist, top_cell_name=top.name, substrate_net_name=substrate_net_name,
+    return ConnectivityNetlist(netlist=netlist, top_cell_name=top.name,
+                               substrate_net_name=snapshot_substrate_net_name(snapshot),
                                schematic_names=schematic_names)

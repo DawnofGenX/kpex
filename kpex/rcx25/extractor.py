@@ -23,11 +23,14 @@
 # --------------------------------------------------------------------------------
 #
 
+from __future__ import annotations
+
 import math
+from typing import Optional, TYPE_CHECKING
 
 import klayout.db as kdb
 
-from ..klayout.connectivity_snapshot import ConnectivityNetlist
+from ..common.connectivity_snapshot import snapshot_substrate_net_name, snapshot_top_circuit
 from ..klayout.extraction_geometry import ExtractionGeometryRegions
 from ..klayout.lvsdb_extractor import DEVICE_CAPACITOR_PLATE_PROPERTY, KLayoutExtractionContext
 from ..log import (
@@ -50,15 +53,11 @@ from kpex.rcx25.c.device_capacitor_plates import DeviceCapacitorPlates
 from kpex.rcx25.c.device_capacitance_checks import DeviceCapacitanceChecks
 from kpex.rcx25.c.overlap_extractor import OverlapExtractor
 from kpex.rcx25.c.sidewall_and_fringe_extractor import SidewallAndFringeExtractor
-from kpex.rcx25.r.r_extractor import RExtractor
 
-import kpex_protobuf.kpex.geometry.shapes_pb2 as shapes_pb2
-import kpex_protobuf.kpex.layout.location_pb2 as location_pb2
-import kpex_protobuf.kpex.request.pex_request_pb2 as pex_request_pb2
-import kpex_protobuf.kpex.result.pex_result_pb2 as pex_result_pb2
-import kpex_protobuf.kpex.klayout.r_extractor_tech_pb2 as rex_tech_pb2
 import kpex_protobuf.kpex.tech.tech_pb2 as tech_pb2
-from kpex_protobuf.kpex.klayout.r_extractor_tech_pb2 import RExtractorTech as pb_RExtractorTech
+
+if TYPE_CHECKING:
+    from .r.r_extractor import RExtractor
 
 
 class CExtractionTechError(Exception):
@@ -296,34 +295,30 @@ def warn_of_ports_without_nodes(exclusions: Exclusions, netlist_description: str
 
 class RCX25Extractor:
     def __init__(self,
-                 pex_context: KLayoutExtractionContext,
                  geometry: ExtractionGeometryRegions,
-                 connectivity: ConnectivityNetlist,
                  pex_mode: PEXMode,
                  scale_ratio_to_fit_halo: bool,
-                 delaunay_amax: float,
-                 delaunay_b: float,
-                 tech_info: TechInfo,
                  report_path: str,
                  report_caps: bool,
+                 r_extractor: Optional[RExtractor] = None,
                  exclusions: Optional[Exclusions] = None,
                  device_capacitance_checks: Optional[DeviceCapacitanceChecks] = None):
         """
-        :param pex_context: of the resistance extraction and the exclusions
-        :param geometry: of the connectivity, the shapes of the capacitance extraction,
-                         from the same preparation as pex_context
-        :param connectivity: the netlist of the snapshot that the geometry is of
+        :param geometry: the validated geometry, connectivity snapshot and resolved technology
+        :param r_extractor: only for R and RC modes, prepared from the same layout and exclusions
         :param report_caps: the report has each capacitance contribution with its shapes (see ExtractionReporter)
         :param exclusions: what a model has the parasitics of (see exclusion.py), after prepare_exclusions
         """
-        self.pex_context = pex_context
+        if pex_mode.need_resistance() and r_extractor is None:
+            raise ValueError(f"Mode {pex_mode} requires a resistance extractor")
+        if not pex_mode.need_resistance() and r_extractor is not None:
+            raise ValueError(f"Mode {pex_mode} does not use a resistance extractor")
+        self.r_extractor = r_extractor
         self.geometry = geometry
-        self.connectivity = connectivity
+        self.substrate_net_name = snapshot_substrate_net_name(geometry.snapshot)
         self.pex_mode = pex_mode
         self.scale_ratio_to_fit_halo = scale_ratio_to_fit_halo
-        self.delaunay_amax = delaunay_amax
-        self.delaunay_b = delaunay_b
-        self.tech_info = tech_info
+        self.tech_info = geometry.tech
         self.report_path = report_path
         self.report_caps = report_caps
         self.exclusions = exclusions
@@ -390,14 +385,14 @@ class RCX25Extractor:
                 rest -= well_region
                 insert(well_region, well.property('net'))
 
-        insert(rest, self.connectivity.substrate_net_name)
+        insert(rest, self.substrate_net_name)
         return substrate_region
 
     def extract(self) -> ExtractionResults:
         extraction_results = ExtractionResults()
 
         # TODO: for now, we always flatten and have only 1 cell
-        cell_name = self.connectivity.top_cell_name
+        cell_name = snapshot_top_circuit(self.geometry.snapshot).name
         extraction_report = ExtractionReporter(cell_name=cell_name,
                                                dbu=self.geometry.dbu,
                                                report_caps=self.report_caps)
@@ -406,7 +401,7 @@ class RCX25Extractor:
             cell_name=cell_name,
             keep_capacitance_geometry=self.pex_mode == PEXMode.RC,
             substrate_layer_name=self.tech_info.internal_substrate_layer_name,
-            substrate_net_name=self.connectivity.substrate_net_name,
+            substrate_net_name=self.substrate_net_name,
             substrate_well_layer_names=self.tech_info.substrate_well_layer_names,
             exclusions=self.exclusions
         )
@@ -500,26 +495,11 @@ class RCX25Extractor:
 
         # ------------------------------------------------------------------------
         # NOTE: before the capacitances, which go by the pieces of the nets with ports at exclusion markers (NetPiece)
-        if self.pex_mode.need_resistance():
-            c: kdb.Circuit = self.pex_context.lvsdb.netlist().top_circuit()
-            info(f"LVSDB: found {c.pin_count()}pins")
-
-            # FIXME:
-            #   currenly, tesselation does not work:
-            #   https://github.com/KLayout/klayout/issues/2100
-            r_extractor = RExtractor(pex_context=self.pex_context,
-                                     substrate_algorithm=pb_RExtractorTech.Algorithm.ALGORITHM_SQUARE_COUNTING,
-                                     #substrate_algorithm = pb_RExtractorTech.Algorithm.ALGORITHM_TESSELATION,
-                                     wire_algorithm = pb_RExtractorTech.Algorithm.ALGORITHM_SQUARE_COUNTING,
-                                     delaunay_b = self.delaunay_b,
-                                     delaunay_amax = self.delaunay_amax,
-                                     via_merge_distance = 0,
-                                     skip_simplify = True,
-                                     exclusions = self.exclusions)
-            rex_request = r_extractor.prepare_request()
+        if self.r_extractor is not None:
+            rex_request = self.r_extractor.prepare_request()
             report.output_rex_request(request=rex_request)
 
-            rex_result = r_extractor.extract(rex_request)
+            rex_result = self.r_extractor.extract(rex_request)
             report.output_rex_result(result=rex_result)
 
             #
@@ -600,8 +580,8 @@ class RCX25Extractor:
             # NOTE: with --blackbox, the capacitances between the plates of a capacitor device
             #       (e.g. the fingers of a MOM cap) are left to its model,
             #       and those to the substrate, if the substrate is a terminal of the device (e.g. of a VPP cap)
-            device_capacitor_plates = DeviceCapacitorPlates.from_circuit(
-                circuit=self.connectivity.top_circuit,
+            device_capacitor_plates = DeviceCapacitorPlates.from_snapshot(
+                snapshot=self.geometry.snapshot,
                 device_class_names=self.tech_info.device_models.metal_capacitor_class_names,
                 checks=self.device_capacitance_checks
             ) if self.geometry.blackbox_devices else DeviceCapacitorPlates()

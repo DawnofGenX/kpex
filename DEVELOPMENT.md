@@ -852,8 +852,13 @@ The extraction rejects a snapshot that its reader would reject, and writes none.
 After the snapshot, the 2.5D engine saves the shapes of its circuit as `<cell>_k25d_pex_geometry.pb`,
 or `.pb.json`, a `kpex.layout.ExtractionGeometry` with `schema_version` 1, listed as
 `extraction_geometry`. It names the SHA256 of the snapshot, whose IDs it refers to.
-The capacitance extraction takes its shapes from the geometry as saved. The resistance extraction,
-the exclusions and the device capacitance checks still read the LVS database.
+The capacitance engine takes the validated geometry, its connectivity snapshot and the resolved technology.
+The snapshot identifies the cell, substrate net and terminal pairs whose coupling belongs to a capacitor
+model. Computing capacitances from these inputs still needs KLayout regions and the report writer.
+Only modes `R` and `RC` need a resistance extractor for the network and its node locations.
+
+The CLI prepares these inputs from the LVS database. It also uses the database for resistance extraction,
+exclusions and device capacitance checks. `--from-result` re-emits netlists without computing capacitances.
 
 It has, flat, with integer coordinates in database units:
 - the database unit, and the layout bounds, which the substrate below the layout covers
