@@ -39,6 +39,7 @@ from kpex.pdk_config import PDK
 from kpex.tech_catalog import load_technology_catalog
 from kpex.tech_identity import message_sha256
 from kpex.tech_info import TechDefError, TechInfo
+from tests.common.cli_runner import run_python_script
 from tests.common.tech_catalog import (
     add_scenario, edit_dataset, read_catalog, small_catalog, small_technology, write_message,
     write_test_catalog,
@@ -56,6 +57,44 @@ def test_nominal_catalog_preserves_the_complete_nominal_technology(pdk: PDK):
     assert resolved.selection.scenario_id == 'nominal'
     assert resolved.selection.process_stack.sha256 == message_sha256(nominal.process_stack)
     assert resolved.selection.resolved_technology_sha256 == message_sha256(nominal)
+
+
+def test_resolved_technology_and_device_models_without_klayout():
+    check = run_python_script("""
+import sys
+sys.modules['klayout'] = None
+from pathlib import Path
+import pytest
+from kpex.pdk_config import PDK
+from kpex.tech_catalog import load_technology_catalog
+from kpex.tech_identity import message_sha256
+from kpex.tech_info import TechDefError, TechInfo
+from kpex.netlist.spice_netlist import SpiceElement
+from kpex_protobuf.kpex.tech.tech_catalog_pb2 import CapacitanceDataset
+
+pdk = PDK.IHP_SG13G2
+path = pdk.config.tech_catalog_path
+info = TechInfo.from_catalog(path, None, scenario_id='capiche-low-c', expected_technology=pdk.value)
+selection = info.selection.to_proto()
+assert selection.technology_id == pdk.value
+assert selection.scenario_id == 'capiche-low-c'
+assert selection.resolved_technology_sha256 == message_sha256(info.tech)
+datasets = selection.datasets
+assert (datasets.resistance.id, datasets.capacitance.id, datasets.process_stack.id) == ('nominal', 'low', 'capiche-low')
+parasitics = info.tech.process_parasitics
+assert datasets.resistance.sha256 == message_sha256(parasitics.resistance)
+capacitance = CapacitanceDataset(capacitance=parasitics.capacitance, side_halo=parasitics.side_halo)
+assert datasets.capacitance.sha256 == message_sha256(capacitance)
+assert datasets.process_stack.sha256 == message_sha256(info.tech.process_stack)
+assert not datasets.HasField('device_references')
+
+# The shared model mapping still distinguishes the RF device without a reference dataset.
+device = SpiceElement(name='XM1', model='sg13_lv_nmos', parameters={'rfmode': 1})
+assert info.device_models.lvs_device_class_name(device) == 'rfnmos'
+with pytest.raises(TechDefError, match='valid corners: .*capiche-low-c'):
+    load_technology_catalog(Path(path), scenario_id='missing')
+""")
+    assert check.returncode == 0, check.stderr
 
 
 def test_dataset_selection_changes_only_the_explicit_components_and_never_a_previous_load(tmp_path: Path):
