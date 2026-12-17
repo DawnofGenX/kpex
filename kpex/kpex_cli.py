@@ -71,6 +71,7 @@ from .common.path_validation import (
     same_file, validate_files, write_destination
 )
 from .env import EnvVar, Env
+from ._pex_input_replay import PEXInputReplay, PreparationOption
 from .extraction_engine import ExtractionEngine
 from .fastercap.fastercap_input_builder import FasterCapInputBuilder
 from .fastercap.fastercap_error import FasterCapError
@@ -235,6 +236,7 @@ class ArgumentValidationError(Exception):
 class InputMode(StrEnum):
     LVSDB = "lvsdb"
     GDS = "gds"
+    PEX_INPUT = "pex_input"
 
 
 class _MagicOutputPaths(NamedTuple):
@@ -362,11 +364,12 @@ class KpexCLI:
         if default_pdk:
             pdk_help += f" (default is '{default_pdk}')"
 
-        group_pex.add_argument("--pdk", dest="pdk", required=default_pdk is None,
+        group_pex.add_argument("--pdk", dest="pdk", action=PreparationOption,
+                               required=default_pdk is None and not include_spice_output,
                                type=PDK.from_string, choices=all_pdk_choices,
                                help=pdk_help, default=default_pdk)
 
-        group_pex.add_argument("--corner", metavar="SCENARIO", default=None,
+        group_pex.add_argument("--corner", metavar="SCENARIO", action=PreparationOption, default=None,
                                help="Explicit technology scenario for KPEX engines (default: catalog default). "
                                     "Bundled catalogs currently provide nominal only; no transistor-model corner "
                                     "or MAGIC extraction style is inferred")
@@ -451,9 +454,9 @@ class KpexCLI:
                                           "lacks, e.g. the shapes of --exclusion-markers). Developer shortcut for "
                                           "re-running without repeating LVS; not an "
                                           "interchange format — use PEX25D for that")
-        group_pex_input.add_argument("--cell", "-c", dest="cell_name", default=None,
+        group_pex_input.add_argument("--cell", "-c", dest="cell_name", action=PreparationOption, default=None,
                                      help="Cell (default is the top cell)")
-        group_pex_input.add_argument("--port-labels", choices=PORT_LABEL_MODES, default='auto',
+        group_pex_input.add_argument("--port-labels", choices=PORT_LABEL_MODES, action=PreparationOption, default='auto',
                                      help="Port labels: auto uses top-level labels when the top has a pin label, "
                                           "otherwise labels of the whole hierarchy; top always uses top-level "
                                           "labels. Needs --gds to identify top-level labels; with --lvsdb alone, "
@@ -491,7 +494,8 @@ class KpexCLI:
     def _add_extraction_options(parser: argparse.ArgumentParser) -> None:
         group_pex_options = parser.add_argument_group("Parasitic Extraction Options")
         group_pex_options.add_argument("--blackbox", dest="blackbox_devices",
-                                      type=true_or_false, default=False,  # TODO: in the future this should be True by default
+                                      action=PreparationOption, type=true_or_false,
+                                      default=False,  # TODO: in the future this should be True by default
                                       help="Blackbox devices like MIM/MOM caps, as they are handled by SPICE models "
                                            "(default is %(default)s for testing now)")
 
@@ -499,7 +503,7 @@ class KpexCLI:
     def _add_tech_arguments(parser: argparse.ArgumentParser) -> None:
         group_tech = parser.add_argument_group("Technology Options")
         group_tech.add_argument("--diel", dest="dielectric_filter",
-                                type=multiple_choice_pattern, default="all",
+                                action=PreparationOption, type=multiple_choice_pattern, default="all",
                                 help=f"Comma separated list of dielectric filter patterns. "
                                      f"Allowed patterns are: (none, all, -dielname1, +dielname2), "
                                      f"where -dielname1 alone means all,-dielname1 (give it as --diel=-dielname1) "
@@ -623,10 +627,10 @@ class KpexCLI:
                                       help="Analyze MAGIC extraction files (report as KLayout RDB)")
 
     @staticmethod
-    def _add_analytical_25d_arguments(parser: argparse.ArgumentParser) -> None:
+    def _add_analytical_25d_arguments(parser: argparse.ArgumentParser, *, show_halo_defaults: bool):
         group_25d = parser.add_argument_group("2.5D Options")
         group_25d.add_argument("--mode", dest='pex_mode',
-                               default=PEXMode.DEFAULT, type=PEXMode, choices=list(PEXMode),
+                               default=PEXMode.DEFAULT, action=PreparationOption, type=PEXMode, choices=list(PEXMode),
                                help='C: capacitance with grounded coupling; CC: coupled capacitance; '
                                     'RC: resistance and coupled capacitance; R: resistance only. '
                                     + render_enum_help(topic='mode', enum_cls=PEXMode))
@@ -638,11 +642,12 @@ class KpexCLI:
                                     'Defaults to grounded for C and coupled for CC/RC. '
                                     'Geometry reports and device-capacitance checks stay coupled')
         group_25d.add_argument("--halo", dest="halo",
-                                 type=positive_micrometers, default=None,
-                                 help=f"Custom sidewall halo distance (in µm) to override tech info "
-                                      f"(default is {halo_default_help(side_halo_by_pdk())})")
+                                 action=PreparationOption, type=positive_micrometers, default=None,
+                                 help="Custom sidewall halo distance (in µm) to override tech info "
+                                      + (f"(default is {halo_default_help(side_halo_by_pdk())})"
+                                         if show_halo_defaults else ''))
         group_25d.add_argument("--scale", dest="scale_ratio_to_fit_halo",
-                                type=true_or_false, default=True,
+                                action=PreparationOption, type=true_or_false, default=True,
                                 help=f"Scale fringe ratios, so that halo distance is 100%% (default is %(default)s)")
         group_25d.add_argument("--check", dest="check_rc_netlist",
                                type=true_or_false, default=None,
@@ -675,10 +680,15 @@ class KpexCLI:
                                       help=f"TICER's time constant threshold in s for --reduce ticer, a SPICE number "
                                            f"like '0.1p' (default is {ReductionOptions().ticer_tau * 1e12:g}p)")
         add_admittance_check_arguments(group_25d)
+        group_25d.add_argument('--from-pex-input', dest='from_pex_input_path', metavar='PATH',
+                               help="Extract C or CC from a self-contained PEX input (.pb or .pb.json) "
+                                    "with its saved settings and technology. With --from-result RESULT, "
+                                    "supply the same input to rewrite netlists without extracting.")
         group_25d.add_argument('--from-result', dest='from_result_path', metavar='PATH', default=None,
                                help="Write the netlists again from a saved result of the 2.5D engine "
-                                    "(*_k25d_pex_result.pb or .pb.json), without extracting. Give the inputs, "
-                                    "technology and extraction options it was extracted with; the netlist options, "
+                                    "(*_k25d_pex_result.pb or .pb.json), without extracting. Give its "
+                                    "--from-pex-input PATH or its original layout or LVS database, technology "
+                                    "and extraction options. The netlist options, "
                                     "e.g. --netlist-format, --coupling, --reduce, --check and --out-netlist, "
                                     "may differ. A result of the LVS of a run reads the LVS database "
                                     "next to it instead of running LVS")
@@ -839,7 +849,11 @@ class KpexCLI:
         KpexCLI._add_tech_arguments(parser_extract)
         KpexCLI._add_fastercap_arguments(parser_extract)
         KpexCLI._add_magic_arguments(parser_extract, env)
-        KpexCLI._add_analytical_25d_arguments(parser_extract)
+        if arg_list is None:
+            arg_list = sys.argv[1:]
+        # Help may list installed PDKs. Extraction from a file must never read their catalogs.
+        KpexCLI._add_analytical_25d_arguments(
+            parser_extract, show_halo_defaults=arg_list[:1] == ['help'] or bool({'-h', '--help'} & set(arg_list)))
         KpexCLI._add_exclusion_arguments(parser_extract)
 
         parser_pex25d = subparsers.add_parser(
@@ -866,8 +880,6 @@ class KpexCLI:
         add_help_subcommand(subparsers)
         add_subcommand_sections(main_parser, subparsers, KpexCLI.SUBCOMMAND_SECTIONS)
 
-        if arg_list is None:
-            arg_list = sys.argv[1:]
         args = main_parser.parse_args(arg_list)
         handle_help_subcommand(main_parser, args)
         if args.command is None:
@@ -877,8 +889,14 @@ class KpexCLI:
             return args
         args.device_capacitance_references = None
         if args.command == 'extract':
-            if args.prepare_only or args.out_pex_input_path is not None:
+            if args.from_pex_input_path is not None or args.prepare_only or args.out_pex_input_path is not None:
                 KpexCLI._check_pex_input_options(args, parser_extract)
+            if (args.from_result_path is not None and args.run_2_5D and args.from_pex_input_path is None
+                    and args.gds_path is None and args.lvsdb_path is None):
+                parser_extract.error('--from-result needs --from-pex-input for a saved PEX input, '
+                                     'or the original --gds or --lvsdb for a layout extraction')
+            if args.from_pex_input_path is None and args.pdk is None:
+                parser_extract.error('the following arguments are required: --pdk')
             if args.coupling_policy is not None or args.pex_mode == PEXMode.C:
                 if not args.run_2_5D:
                     parser_extract.error('--mode C and --coupling apply to the analytical engine and need --2.5D')
@@ -886,7 +904,7 @@ class KpexCLI:
                     parser_extract.error('--coupling needs --mode C, CC or RC; R extracts no capacitance')
                 if args.pex_mode == PEXMode.C and args.coupling_policy not in (None, CouplingPolicy.GROUNDED):
                     parser_extract.error('--mode C means grounded coupling; use --mode CC for other coupling policies')
-            if args.coupling_policy is None:
+            if args.coupling_policy is None and args.from_pex_input_path is None:
                 args.coupling_policy = (CouplingPolicy.GROUNDED if args.pex_mode == PEXMode.C
                                         else CouplingPolicy.COUPLED)
             try:
@@ -917,7 +935,7 @@ class KpexCLI:
                             args.device_capacitance_reference_path)
                 except DeviceCapacitanceCheckError as exc:
                     parser_extract.error(str(exc))
-        if args.port_labels == 'top' and args.gds_path is None:
+        if args.port_labels == 'top' and args.gds_path is None and getattr(args, 'from_pex_input_path', None) is None:
             parser = parser_extract if args.command == 'extract' else parser_pex25d
             parser.error("--port-labels top needs --gds, also with --lvsdb, "
                          "as the LVS database has flattened its labels")
@@ -956,12 +974,12 @@ class KpexCLI:
 
     @staticmethod
     def _check_pex_input_options(args: argparse.Namespace, parser: argparse.ArgumentParser):
-        option = '--prepare-only' if args.prepare_only else '--out-pex-input'
+        replay = args.from_pex_input_path is not None
+        option = '--from-pex-input' if replay else '--prepare-only' if args.prepare_only else '--out-pex-input'
         if not args.run_2_5D or args.pex_mode not in (PEXMode.C, PEXMode.CC):
             parser.error(f"{option} needs --2.5D and --mode C or CC")
         unsupported = [name for name, given in (
-            ('--from-result', args.from_result_path is not None),
-            ('--from-pex-input', getattr(args, 'from_pex_input_path', None) is not None),
+            ('--from-result', not replay and args.from_result_path is not None),
             ('--magic', args.run_magic), ('--fastercap', args.run_fastercap), ('--fastcap', args.run_fastcap),
             ('--schematic', args.schematic_path is not None),
             ('--check-device-caps', args.device_capacitance_reference_path is not None),
@@ -969,7 +987,18 @@ class KpexCLI:
             ('--exclusion-marker-layer', args.exclusion_marker_layers), ('--exclude-net', args.excluded_net_patterns),
             ('--cut', args.cut_specifications), ('--cut-keep-net', args.cut_kept_net_patterns),
         ) if given]
-        if args.prepare_only:
+        if replay:
+            unsupported.extend(name for name, given in (
+                ('--gds', args.gds_path is not None), ('--lvsdb', args.lvsdb_path is not None),
+                ('--tech-catalog', args.tech_catalog_path is not None), ('--prepare-only', args.prepare_only),
+                ('--out-pex-input', args.out_pex_input_path is not None),
+            ) if given)
+            try:
+                check_file_spelling(args.from_pex_input_path)
+                ProtobufEncoding.of_path(Path(args.from_pex_input_path))
+            except (OSError, ArtifactError) as exc:
+                parser.error(f"--from-pex-input: {exc}")
+        elif args.prepare_only:
             unsupported.extend(name for name, given in (
                 ('--out-netlist', args.output_netlist_path is not None or args.output_spice_path is not None),
                 ('--report-caps', args.report_caps), ('--coupling', args.coupling_policy is not None),
@@ -993,31 +1022,15 @@ class KpexCLI:
                 parser.error(f"--out-pex-input: {exc}")
 
     @staticmethod
-    def validate_args(args: argparse.Namespace):
+    def _validate_live_technology(args: argparse.Namespace) -> bool:
+        """Resolve the live catalog and report whether any checks failed."""
         found_errors = False
-        args.saved_result = None
-        args.rcx25_inputs = None
-
         pdk_config: PDKConfig = args.pdk.config
         args.tech_pbjson_path = pdk_config.tech_pb_json_path
         explicit_catalog = args.tech_catalog_path is not None
         if args.tech_catalog_path is None:
             args.tech_catalog_path = pdk_config.tech_catalog_path
         args.lvs_script_path = pdk_config.pex_lvs_script_path
-
-        def input_file_stem(path: str):
-            # could be *.gds, or *.gds.gz, so remove all extensions
-            return os.path.basename(path).split(sep='.')[0]
-
-        def create_run_directory(run_dir_id: str):
-            # A dangling link is not a run directory. Don't let --out-result create its target (#819).
-            directory = os.path.join(args.output_dir_base_path, run_dir_id)
-            try:
-                os.makedirs(directory, exist_ok=True)
-            except OSError as exc:
-                error(f"Can't create the run directory {directory}: {exc}")
-                raise ArgumentValidationError(str(exc)) from exc
-            args.output_dir_path = directory
 
         # Resolve cheap scenario names and capabilities before touching the layout or LVS database.
         try:
@@ -1046,6 +1059,33 @@ class KpexCLI:
         if not os.path.isfile(args.lvs_script_path):
             error(f"Can't locate LVS script path at {args.lvs_script_path}")
             found_errors = True
+        return found_errors
+
+    @staticmethod
+    def validate_args(args: argparse.Namespace):
+        found_errors = False
+        args.saved_result = None
+        args.rcx25_inputs = None
+
+        args.pex_input_replay = None
+        replay_path = getattr(args, 'from_pex_input_path', None)
+
+        def input_file_stem(path: str):
+            # could be *.gds, or *.gds.gz, so remove all extensions
+            return os.path.basename(path).split(sep='.')[0]
+
+        def create_run_directory(run_dir_id: str):
+            # A dangling link is not a run directory. Don't let --out-result create its target (#819).
+            directory = os.path.join(args.output_dir_base_path, run_dir_id)
+            try:
+                os.makedirs(directory, exist_ok=True)
+            except OSError as exc:
+                error(f"Can't create the run directory {directory}: {exc}")
+                raise ArgumentValidationError(str(exc)) from exc
+            args.output_dir_path = directory
+
+        if replay_path is None:
+            found_errors = KpexCLI._validate_live_technology(args)
 
         rule('Input Layout')
 
@@ -1071,7 +1111,7 @@ class KpexCLI:
                     subproc(f"\n\nPlease activate one or more engines using the arguments:")
                     rich.print(rich.markdown.Markdown(engine_help, style='argparse.text'))
                     found_errors = True
-                case (_, _, _, _, None, None):
+                case (_, _, _, _, None, None) if replay_path is None:
                     error(f"Neither GDS nor LVSDB was provided")
                     found_errors = True
 
@@ -1159,6 +1199,16 @@ class KpexCLI:
 
             # NOTE: before the layout or the LVS database is read, which takes long for a large layout,
             #       but after the cheap checks, as it reads the result and hashes the inputs
+            if replay_path is not None and not found_errors:
+                try:
+                    replay = PEXInputReplay.read(Path(replay_path))
+                    replay.select(args)
+                except (ArtifactError, ValueError) as exc:
+                    error(f"--from-pex-input {replay_path}: {exc}")
+                    raise ArgumentValidationError(str(exc)) from exc
+                args.pex_input_replay = replay
+                args.rcx25_inputs = replay.provenance()
+                args.input_mode = InputMode.PEX_INPUT
             if args.from_result_path is not None and not found_errors:
                 problems = KpexCLI.saved_result_problems(args)
                 for problem in problems:
@@ -1197,7 +1247,8 @@ class KpexCLI:
                         "for 2.5D output. --check checks device classes, totals and top pins. "
                         "Use regular LVS for full verification")
 
-        if args.command == 'extract' and args.run_2_5D and args.saved_result is None and not found_errors:
+        if (args.command == 'extract' and args.run_2_5D and args.saved_result is None
+                and replay_path is None and not found_errors):
             try:
                 args.rcx25_inputs = extraction_input_provenance(
                     technology=args.tech_info.selection.to_proto(),
@@ -1315,6 +1366,8 @@ class KpexCLI:
                     run_dir_id = f"{input_file_stem(args.gds_path)}__{args.effective_cell_name}"
                 case InputMode.LVSDB:
                     run_dir_id = f"{input_file_stem(args.lvsdb_path)}__{args.effective_cell_name}"
+                case InputMode.PEX_INPUT:
+                    run_dir_id = f"{input_file_stem(replay_path)}__{args.effective_cell_name}"
                 case _:
                     raise NotImplementedError(f"Unknown input mode {args.input_mode}")
 
@@ -1416,9 +1469,12 @@ class KpexCLI:
                         if any(Path(stem + encoding.suffix).exists() for stem in stems for encoding in ProtobufEncoding):
                             problems.append(f"Preparing here could replace the LVS database {database} of an "
                                             "earlier result, choose a different --out-dir")
-            if pex_input and not args.prepare_only:
+            if replay_path is not None or (pex_input and not args.prepare_only):
                 problems.extend(KpexCLI.unsafe_preparation_files(KpexCLI.in_place_2_5d_outputs(args)))
-            if args.saved_result is None:
+            if replay_path is not None:
+                # Protect both result encodings and every output against the supplied files.
+                problems.extend(output_alias_problems(protected, inputs))
+            elif args.saved_result is None:
                 # NOTE: e.g. an input in a run directory, whose name its own gives
                 problems.extend(output_alias_problems(result_files, inputs))
             for problem in problems:
@@ -1891,7 +1947,7 @@ class KpexCLI:
 
     def run_kpex_2_5d_engine(self,
                              args: argparse.Namespace,
-                             pex_context: KLayoutExtractionContext,
+                             pex_context: Optional[KLayoutExtractionContext],
                              tech_info: TechInfo,
                              report_path: str,
                              netlist_csv_path: Optional[str],
@@ -1899,22 +1955,34 @@ class KpexCLI:
                              exclusions: Optional[Exclusions],
                              schematic: Optional[SpiceNetlist] = None) -> ExtractionResults:
         """
-        Saves the connectivity snapshot, extracts, saves the result before any netlist,
-        and writes the netlists from the saved result and snapshot
+        Extracts from a live layout or a validated PEX input, saves the result
+        and writes its netlists from the same connectivity
 
         :param schematic: of --schematic, read (see read_schematic), for the port order and the device names
         """
-        removed_device_ids = set(exclusions.removed_device_blocks) if exclusions is not None else set()
-        self.check_coupling_policy(args, pex_context.top_circuit, tech_info, removed_device_ids)
-        snapshot, geometry, settings = self.prepare_2_5d_inputs(args, pex_context, tech_info)
-        reference = self.save_connectivity_snapshot(args, snapshot)
-        # A result refers to the actual emitted bytes, which may be JSON.
-        geometry.connectivity_snapshot_sha256 = reference.sha256
-        self.save_extraction_geometry(args, geometry, snapshot, reference.sha256)
-        connectivity = connectivity_netlist(snapshot)
+        if pex_context is None:
+            replay = args.pex_input_replay
+            snapshot = replay.message.connectivity
+            geometry = replay.message.extraction_geometry
+            settings = replay.message.settings
+            snapshot_sha256 = connectivity_sha256(snapshot)
+            connectivity = connectivity_netlist(snapshot)
+            self.run_result.devices = self.device_counts(connectivity.top_circuit, tech_info.device_models,
+                                                         args.blackbox_devices, ())
+            self.check_coupling_policy(args, connectivity.top_circuit, tech_info, ())
+        else:
+            removed_device_ids = set(exclusions.removed_device_blocks) if exclusions is not None else set()
+            self.check_coupling_policy(args, pex_context.top_circuit, tech_info, removed_device_ids)
+            snapshot, geometry, settings = self.prepare_2_5d_inputs(args, pex_context, tech_info)
+            # A live result refers to the actual emitted bytes, which may be JSON.
+            snapshot_sha256 = self.save_connectivity_snapshot(args, snapshot).sha256
+            geometry.connectivity_snapshot_sha256 = snapshot_sha256
+            self.save_extraction_geometry(args, geometry, snapshot, snapshot_sha256)
+            connectivity = connectivity_netlist(snapshot)
 
         if args.pex_mode.need_capacitance():
-            halo_source = '--halo' if args.halo is not None else f"tech info of {args.pdk}"
+            halo_source = ('--from-pex-input' if pex_context is None else
+                           '--halo' if args.halo is not None else f"tech info of {args.pdk}")
             info(f"Sidewall halo: {settings.side_halo_um:g} µm ({halo_source})")
             self.run_result.halo_um = settings.side_halo_um
 
@@ -1934,7 +2002,7 @@ class KpexCLI:
 
         r_extractor = RExtractor(pex_context, exclusions=exclusions) if args.pex_mode.need_resistance() else None
         extractor = prepare_extraction(
-            snapshot, geometry, tech_info, args.rcx25_inputs.technology, settings, snapshot_sha256=reference.sha256,
+            snapshot, geometry, tech_info, args.rcx25_inputs.technology, settings, snapshot_sha256=snapshot_sha256,
             report_path=report_path, report_caps=args.report_caps,
             r_extractor=r_extractor, exclusions=exclusions, device_capacitance_checks=device_capacitance_checks)
         extraction_results = extractor.extract()
@@ -1960,7 +2028,8 @@ class KpexCLI:
             warning(f"Detected KLayout bug: RDB can't be loaded due to exception {e}")
             repair_rdb(report_path)
 
-        result = self.save_kpex_2_5d_result(args, pex_context, extraction_results, exclusions, settings)
+        result = self.save_kpex_2_5d_result(args, connectivity, geometry.database_unit_um,
+                                             extraction_results, exclusions, settings)
         self.write_kpex_2_5d_netlists(args=args,
                                       connectivity=connectivity,
                                       tech_info=tech_info,
@@ -2143,7 +2212,8 @@ class KpexCLI:
                   ('--tech-catalog', args.tech_catalog_path),
                   ('--check-device-caps', getattr(args, 'device_capacitance_reference_path', None)),
                   ('--magicrc', getattr(args, 'magicrc_path', None)),
-                  ('--from-result', getattr(args, 'from_result_path', None)))
+                  ('--from-result', getattr(args, 'from_result_path', None)),
+                  ('--from-pex-input', getattr(args, 'from_pex_input_path', None)))
         return [(f'{option} {path}', Path(path)) for option, path in inputs if path]
 
     @staticmethod
@@ -2185,7 +2255,8 @@ class KpexCLI:
         """
         if args.out_result_path is None:
             return False
-        if getattr(args, 'from_result_path', None) is not None or getattr(args, 'prepare_only', False):
+        if (getattr(args, 'from_result_path', None) is not None or getattr(args, 'prepare_only', False)
+                or getattr(args, 'from_pex_input_path', None) is not None):
             return True
         # A separate cache can contain files of this cell even on the first run in --out-dir.
         if args.cache_lvs and args.cache_dir_path is not None and args.gds_path and not args.lvsdb_path:
@@ -2262,7 +2333,8 @@ class KpexCLI:
                 yield from (Path(path) for path in _FieldSolverOutputPaths.of(args, engine) if path is not None)
         if needs_lvs:
             yield from cls.lvs_output_files(args)
-        if args.saved_result is None and (args.run_2_5D or args.run_fastercap or args.run_fastcap):
+        if (args.saved_result is None and args.input_mode != InputMode.PEX_INPUT
+                and (args.run_2_5D or args.run_fastercap or args.run_fastcap)):
             yield from cls.extraction_layout_paths(args)
         if args.run_2_5D:
             yield from cls.in_place_2_5d_outputs(args)
@@ -2366,9 +2438,10 @@ class KpexCLI:
         # A rerun removes both encodings. A rejected rerun must preserve either one for replay.
         stems = []
         if args.run_2_5D:
-            stems += [('the 2.5D extraction result', cls.kpex_2_5d_result_stem(args)),
-                      ('the connectivity snapshot', cls.connectivity_snapshot_stem(args)),
-                      ('the extraction geometry', cls.extraction_geometry_stem(args))]
+            stems.append(('the 2.5D extraction result', cls.kpex_2_5d_result_stem(args)))
+            if args.input_mode != InputMode.PEX_INPUT:
+                stems += [('the connectivity snapshot', cls.connectivity_snapshot_stem(args)),
+                          ('the extraction geometry', cls.extraction_geometry_stem(args))]
         if args.run_fastercap:
             stems.append(('the FasterCap result', cls.fastercap_result_stem(args)))
         files = []
@@ -2454,6 +2527,16 @@ class KpexCLI:
         cell = result.top_cell_extraction_result
         if not cell.HasField('rcx25_extraction'):
             return [f"--from-result {path}: the result is of a field solver, not of the 2.5D engine"]
+
+        if args.pex_input_replay is not None:
+            try:
+                args.pex_input_replay.verify_result(result)
+            except ArtifactError as exc:
+                return [f"--from-result {path}: {exc}"]
+            args.saved_result = result
+            return []
+        if result.inputs.HasField('pex_input'):
+            return [f"--from-result {path}: give its PEX input with --from-pex-input"]
 
         problems: List[str] = []
         if args.cell_name and args.cell_name != cell.cell_name:
@@ -2541,7 +2624,8 @@ class KpexCLI:
 
     def save_kpex_2_5d_result(self,
                               args: argparse.Namespace,
-                              pex_context: KLayoutExtractionContext,
+                              connectivity: ConnectivityNetlist,
+                              database_unit_um: float,
                               extraction_results: ExtractionResults,
                               exclusions: Optional[Exclusions],
                               settings: RCX25ExtractionSettings) -> PEXResult:
@@ -2550,17 +2634,21 @@ class KpexCLI:
 
         :return: the result as saved
         """
-        self.verify_rcx25_inputs(args, args.rcx25_inputs, self.run_directory(args))
         cell_results, = extraction_results.cell_extraction_results.values()
         result = rcx25_pex_result(
-            cell_name=pex_context.annotated_top_cell.name,
+            cell_name=connectivity.top_cell_name,
             r_result=cell_results.r_extraction_result,
             capacitances=cell_results.distributed_capacitances() if args.pex_mode.need_capacitance() else None,
-            substrate_net_name=pex_context.substrate_net_name,
+            substrate_net_name=connectivity.substrate_net_name,
             settings=settings,
             exclusions=exclusions,
-            database_unit_um=pex_context.dbu,
+            database_unit_um=database_unit_um,
             inputs=args.rcx25_inputs)
+        if args.pex_input_replay is None:
+            self.verify_rcx25_inputs(args, args.rcx25_inputs, self.run_directory(args))
+        else:
+            args.pex_input_replay.verify_result(result)
+            args.pex_input_replay.verify_file()
         result_path = self.kpex_2_5d_result_stem(args) + args.pex_result_format.suffix
         write_pex_result(Path(result_path), result)
         info(f"Wrote 2.5D extraction result to: {result_path}")
@@ -2577,13 +2665,17 @@ class KpexCLI:
         from its connectivity snapshot, without the LVS database
         """
         result: PEXResult = args.saved_result
-        result_dir = Path(args.from_result_path).parent
-        self.verify_rcx25_inputs(args, result.inputs, result_dir)
-        reference = result.inputs.connectivity_snapshot
-        snapshot_path = artifact_path(result_dir, reference.path)
-        info(f"Reading the connectivity snapshot of the saved result, without the LVS database: {snapshot_path}")
-        # NOTE: verified again as read, as the file can be replaced after the check above
-        snapshot = read_connectivity_snapshot(snapshot_path, sha256=reference.sha256)
+        if args.pex_input_replay is not None:
+            args.pex_input_replay.verify_file()
+            snapshot = args.pex_input_replay.message.connectivity
+        else:
+            result_dir = Path(args.from_result_path).parent
+            self.verify_rcx25_inputs(args, result.inputs, result_dir)
+            reference = result.inputs.connectivity_snapshot
+            snapshot_path = artifact_path(result_dir, reference.path)
+            info(f"Reading the connectivity snapshot of the saved result, without the LVS database: {snapshot_path}")
+            # NOTE: verified again as read, as the file can be replaced after the check above
+            snapshot = read_connectivity_snapshot(snapshot_path, sha256=reference.sha256)
         rule("kpex/2.5D netlists of a saved result")
         self.run_result.enter(Stage.K25D)
         problems = stale_result_problems(result, snapshot)
@@ -2889,7 +2981,7 @@ class KpexCLI:
         try:
             self.validate_args(args)
         except ArgumentValidationError:
-            if hasattr(args, 'output_dir_path'):
+            if hasattr(args, 'output_dir_path') and getattr(args, 'from_pex_input_path', None) is None:
                 reregister_log_file_handler(file_handler_plain, cli_log_path_plain, None)
                 reregister_log_file_handler(file_handler_formatted, cli_log_path_formatted, formatter)
             sys.exit(1)
@@ -3047,6 +3139,8 @@ class KpexCLI:
                                             ('schematic', args.schematic_path))}
         if getattr(args, 'from_result_path', None) is not None:
             result.inputs['pex_result'] = os.path.abspath(args.from_result_path)
+        if getattr(args, 'from_pex_input_path', None) is not None:
+            result.inputs['pex_input'] = os.path.abspath(args.from_pex_input_path)
         tech_info = getattr(args, 'tech_info', None)
         if tech_info is not None and tech_info.selection is not None:
             result.technology_selection = tech_info.selection.to_json()
@@ -3098,7 +3192,8 @@ class KpexCLI:
             logs = [Path(args.output_dir_base_path) / name for name in CLI_LOG_NAMES]
             problems = self.out_result_problems(args, logs)
             pex_input = self.pex_input_output(args)
-            if pex_input or getattr(args, 'prepare_only', False):
+            if (pex_input or getattr(args, 'prepare_only', False)
+                    or getattr(args, 'from_pex_input_path', None) is not None):
                 log_files = [(f'log {log}', log) for log in logs]
                 problems.extend(output_alias_problems(log_files, self.input_files(args) + pex_input))
                 problems.extend(output_alias_problems(self.required_directories(pex_input), log_files))
@@ -3277,6 +3372,10 @@ class KpexCLI:
             self.rewrite_kpex_2_5d_netlists(args=args, tech_info=tech_info, schematic=schematic)
             return
 
+        if args.pex_input_replay is not None:
+            self._run_2_5d(args, tech_info, pex_context=None, exclusions=None, schematic=None)
+            return
+
         rule('Prepare LVSDB')
         self.run_result.enter(Stage.LVS)
         lvsdb = self.create_lvsdb(args)
@@ -3370,28 +3469,39 @@ class KpexCLI:
                 log_peak_memory('FastCap2')
 
         if args.run_2_5D:
-            rule("kpex/2.5D PEX Engine")
-            self.run_result.enter(Stage.K25D)
-            report_path = self.kpex_2_5d_output_path(args, 'report.rdb.gz')
-            netlist_csv_path = self.kpex_2_5d_output_path(args, 'netlist.csv')
-            netlist_spice_path = self.kpex_2_5d_output_path(args, 'netlist.spice')
+            self._run_2_5d(args, tech_info, pex_context, exclusions, schematic)
 
-            remove_pex_result(self.kpex_2_5d_result_stem(args))
+    def _run_2_5d(self,
+                  args: argparse.Namespace,
+                  tech_info: TechInfo,
+                  pex_context: Optional[KLayoutExtractionContext],
+                  exclusions: Optional[Exclusions],
+                  schematic: Optional[SpiceNetlist]):
+        rule("kpex/2.5D PEX Engine")
+        self.run_result.enter(Stage.K25D)
+        report_path = self.kpex_2_5d_output_path(args, 'report.rdb.gz')
+        netlist_csv_path = self.kpex_2_5d_output_path(args, 'netlist.csv')
+        netlist_spice_path = self.kpex_2_5d_output_path(args, 'netlist.spice')
+
+        if args.pex_input_replay is not None:
+            args.pex_input_replay.verify_file()
+        remove_pex_result(self.kpex_2_5d_result_stem(args))
+        if pex_context is not None:
             remove_pex_result(self.connectivity_snapshot_stem(args))
             remove_pex_result(self.extraction_geometry_stem(args))
 
-            self._rcx25_extraction_results = self.run_kpex_2_5d_engine(  # NOTE: store for test case
-                args=args,
-                pex_context=pex_context,
-                tech_info=tech_info,
-                report_path=report_path,
-                netlist_csv_path=netlist_csv_path,
-                expanded_netlist_path=netlist_spice_path,
-                exclusions=exclusions,
-                schematic=schematic
-            )
+        self._rcx25_extraction_results = self.run_kpex_2_5d_engine(  # NOTE: store for test case
+            args=args,
+            pex_context=pex_context,
+            tech_info=tech_info,
+            report_path=report_path,
+            netlist_csv_path=netlist_csv_path,
+            expanded_netlist_path=netlist_spice_path,
+            exclusions=exclusions,
+            schematic=schematic
+        )
 
-            self._rcx25_extracted_csv_path = netlist_csv_path
+        self._rcx25_extracted_csv_path = netlist_csv_path
 
     @property
     def rcx25_extraction_results(self) -> ExtractionResults:

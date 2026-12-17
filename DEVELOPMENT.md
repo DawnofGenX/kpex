@@ -741,7 +741,7 @@ Keys (`format_version` 1, which goes up when a key is removed or changes its mea
 - `engines`: e.g. `["KPEX/2.5D"]`, as the netlists name them, `mode`: the `--mode` of the 2.5D engine
 - `inputs`: `gds`, `lvsdb` and `schematic`, each a path or `null`, and
   `device_capacitance_references` when `--check-device-caps` is requested,
-  `pex_result` with `--from-result`
+  `pex_result` with `--from-result` and `pex_input` with `--from-pex-input`
 - `stage`: the stage the run was in when it ended or was killed: `arguments`, `magic`, `lvs`,
   `fastercap`, `fastcap2`, `2.5d` or `pex25d`, and `done` after exit code 0
 - `exit_code`: `null` until the run ends, so also of a run that is killed or interrupted
@@ -778,12 +778,17 @@ as saved. It has:
   dielectric filter and the exclusion options
 - what the exclusions removed: the IDs of the devices, the floating nets, the nets only cut cells name
 - the input provenance in `PEXResult.inputs` (`kpex.result.ExtractionInputProvenance`), including the
-  technology selection with its `resolved_technology_sha256` and the SHA256 of the `--gds` and
-  `--schematic` files
-- the LVS database: the one the run's LVS wrote, as an artifact of the result's directory, or the
-  `--lvsdb` file, by its SHA256
-- the connectivity snapshot and the extraction geometry of the run (see below), as artifacts of the
-  result's directory
+  technology selection with its `resolved_technology_sha256`
+
+A result from `--from-pex-input` records the SHA256 of the supplied file in `inputs.pex_input`.
+The recorded path is for provenance only. `--from-result` requires the caller to supply that input
+again. KPEX checks its exact bytes, technology selection, extraction settings, database unit and
+connectivity against the result before writing the netlists. Neither run reads the original design
+files or catalog, and neither writes separate connectivity or geometry files.
+
+A layout-based result records the fingerprints of the supplied `--gds`, `--schematic`
+and `--lvsdb` files. When the run performed LVS it records the generated database as an artifact.
+It also records the connectivity snapshot and extraction geometry as artifacts beside the result.
 
 A capacitance is between two node references, one per netlist node: a net with the ID of a node
 of its resistor network, or a net alone where no node of its network carries the name of the net.
@@ -802,7 +807,7 @@ Two extractions of the same inputs save the same connectivity snapshot, extracti
 with the same node IDs, but for resistances, which can differ in the last place.
 
 `kpex extract --2.5D --from-result PATH` writes the netlists of a result again (see the README).
-Before it reads the layout, it compares the result with the run:
+For a layout-based result it checks the following before reading the layout.
 - the SHA256 of the resolved technology
 - each extraction setting, by its option
 - the SHA256 of `--lvsdb`, `--gds` and `--schematic`, and that the run has the same inputs as the result
@@ -824,14 +829,15 @@ It skips the layer dumps, the exclusions, the extraction and the report, and kee
   lacks, or a resistance that is not finite and ≥ 0
 - with a capacitance on a node that the network of its net lacks, between a node and itself,
   twice between the same nodes, or not finite and ≥ 0
-- without its inputs, its connectivity snapshot, or a SHA256 of the technology, LVS database, layout
-  or schematic
+- with missing or mixed input sources, or a missing or invalid SHA256 for the technology or any supplied file
+- with a prepared input for any mode except `C` or `CC`
+- without the connectivity snapshot of a layout-based result
 - whose connectivity snapshot, extraction geometry or LVS database artifact is missing, a symlink,
   outside the result's directory or changed
 
 ### Extraction connectivity
 
-Before it extracts, the 2.5D engine saves the circuit of the extraction as
+Before extracting from a layout or LVS database, the 2.5D engine saves the circuit as
 `<cell>_k25d_pex_connectivity.pb`, or `.pb.json` with `--pex-result-format json`, a
 `kpex.connectivity.ExtractionConnectivity` with `schema_version` 1, listed as `connectivity_snapshot`.
 It is the LVS netlist as prepared for the extraction: nets named uniquely, after labels and the

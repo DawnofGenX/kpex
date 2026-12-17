@@ -180,6 +180,7 @@ def _failed(result: PEXResult):
     (lambda result: setattr(result.top_cell_extraction_result, 'cell_name', ''), 'cell name is empty'),
     (lambda result: result.top_cell_extraction_result.c_result.ClearField('field_solver_result'),
      'neither a field-solver capacitance result nor a 2.5D extraction'),
+    (lambda result: result.inputs.pex_input.SetInParent(), 'a PEX input requires a 2.5D extraction'),
     (lambda result: setattr(capacitance(result).solver, 'name', ''), 'solver has no name'),
     (_failed, 'did not succeed'),
     (lambda result: capacitance(result).execution.ClearField('return_code'), 'did not succeed'),

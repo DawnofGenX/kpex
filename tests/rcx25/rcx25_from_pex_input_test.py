@@ -1,0 +1,470 @@
+#
+# --------------------------------------------------------------------------------
+# SPDX-FileCopyrightText: 2024-2026 Martin Jan Köhler and Harald Pretl
+# Johannes Kepler University, Institute for Integrated Circuits.
+#
+# This file is part of KPEX
+# (see https://github.com/iic-jku/kpex).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <http://www.gnu.org/licenses/>.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# --------------------------------------------------------------------------------
+#
+
+"""Standalone analytical extraction and netlist replay from one relocated input."""
+
+import io
+import os
+from pathlib import Path
+import shutil
+from typing import Callable, Dict, Tuple
+from unittest import mock
+
+import allure
+import numpy as np
+import pytest
+
+from kpex.common.artifacts import ArtifactError, ProtobufEncoding, sha256_file
+from kpex.common.connectivity_snapshot import snapshot_top_circuit
+from kpex.common.pex_input import read_pex_input
+from kpex.common.pex_result import read_pex_result
+from kpex.kpex_cli import CLI_LOG_NAMES, KpexCLI
+from kpex.netlist.netlist_format import NetlistFormat
+from kpex.rcx25.extraction_results import ExtractionResults
+from kpex.rcx25.extractor import RCX25Extractor
+from kpex.run_result import FileKind, RESULT_FILE_NAME
+from kpex.tech_info import TechInfo
+from tests.common.cli_runner import run_cli
+from tests.common.numeric_assertions import approx
+from tests.common.pdk_test_config import PDKName
+from tests.common.saved_pex_result import rewrite_result
+from tests.common.vacask import requires_vacask, vacask_port_admittance
+from tests.rcx25.rcx25_coupling_test import PLATES, network_of
+from tests.rcx25.rcx25_from_result_test import Design, Run, assert_same_netlists, extract
+from tests.rcx25.rcx25_simulation_test import SIMULATORS
+
+pytestmark = [allure.parent_suite('Integration Tests'), allure.tag('CLI', 'PEX', '2.5D')]
+
+PLATE = Design(PDKName.SKY130A, ('test_patterns', PLATES))
+DEVICE = Design(PDKName.SKY130A, ('test_patterns', 'cap_vpp_04p4x04p6_l1m1m2_noshield_m2_wire.gds.gz'))
+OPTIONS = ('--halo', '10000', '--scale', 'n')
+
+
+@pytest.fixture(scope='module')
+def prepared_inputs(tmp_path_factory: pytest.TempPathFactory) -> Callable[..., bytes]:
+    """Reuse only immutable file bytes. Every replay gets a new directory and a fresh path."""
+    inputs: Dict[Tuple[Design, Tuple[str, ...], str], bytes] = {}
+
+    def prepare(design: Design = PLATE, arguments: Tuple[str, ...] = ('--mode', 'CC'),
+                suffix: str = '.pb') -> bytes:
+        key = design, arguments, suffix
+        if key not in inputs:
+            work = tmp_path_factory.mktemp('prepare')
+            source = work / 'original.lvsdb.gz'
+            shutil.copyfile(design.lvsdb_path, source)
+            path = work / ('input' + suffix)
+            prepared = extract(work / 'out', design, *OPTIONS, *arguments,
+                               '--prepare-only', '--out-pex-input', str(path), lvsdb_path=str(source))
+            assert prepared.code == 0, prepared.output
+            assert not any(item.kind == FileKind.PEX_RESULT for item in prepared.cli.run_result.files)
+            inputs[key] = path.read_bytes()
+            shutil.rmtree(work)
+        return inputs[key]
+
+    return prepare
+
+
+def replay(root: Path, source: Path, *options: str) -> Run:
+    cli = KpexCLI()
+    with mock.patch.object(TechInfo, 'from_catalog', side_effect=AssertionError('resolved a live catalog')), \
+         mock.patch.object(TechInfo, 'parse_tech_def', side_effect=AssertionError('read a live technology')), \
+         mock.patch.object(KpexCLI, 'create_lvsdb', side_effect=AssertionError('opened an LVS database')):
+        code, output = run_cli(cli.main, ['kpex', 'extract', '--2.5D', '--from-pex-input', str(source),
+                                         '--out-dir', str(root), *options])
+    return Run(cli, code, output)
+
+
+@pytest.mark.parametrize('design,arguments,suffix,encoding,pairs', [
+    (PLATE, ('--mode', 'C', '--corner', 'capiche-low-c'), '.pb.json', ProtobufEncoding.BINARY, 3),
+    (DEVICE, ('--mode', 'CC', '--blackbox', 'y'), '.pb', ProtobufEncoding.JSON, 6),
+])
+def test_extract_from_one_relocated_input(tmp_path: Path, prepared_inputs: Callable[..., bytes],
+                                          design: Design, arguments: Tuple[str, ...], suffix: str,
+                                          encoding: ProtobufEncoding, pairs: int):
+    source = tmp_path / ('relocated' + suffix)
+    source.write_bytes(prepared_inputs(design, arguments, suffix))
+    assert list(tmp_path.iterdir()) == [source]
+    # The producer's directory is gone. A different ambient default must not
+    # select the technology, corner, halo, device policy or coupling mode.
+    with mock.patch.dict(os.environ, {'PDK': 'ihp-sg13g2'}):
+        again = replay(tmp_path / 'again', source, '--pex-result-format', encoding.value)
+    assert again.code == 0, again.output
+    message = read_pex_input(source)
+    result = read_pex_result(again.result_path)
+    assert result.inputs.pex_input.sha256 == sha256_file(source)
+    assert result.inputs.technology == message.technology_selection
+    extraction = result.top_cell_extraction_result.rcx25_extraction
+    assert extraction.settings == message.settings
+    assert extraction.database_unit_um == message.extraction_geometry.database_unit_um
+    assert again.cli.run_result.inputs['pex_input'] == str(source)
+    assert again.cli.run_result.pdk == str(design.pdk)
+    assert {field.name for field, _ in result.inputs.ListFields()} == {'technology', 'pex_input'}
+    assert not any(item.kind in (FileKind.LVSDB, FileKind.CONNECTIVITY_SNAPSHOT, FileKind.EXTRACTION_GEOMETRY)
+                   for item in again.cli.run_result.files)
+    # Run the live reference only after replay, so it cannot supply a previous result.
+    direct = extract(tmp_path / 'direct', design, *OPTIONS, *arguments)
+    assert_same_netlists(direct, again)
+    expected = direct.cli.rcx25_extraction_results.summarize().capacitances
+    assert len(expected) == pairs
+    assert again.cli.rcx25_extraction_results.summarize().capacitances == approx(expected)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize('simulator', [*SIMULATORS, pytest.param(vacask_port_admittance, marks=requires_vacask,
+                                                                 id='VACASK')])
+def test_replayed_plates_load_the_same_ports(tmp_path: Path, prepared_inputs: Callable[..., bytes],
+                                              simulator: Callable):
+    source = tmp_path / 'input.pb'
+    source.write_bytes(prepared_inputs())
+    # Compare port responses to the independently extracted live circuit, including
+    # transfer terms. The two paths serialize the same values at SPICE precision.
+    live = extract(tmp_path / 'live', PLATE, *OPTIONS, '--mode', 'CC')
+    saved = replay(tmp_path / 'saved', source)
+    assert_same_netlists(live, saved)
+    responses = []
+    for run in (live, saved):
+        scope = network_of(run.cli)
+        path = run.cli.rcx25_netlist_paths[NetlistFormat.SPICE]
+        frequencies, matrix = simulator(path, scope.name, scope.ports, (3, 9), str(Path(path).parent))
+        assert len(frequencies) and np.isfinite(matrix).all()
+        assert np.all(abs(matrix[:, scope.ports.index('LOWER'), scope.ports.index('UPPER')]) > 0)
+        responses.append((frequencies, matrix))
+    np.testing.assert_array_equal(responses[0][0], responses[1][0])
+    np.testing.assert_allclose(responses[0][1], responses[1][1], rtol=1e-12, atol=0)
+
+
+@pytest.fixture(scope='module')
+def result_bytes(tmp_path_factory: pytest.TempPathFactory, prepared_inputs: Callable[..., bytes]) -> bytes:
+    work = tmp_path_factory.mktemp('saved')
+    source = work / 'original.pb'
+    source.write_bytes(prepared_inputs())
+    saved = replay(work / 'first', source, '--pex-result-format', 'pb')
+    assert saved.code == 0, saved.output
+    data = saved.result_path.read_bytes()
+    shutil.rmtree(work)
+    return data
+
+
+@pytest.fixture
+def relocated(tmp_path: Path, prepared_inputs: Callable[..., bytes], result_bytes: bytes) -> Tuple[Path, Path]:
+    source = tmp_path / 'one' / 'moved.pb'
+    result = tmp_path / 'two' / 'renamed.pb'
+    for path, data in ((source, prepared_inputs()), (result, result_bytes)):
+        path.parent.mkdir()
+        path.write_bytes(data)
+    return source, result
+
+
+def assert_rejected(run: Run, reason: str):
+    assert run.code != 0, run.output
+    assert 'Traceback' not in run.output
+    assert reason in ' '.join(run.output.split()), run.output
+    assert not run.written()
+    assert not any(item.kind == FileKind.PEX_RESULT for item in run.cli.run_result.files)
+
+
+def test_rewrite_grounded_netlists_after_independent_moves(tmp_path: Path, relocated: Tuple[Path, Path]):
+    source, result = relocated
+    message = read_pex_input(source)
+    saved = read_pex_result(result)
+    audit = {message.lvs_database.path, message.technology_selection.catalog_path, saved.inputs.pex_input.path}
+    assert all(audit)
+    assert not Path(saved.inputs.pex_input.path).exists()
+    options = ('--coupling', 'grounded', '--netlist-format', 'vacask')
+    with mock.patch('builtins.open', wraps=open) as files, mock.patch('io.open', wraps=io.open) as streams, \
+            mock.patch.object(RCX25Extractor, '__init__', side_effect=AssertionError('extracted again')):
+        written = replay(tmp_path / 'out', source, '--from-result', str(result), *options)
+    assert written.code == 0, written.output
+    assert audit.isdisjoint(str(call.args[0]) for opened in (files, streams) for call in opened.call_args_list)
+    assert written.cli.rcx25_netlist_paths[NetlistFormat.VACASK]
+    assert not any(item.kind in (FileKind.PEX_RESULT, FileKind.REPORT) for item in written.cli.run_result.files)
+    assert_same_netlists(extract(tmp_path / 'live', PLATE, *OPTIONS, *options), written)
+
+
+def test_result_never_opens_recorded_input_in_place_of_explicit_source(tmp_path: Path, relocated: Tuple[Path, Path]):
+    source, result = relocated
+    rewrite_result(result, lambda saved: setattr(saved.inputs.pex_input, 'path', str(source)))
+    # Even a readable path to the exact original bytes is only an audit field.
+    with mock.patch('builtins.open', wraps=open) as files, mock.patch('io.open', wraps=io.open) as streams:
+        refused = extract(tmp_path / 'out', PLATE, '--from-result', str(result))
+    assert_rejected(refused, 'give its PEX input with --from-pex-input')
+    assert all(str(call.args[0]) != str(source) for opened in (files, streams) for call in opened.call_args_list)
+
+
+def test_live_result_cannot_be_rebound_to_matching_pex_input(tmp_path: Path, prepared_inputs: Callable[..., bytes]):
+    live = extract(tmp_path / 'live', PLATE, *OPTIONS)
+    assert live.code == 0, live.output
+    source = tmp_path / 'input.pb'
+    source.write_bytes(prepared_inputs())
+    refused = replay(tmp_path / 'out', source, '--from-result', str(live.result_path))
+    assert_rejected(refused, 'not extracted from a PEX input')
+
+
+@pytest.mark.parametrize('field', ['layout', 'schematic', 'lvs_database_input', 'lvs_database_artifact',
+                                   'connectivity_snapshot', 'extraction_geometry'])
+def test_result_sources_are_exclusive(relocated: Tuple[Path, Path], field: str):
+    _, result = relocated
+    rewrite_result(result, lambda saved: getattr(saved.inputs, field).SetInParent())
+    with pytest.raises(ArtifactError, match='cannot be combined'):
+        read_pex_result(result)
+
+
+@pytest.mark.parametrize('change,reason', [
+    (lambda r: r.inputs.ClearField('pex_input'), 'connectivity snapshot'),
+    (lambda r: setattr(r.inputs.pex_input, 'sha256', 'f' * 64), 'another PEX input'),
+    (lambda r: setattr(r.inputs.pex_input, 'path', ''), 'file name'),
+    (lambda r: setattr(r.inputs.technology, 'scenario_id', 'other'), 'technology selection'),
+    (lambda r: setattr(r.top_cell_extraction_result.rcx25_extraction.settings, 'side_halo_um', 1), 'settings'),
+    (lambda r: setattr(r.top_cell_extraction_result.rcx25_extraction, 'database_unit_um', 1), 'database unit'),
+    (lambda r: setattr(r.top_cell_extraction_result, 'cell_name', '../elsewhere'), 'the result is of the cell'),
+    (lambda r: r.top_cell_extraction_result.rcx25_extraction.exclusion_outcome.floating_net_names.append('LOWER'),
+     'exclusions'),
+    (lambda r: setattr(r.top_cell_extraction_result.c_result.analytical_result.capacitances[0].node_a,
+                       'net_name', 'unrelated'), 'no net unrelated'),
+])
+def test_reject_inconsistent_result(tmp_path: Path, relocated: Tuple[Path, Path], change: Callable, reason: str):
+    source, result = relocated
+    rewrite_result(result, change)
+    assert_rejected(replay(tmp_path / 'out', source, '--from-result', str(result)), reason)
+
+
+def test_equivalent_json_is_a_different_file(tmp_path: Path, prepared_inputs: Callable[..., bytes]):
+    source = tmp_path / 'input.pb.json'
+    source.write_bytes(prepared_inputs(suffix='.pb.json'))
+    original = replay(tmp_path / 'first', source, '--pex-result-format', 'json')
+    assert original.code == 0, original.output
+    digest = read_pex_input(source).content_sha256
+    source.write_bytes(source.read_bytes() + b' ')
+    assert read_pex_input(source).content_sha256 == digest
+    assert_rejected(replay(tmp_path / 'out', source, '--from-result', str(original.result_path)), 'SHA256 mismatch')
+
+
+@pytest.mark.parametrize('extra', [0, 1, 2])
+def test_replay_byte_limit_includes_whitespace(tmp_path: Path, prepared_inputs: Callable[..., bytes], extra: int):
+    data = prepared_inputs(suffix='.pb.json')
+    source = tmp_path / 'input.pb.json'
+    source.write_bytes(data + b' ' * extra)
+    with mock.patch('kpex.common.pex_input.MAX_PEX_INPUT_BYTES', len(data) + 1):
+        run = replay(tmp_path / 'out', source)
+    if extra == 2:
+        assert_rejected(run, 'exceeds')
+    else:
+        assert run.code == 0, run.output
+        assert read_pex_result(run.result_path).inputs.pex_input.sha256 == sha256_file(source)
+
+
+def test_result_alone_asks_for_source_before_catalog_access(tmp_path: Path, relocated: Tuple[Path, Path]):
+    _, result = relocated
+    with mock.patch.dict(os.environ, {'PDK': str(PLATE.pdk)}), \
+            mock.patch.object(TechInfo, 'from_catalog', side_effect=AssertionError('resolved a live catalog')):
+        code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--2.5D', '--from-result', str(result),
+                                               '--out-dir', str(tmp_path / 'out')])
+    assert code != 0 and '--from-pex-input' in output, output
+
+
+def test_failed_retry_removes_result_only(tmp_path: Path, prepared_inputs: Callable[..., bytes]):
+    # Grounding a white-boxed capacitor loses its intentional coupling. A failed
+    # retry must not leave the old successful result available under either suffix.
+    source = tmp_path / 'input.pb'
+    source.write_bytes(prepared_inputs(DEVICE))
+    first = replay(tmp_path / 'out', source, '--pex-result-format', 'json')
+    assert first.code == 0, first.output
+    assert first.result_path.exists()
+    previous = [first.result_path.with_name(first.result_path.name.replace('result.pb.json', name))
+                for name in ('connectivity.pb', 'geometry.pb.json')]
+    for path in previous:
+        path.write_bytes(b'earlier companion')
+    retry = replay(tmp_path / 'out', source, '--pex-result-format', 'pb', '--coupling', 'grounded')
+    assert_rejected(retry, 'use --blackbox y')
+    assert not first.result_path.exists()
+    assert all(path.read_bytes() == b'earlier companion' for path in previous)
+    assert source.read_bytes() == prepared_inputs(DEVICE)
+
+
+@pytest.mark.parametrize('arguments', [
+    ('--mode', 'C'), ('--pdk', 'ihp-sg13g2'), ('--corner', 'capiche-low-c'), ('-c', 'OTHER'),
+    ('--halo', '9999'), ('--scale', 'y'), ('--blackbox', 'y'), ('--port-labels', 'top'), ('--diel', 'none'),
+])
+def test_preparation_options_must_match_saved_values(tmp_path: Path, prepared_inputs: Callable[..., bytes],
+                                                    arguments: Tuple[str, ...]):
+    source = tmp_path / 'input.pb'
+    source.write_bytes(prepared_inputs())
+    assert_rejected(replay(tmp_path / 'out', source, *arguments), 'conflicts with the saved value')
+
+
+def test_matching_explicit_options_and_fresh_report(tmp_path: Path, prepared_inputs: Callable[..., bytes]):
+    source = tmp_path / 'input.pb'
+    source.write_bytes(prepared_inputs())
+    message = read_pex_input(source)
+    run = replay(tmp_path / 'out', source, *OPTIONS, '--mode', 'CC', '--pdk', str(PLATE.pdk),
+                 '--corner', message.technology_selection.scenario_id, '--port-labels', 'auto',
+                 '--cell', snapshot_top_circuit(message.connectivity).name, '--diel', 'all',
+                 '--blackbox', 'n', '--report-caps', 'y', '--out-result', str(tmp_path / 'run.json'))
+    assert run.code == 0, run.output
+    assert (tmp_path / 'run.json').is_file()
+    assert any(item.kind == FileKind.REPORT and Path(item.path).is_file() for item in run.cli.run_result.files)
+
+
+def test_grounded_input_cannot_request_coupled_output(tmp_path: Path, prepared_inputs: Callable[..., bytes]):
+    source = tmp_path / 'input.pb.json'
+    source.write_bytes(prepared_inputs(PLATE, ('--mode', 'C', '--corner', 'capiche-low-c'), '.pb.json'))
+    assert_rejected(replay(tmp_path / 'out', source, '--coupling', 'coupled'), 'grounded coupling')
+
+
+@pytest.mark.parametrize('arguments', [
+    ('--mode', 'RC'), ('--lvsdb', 'other'), ('--gds', 'other'), ('--tech-catalog', 'other'),
+    ('--schematic', 'other'), ('--magic',), ('--fastercap',), ('--check-device-caps',),
+    ('--prepare-only',), ('--out-pex-input', 'other.pb'), ('--reduce', 'floating'), ('--cut', 'CELL'),
+])
+def test_unsupported_options_rejected_before_reading_input(tmp_path: Path, arguments: Tuple[str, ...]):
+    run = replay(tmp_path / 'out', tmp_path / 'missing.pb', *arguments)
+    assert_rejected(run, arguments[0])
+    assert 'Cannot read PEX input' not in run.output
+
+
+@pytest.mark.parametrize('option,target', [('--out-result', 'source'), ('--out-netlist', 'source'),
+                                           ('--out-result', 'result'), ('--out-netlist', 'result')])
+def test_replay_never_writes_to_either_supplied_file(tmp_path: Path, relocated: Tuple[Path, Path],
+                                                     option: str, target: str):
+    source, result = relocated
+    before = source.read_bytes(), result.read_bytes()
+    path = tmp_path / 'other'
+    path.hardlink_to(source if target == 'source' else result)
+    run = replay(tmp_path / 'out', source, '--from-result', str(result), option, str(path))
+    assert_rejected(run, 'would overwrite')
+    assert (source.read_bytes(), result.read_bytes()) == before
+
+
+@pytest.mark.parametrize('name', [*CLI_LOG_NAMES, 'final-log', RESULT_FILE_NAME, 'report.rdb.gz', 'netlist.spice',
+                                  'result.pb', 'result.pb.json'])
+def test_fresh_extraction_protects_input_from_run_files(tmp_path: Path, prepared_inputs: Callable[..., bytes],
+                                                       name: str):
+    source = tmp_path / 'input.pb'
+    source.write_bytes(prepared_inputs())
+    cell = snapshot_top_circuit(read_pex_input(source).connectivity).name
+    output = tmp_path / 'out'
+    directory = output / f'input__{cell}'
+    directory.mkdir(parents=True)
+    if name in CLI_LOG_NAMES:
+        path = output / name
+    elif name == 'final-log':
+        path = directory / CLI_LOG_NAMES[0]
+    elif name == RESULT_FILE_NAME:
+        path = directory / name
+    else:
+        path = directory / f'{cell}_k25d_pex_{name}'
+    path.hardlink_to(source)
+    run = replay(output, source)
+    assert_rejected(run, 'would overwrite')
+    assert source.read_bytes() == prepared_inputs() and path.samefile(source)
+
+
+@pytest.mark.parametrize('reemit', [False, True])
+def test_input_replaced_after_validation(tmp_path: Path, relocated: Tuple[Path, Path], reemit: bool):
+    source, result = relocated
+    run_extraction = KpexCLI.run_extraction
+
+    def replace_before_use(cli: KpexCLI, **kwargs: object):
+        source.write_bytes(b'different')
+        run_extraction(cli, **kwargs)
+
+    arguments = ('--from-result', str(result)) if reemit else ()
+    with mock.patch.object(KpexCLI, 'run_extraction', replace_before_use):
+        refused = replay(tmp_path / 'out', source, *arguments)
+    assert_rejected(refused, 'SHA256 mismatch')
+
+
+def test_input_changed_during_extraction_cannot_back_a_result(tmp_path: Path, prepared_inputs: Callable[..., bytes]):
+    source = tmp_path / 'input.pb'
+    source.write_bytes(prepared_inputs())
+    extract_values = RCX25Extractor.extract
+
+    def replace_during_run(extractor: RCX25Extractor) -> ExtractionResults:
+        values = extract_values(extractor)
+        source.write_bytes(b'changed')
+        return values
+
+    with mock.patch.object(RCX25Extractor, 'extract', replace_during_run):
+        refused = replay(tmp_path / 'out', source)
+    assert_rejected(refused, 'SHA256 mismatch')
+    assert not list((tmp_path / 'out').rglob('*_k25d_pex_result.*'))
+    assert not list((tmp_path / 'out').rglob('*_k25d_pex_netlist.*'))
+
+
+@pytest.mark.parametrize('state', ['missing', 'malformed', 'stale'])
+def test_unusable_input_in_two_file_replay(tmp_path: Path, relocated: Tuple[Path, Path], state: str):
+    source, result = relocated
+    if state == 'missing':
+        source.unlink()
+    elif state == 'malformed':
+        source.write_bytes(b'\xff')
+    else:
+        message = read_pex_input(source)
+        message.settings.side_halo_um *= 2
+        source.write_bytes(message.SerializeToString(deterministic=True))
+    refused = replay(tmp_path / 'out', source, '--from-result', str(result))
+    assert_rejected(refused, 'SHA256 mismatch' if state == 'stale' else '--from-pex-input')
+
+
+@pytest.mark.parametrize('name', [*CLI_LOG_NAMES, 'report.rdb.gz', 'netlist.spice', 'netlist.csv'])
+def test_linked_output_cannot_corrupt_a_different_previous_result(tmp_path: Path, relocated: Tuple[Path, Path],
+                                                                   name: str):
+    source, result = relocated
+    before = result.read_bytes()
+    output = tmp_path / 'out'
+    cell = snapshot_top_circuit(read_pex_input(source).connectivity).name
+    directory = output / f'moved__{cell}'
+    directory.mkdir(parents=True)
+    path = output / name if name in CLI_LOG_NAMES else directory / f'{cell}_k25d_pex_{name}'
+    path.hardlink_to(result)
+    run = replay(output, source)
+    assert result.read_bytes() == before
+    if run.code:
+        assert_rejected(run, 'Unsafe preparation file')
+    else:
+        # Atomic replacement is safe if the original link is no longer the output.
+        assert not path.samefile(result)
+
+
+def test_relocated_layout_input_needs_no_source_or_catalog(tmp_path: Path):
+    # A top label policy needs live layout information during preparation only.
+    work = tmp_path / 'original'
+    work.mkdir()
+    layout = work / 'layout.gds.gz'
+    database = work / 'original.lvsdb.gz'
+    shutil.copyfile(PLATE.gds_path, layout)
+    shutil.copyfile(PLATE.lvsdb_path, database)
+    saved = tmp_path / 'input.pb'
+    live = extract(work / 'out', PLATE, '--gds', str(layout), '--port-labels', 'top', '--mode', 'CC',
+                   '--prepare-only', '--out-pex-input', str(saved), lvsdb_path=str(database))
+    assert live.code == 0, live.output
+    message = read_pex_input(saved)
+    shutil.rmtree(work)
+    audit = {message.layout.path, message.lvs_database.path, message.technology_selection.catalog_path}
+    assert str(layout) in audit and str(database) in audit
+    with mock.patch('builtins.open', wraps=open) as files, mock.patch('io.open', wraps=io.open) as streams:
+        fresh = replay(tmp_path / 'out', saved, '--port-labels', 'top')
+    assert fresh.code == 0, fresh.output
+    assert audit.isdisjoint(str(call.args[0]) for opened in (files, streams) for call in opened.call_args_list)
+    assert read_pex_result(fresh.result_path).top_cell_extraction_result.rcx25_extraction.settings == message.settings

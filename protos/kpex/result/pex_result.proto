@@ -156,6 +156,11 @@ message ExtractionInputProvenance {
     // Written by the extraction run, relative to the result's directory:
     // the shapes of the nets and device terminals of that circuit (see kpex.layout.ExtractionGeometry)
     ArtifactReference extraction_geometry = 70;
+
+    // For extraction from --from-pex-input, instead of layout, schematic,
+    // LVS database or separate connectivity and geometry. Its path is for
+    // display only. Re-emission checks the file supplied by the caller.
+    kpex.klayout.FileFingerprint pex_input = 80;
 }
 
 // A saved extraction result, in binary protobuf (.pb) or protobuf JSON (.pb.json).
