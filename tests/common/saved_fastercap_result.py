@@ -120,10 +120,11 @@ def save_fastercap_result(directory: Path, rows: Sequence[Sequence[float]], *,
     write_fastercap_outputs(log, report, str(list_file), labels, rows)
     matrix = collect_native_fastercap_matrix(log, conductor_ids, numerical_report=report,
                                              expected_input=str(list_file), expected_version=FASTERCAP_VERSION)
+    invocation, solver = fastercap_solver_identity(sys.executable, Version(FASTERCAP_VERSION))
     result = fastercap_extraction_result(
         cell_name=CELL_NAME, scene=artifact_reference(scene, directory), log=log, report=report,
-        inputs=SolverInputs(directory, fastercap_solver_identity(sys.executable, Version(FASTERCAP_VERSION)),
-                            tuple(artifact_reference(path, directory) for path in files.inputs)),
+        inputs=SolverInputs(directory, solver, tuple(artifact_reference(path, directory) for path in files.inputs),
+                            invocation),
         run=FasterCapRunResult(('FasterCap', str(list_file)), 0, 0.25, str(report) if report else None),
         controlled_environment={'OMP_NUM_THREADS': '1'}, native_matrix=matrix)
     path = write_message(directory / f'{CELL_NAME}_FasterCap_Result{encoding.suffix}', result, encoding=encoding)

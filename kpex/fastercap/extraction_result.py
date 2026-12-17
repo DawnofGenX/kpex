@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from pathlib import Path
 import shutil
-from typing import Mapping, Optional, TYPE_CHECKING
+from typing import Mapping, Optional, Tuple, TYPE_CHECKING
 
 from .fastercap_error import FasterCapError
 from .result_collection import CAPACITANCE_DERIVATION
@@ -48,19 +48,15 @@ if TYPE_CHECKING:
     from .fastercap_runner import FasterCapRunResult
 
 
-def fastercap_solver_identity(executable: str, version: Optional[Version]) -> SolverIdentity:
-    """
-    Identify the executable before launch so a later replacement cannot become the recorded solver.
-
-    :param executable: as it was run
-    :param version: as detected before the run; None, if it couldn't be, is recorded as ''
-    """
-    resolved = shutil.which(executable)
-    if resolved is None:
+def fastercap_solver_identity(executable: str, version: Optional[Version]) -> Tuple[str, SolverIdentity]:
+    """Keep the invocation path for wrapper dispatch and the resolved target for byte verification."""
+    selected = shutil.which(executable)
+    if selected is None:
         raise FasterCapError(f"FasterCap executable '{executable}' was not found or is not executable")
-    path = Path(resolved).resolve()
-    return host_solver_identity(FASTERCAP_BACKEND_NAME, str(version) if version is not None else '',
-                                path, sha256_file(path))
+    path = Path(selected).resolve()
+    identity = host_solver_identity(FASTERCAP_BACKEND_NAME, str(version) if version is not None else '',
+                                    path, sha256_file(path))
+    return selected, identity
 
 
 def fastercap_extraction_result(*,

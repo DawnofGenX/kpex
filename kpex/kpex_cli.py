@@ -1418,7 +1418,7 @@ class KpexCLI:
         root = Path(os.path.abspath(args.output_dir_path))
         scene = artifact_reference(Path(os.path.abspath(scene_path)), root)
         deck_files = tuple(artifact_reference(Path(os.path.abspath(path)), root) for path in deck.paths)
-        solver = fastercap_solver_identity(args.fastercap_exe_path, None)
+        invocation, solver = fastercap_solver_identity(args.fastercap_exe_path, None)
         version = Tool.FASTERCAP.detect_version(args.fastercap_exe_path)
         report_path = (os.path.join(args.output_dir_path,
                                    f"{args.effective_cell_name}_FasterCap_Report.json")
@@ -1429,7 +1429,7 @@ class KpexCLI:
             Path(report_path).unlink(missing_ok=True)
         if version is not None:
             solver.version = str(version)
-        inputs = SolverInputs(root, solver, deck_files)
+        inputs = SolverInputs(root, solver, deck_files, invocation)
         try:
             solver_result = run_fastercap(exe_path=args.fastercap_exe_path,
                                           lst_file_path=deck.list_file,

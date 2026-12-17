@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from copy import deepcopy
 from dataclasses import dataclass
 import os
 from pathlib import Path
@@ -87,7 +88,8 @@ def _execute(case: CalibrationRunCase, manifest: CalibrationRunManifest, output:
         inputs = SolverInputs(output, manifest.solver, case.inputs)
         inputs.verify(manifest.solver.executable_path)
         primary = artifact_path(output, case.primary_input_path)
-        arguments = backend.execution_arguments(case, manifest.solver, output, options)
+        # Command construction must not be able to revise the saved verification baseline.
+        arguments = backend.execution_arguments(deepcopy(case), deepcopy(manifest.solver), output, options)
         if not arguments or arguments[0] != manifest.solver.executable_path:
             raise CalibrationError('Solver command does not use the verified executable')
         checkpoint.execution.arguments.extend(arguments)
@@ -108,7 +110,7 @@ def _execute(case: CalibrationRunCase, manifest: CalibrationRunManifest, output:
         if result.returncode is not None:
             checkpoint.execution.return_code = result.returncode
         checkpoint.execution.duration_seconds = result.duration_seconds
-    if log.is_file():
+    if not log.is_symlink() and log.is_file():
         checkpoint.log.CopyFrom(reference(log, output))
     try:
         capture_outputs(case, checkpoint, output)

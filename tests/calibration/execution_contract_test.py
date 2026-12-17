@@ -104,9 +104,17 @@ class EvidenceBackend:
 
     def execution_arguments(self, case: CalibrationRunCase, solver: SolverIdentity, root: Path,
                             options: SolveOptions) -> Tuple[str, ...]:
-        if self.mode == 'before':
-            # A change after preparation, while the backend builds its command.
-            (root / case.inputs[0].path).write_bytes(b'changed')
+        # A backend may refresh both a prepared file and its in-memory reference.
+        # Neither can change the evidence already written to the run manifest.
+        if self.mode in ('before', 'refresh-input'):
+            path = root / case.inputs[0].path
+            path.write_bytes(b'changed')
+            if self.mode == 'refresh-input':
+                case.inputs[0].CopyFrom(artifact_reference(path, root))
+        elif self.mode == 'refresh-solver':
+            path = root / 'wrapper'
+            path.write_text('#!/bin/sh\necho replacement\n', encoding='utf-8')
+            solver.executable_sha256 = sha256_file(path)
         return solver.executable_path, str(root / case.primary_input_path)
 
     def collect_result(self, case: CalibrationRunCase, checkpoint: CalibrationRunCheckpoint,
@@ -122,11 +130,17 @@ class EvidenceBackend:
         record.status = CalibrationCaseResult.COLLECTED
 
 
-@pytest.mark.parametrize('mode', ['stale', 'before', 'during'])
+@pytest.mark.parametrize('mode', ['stale', 'before', 'refresh-input', 'refresh-solver', 'during'])
 def test_invalidated_case_keeps_only_actual_execution_evidence(tmp_path: Path, mode: str):
     backend = EvidenceBackend(mode)
     solver = backend.solver_identity(sys.executable)
     options = backend.default_options()
+    if mode == 'refresh-solver':
+        wrapper = tmp_path / 'wrapper'
+        wrapper.write_text('#!/bin/sh\necho original\n', encoding='utf-8')
+        wrapper.chmod(0o755)
+        solver.executable_path = str(wrapper.resolve())
+        solver.executable_sha256 = sha256_file(wrapper)
     manifest = CalibrationRunManifest(solver=solver)
     case = manifest.cases.add(case_id='test', log_path='cases/test/solver.log',
                               checkpoint_path='cases/test/checkpoint.pb.json')
@@ -143,7 +157,9 @@ def test_invalidated_case_keeps_only_actual_execution_evidence(tmp_path: Path, m
 
     checkpoint = read_message(tmp_path / case.checkpoint_path, CalibrationRunCheckpoint())
     assert checkpoint.execution.status == SolverExecution.FAILED
-    assert 'charge.pb' in checkpoint.execution.diagnostic and 'changed' in checkpoint.execution.diagnostic
+    subject = 'executable' if mode == 'refresh-solver' else 'charge.pb'
+    assert subject in checkpoint.execution.diagnostic and 'changed' in checkpoint.execution.diagnostic
+    assert manifest.solver == solver
     expected = [] if mode == 'stale' else [solver.executable_path, str(primary)]
     assert list(checkpoint.execution.arguments) == expected
     if mode != 'during':
