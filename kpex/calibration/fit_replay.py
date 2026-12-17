@@ -270,8 +270,7 @@ def _fringe_replay(saved: CalibrationFringeFitReport) -> Callable[[FringeFit], F
                    and abs(sample.predicted_coupling_f - sample.solver_coupling_ab_f) <= budget for sample in samples):
             raise mismatch()
 
-        # Only a measured last-bit change in the training integral may explain
-        # extra amplification. Never feed the full report tolerance into the solve.
+        # Verify the integral before using any recorded weights.
         largest_shift_ulps = 0.0
         for ours, theirs in zip(fit.sections, sections):
             for value, weight in ((ours.edge_to_receiver_weight, theirs.edge_to_receiver_weight),
@@ -290,17 +289,38 @@ def _fringe_replay(saved: CalibrationFringeFitReport) -> Callable[[FringeFit], F
         if evaluate_fringe_fit(candidate, budget).diagnostics:
             raise mismatch()
 
-        # A local rejection is final. Otherwise use the verified training
-        # weights throughout the joint solve, predictions and residuals.
-        if (not fit.diagnostics and 0 < largest_shift_ulps <= 4
-                and fit.condition_number * float_info.epsilon > _FIT_ROUNDOFF_RELATIVE_TOLERANCE):
+        if isinstance(supplied, CalibrationFringeFitResult):
+            # Only the reference records length slopes and intercepts.
+            # Check their joint effect against the verified measurements,
+            # even if the report retained the original predictions.
+            complete = tuple(replace(section, end_correction_f=other.end_correction_f,
+                                     distributed_coupling_f_per_um=other.distributed_coupling_f_per_um)
+                             for section, other in zip(weighted, sections))
+            for section in complete:
+                slope = section.distributed_coupling_f_per_um
+                if slope < 0:
+                    raise mismatch()
+                for item in section.observations:
+                    predicted = slope * item.length_um + section.end_correction_f
+                    if not (predicted >= 0 and abs(predicted - item.coupling_f) <= budget):
+                        raise mismatch()
+            if evaluate_fringe_fit(replace(candidate, sections=complete), budget).diagnostics:
+                raise mismatch()
+
+        if largest_shift_ulps:
+            # Every changed training design must still resolve both
+            # recorded coefficients, even when it cannot explain a shift.
             training_adjusted = [other if section.role == TRAINING else section
                                  for section, other in zip(fit.sections, weighted)]
             alternate = fit_fringe_sections(training_adjusted, fit.model, budget)
             adjusted = replace(candidate, parameter_response_f_per_um=alternate.parameter_response_f_per_um)
             if evaluate_fringe_fit(adjusted, budget).diagnostics:
                 raise mismatch()
-            return alternate
+            # Only measured last-bit differences may explain amplification.
+            # A local rejection is final.
+            if (not fit.diagnostics and largest_shift_ulps <= 4
+                    and fit.condition_number * float_info.epsilon > _FIT_ROUNDOFF_RELATIVE_TOLERANCE):
+                return alternate
         return fit
 
     return check

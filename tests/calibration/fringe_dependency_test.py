@@ -267,7 +267,10 @@ def sensitive_inputs(sensitive_fringe: Tuple[CalibrationFitInput, Path], overlap
     return digest, evaluation, checked_overlap_input(replay_overlap_input(dependency))
 
 
-@pytest.mark.parametrize('boundary', ['recorded residual', 'combined shift', 'refinement slope', 'signal'])
+@pytest.mark.parametrize('boundary', [
+    'recorded residual', 'combined shift', 'end correction', 'distributed coupling',
+    'refinement slope', 'signal', 'recorded design',
+])
 def test_sensitive_fringe_roundoff_must_preserve_fit_decisions(
         sensitive_inputs: Tuple[str, QualificationEvaluation, VerifiedOverlapInput], boundary: str,
         sensitive_fringe: Tuple[CalibrationFitInput, Path], tmp_path: Path):
@@ -298,7 +301,7 @@ def test_sensitive_fringe_roundoff_must_preserve_fit_decisions(
     section = initial.fit.cross_sections[-1]
     shift = math.copysign(8e-29, section.distributed_coupling_error_f)
     budget = abs(section.distributed_coupling_error_f) + 4e-29
-    if boundary == 'signal':
+    if boundary in ('signal', 'recorded design'):
         shift = -1.6e-28
         midpoint = initial.fit.edge_to_receiver_coefficient_f_per_um + shift / 2
         budget = 2e-22 * midpoint / fits[0].parameter_response_f_per_um[0]
@@ -325,6 +328,12 @@ def test_sensitive_fringe_roundoff_must_preserve_fit_decisions(
     verify()
     if boundary == 'recorded residual':
         saved.fit.validation_samples[-1].residual_f = math.nextafter(budget, math.inf)
+    elif boundary == 'recorded design':
+        # Beyond the four ULPs eligible for refitting, the recorded design
+        # still has to resolve the coefficient. Use enough steps to make
+        # the change in sensitivity larger than host-dependent SVD noise.
+        asymmetric = saved.fit.cross_sections[1]
+        asymmetric.edge_to_receiver_weight = math.nextafter(asymmetric.edge_to_receiver_weight, 0, steps=32)
     else:
         pair = saved.fit
         if boundary == 'refinement slope':
@@ -332,10 +341,16 @@ def test_sensitive_fringe_roundoff_must_preserve_fit_decisions(
                         if level.parameter_value == 0.75)
         pair.edge_to_receiver_coefficient_f_per_um += shift
         pair.receiver_to_edge_coefficient_f_per_um -= shift
-        if boundary == 'combined shift':
+        if boundary in ('combined shift', 'end correction', 'distributed coupling'):
             # Each change alone fits. Together they consume more than 4e-29 F.
             verify()
-            saved.fit.cross_sections[-1].edge_to_receiver_weight *= 1 + math.copysign(3.5e-13, shift)
+            held_out = saved.fit.cross_sections[-1]
+            if boundary == 'combined shift':
+                held_out.edge_to_receiver_weight *= 1 + math.copysign(3.5e-13, shift)
+            elif boundary == 'end correction':
+                held_out.end_correction_f += math.copysign(3e-29, shift)
+            else:
+                held_out.distributed_coupling_f_per_um -= math.copysign(3e-29, shift) / held_out.evaluation_length_um
     with pytest.raises(CalibrationError, match='differs from the replayed fit'):
         verify()
 
