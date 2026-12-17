@@ -914,6 +914,7 @@ extraction reads them.
   device modeling
 - a layer ID that is 0 or not unique, or an LVS layer name that is empty or not unique
 - a reference to a net, device, device terminal or layer that the snapshot or the geometry lacks
+- a region of an unconnected device terminal
 - the shapes of a net, or the region of a device terminal, twice on one layer
 - a ring of fewer than 3 points, or one that passes a point twice
 

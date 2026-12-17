@@ -34,12 +34,13 @@ import allure
 import pytest
 
 from kpex.common.artifacts import ArtifactError, ProtobufEncoding
+from kpex.common.connectivity_snapshot import write_connectivity_snapshot
 from kpex.common.extraction_geometry import (
     EXTRACTION_GEOMETRY_SCHEMA_VERSION, read_extraction_geometry, write_extraction_geometry,
 )
 from kpex_protobuf.kpex.geometry.planar_shapes_pb2 import Polygon2D, Ring
 from kpex_protobuf.kpex.layout.extraction_geometry_pb2 import ExtractionGeometry
-from tests.common.connectivity_snapshot_test import REPO_DIR, snapshot
+from tests.common.connectivity_snapshot_test import REPO_DIR, device, snapshot
 
 pytestmark = allure.parent_suite('Unit Tests')
 
@@ -206,6 +207,42 @@ def test_valid_geometry_is_accepted(tmp_path: Path, change: Callable[[Extraction
     changed = geometry()
     change(changed)
     assert read(written(tmp_path, changed)) == changed
+
+
+@pytest.mark.parametrize('operation', ['read', 'write'])
+def test_unconnected_gate_cannot_have_a_terminal_region(tmp_path: Path, operation: str):
+    # A gate region cuts a channel out of the substrate even if the gate has no net.
+    circuit = snapshot()
+    device(circuit).terminal_net_ids[1] = 0
+    reference = write_connectivity_snapshot(tmp_path / 'snapshot.pb', tmp_path, circuit)
+    shapes = geometry()
+    shapes.connectivity_snapshot_sha256 = reference.sha256
+    path = tmp_path / 'geometry.pb'
+    message = 'terminal 1 of device 1 is unconnected'
+    if operation == 'write':
+        with pytest.raises(ArtifactError, match=message):
+            write_extraction_geometry(path, tmp_path, shapes, circuit, reference.sha256)
+        assert not path.exists()
+    else:
+        # Simulate another producer. Both byte digests match, only the connection is missing.
+        path.write_bytes(shapes.SerializeToString())
+        with pytest.raises(ArtifactError, match=message):
+            read_extraction_geometry(path, sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                                     snapshot=circuit, snapshot_sha256=reference.sha256)
+
+
+def test_only_terminals_with_regions_need_a_connection(tmp_path: Path):
+    # S is disconnected, D connected without a region. G has two disjoint polygons.
+    circuit = snapshot()
+    device(circuit).terminal_net_ids[0] = 0
+    reference = write_connectivity_snapshot(tmp_path / 'snapshot.pb', tmp_path, circuit)
+    shapes = geometry()
+    shapes.connectivity_snapshot_sha256 = reference.sha256
+    shapes.terminal_regions[0].polygons.append(polygon(40, 50, 60, 50, 50, 90))
+    path = tmp_path / 'geometry.pb'
+    saved = write_extraction_geometry(path, tmp_path, shapes, circuit, reference.sha256)
+    assert read_extraction_geometry(path, sha256=saved.sha256, snapshot=circuit,
+                                    snapshot_sha256=reference.sha256) == shapes
 
 
 def test_geometry_of_another_snapshot_is_rejected(tmp_path: Path):
