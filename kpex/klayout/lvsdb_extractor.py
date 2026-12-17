@@ -45,6 +45,7 @@ from ..log import (
 
 from .shapes_pb2_converter import ShapesConverter
 
+from ..netlist._names import unique_name
 from ..netlist.spice_netlist import SpiceNetlist
 from ..schematic_names import SchematicNameError, SchematicNames, match_schematic_names
 from ..tech_info import TechInfo
@@ -70,26 +71,6 @@ class LVSDBError(Exception):
     The LVS database lacks what the extraction depends on.
     """
     pass
-
-
-def unique_name(name: str, present_names: Set[str], separator: str = '$') -> str:
-    """
-    The name, or if it's present, the name with a number (e.g. vss$1),
-    like KLayout's tl::unique_name, which its SPICE writer names the nets with,
-    but regardless of case, as SPICE reads names (ngspice joins the nets a and A)
-
-    :param present_names: the names taken, case-folded
-    """
-    if name.casefold() not in present_names:
-        return name
-    j = 0
-    m = 1 << 30
-    while m > 0:
-        j += m
-        if f"{name}{separator}{j}".casefold() not in present_names:
-            j -= m
-        m >>= 1
-    return f"{name}{separator}{j + 1}"
 
 
 def subcell_label_name(net_name: NetName, labels: Collection[Label]) -> Optional[NetName]:
