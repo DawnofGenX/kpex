@@ -386,8 +386,11 @@ def test_netlists_written_again_are_those_of_the_extraction(tmp_path: Path, plai
     plain = plain_extraction(design, *extraction_arguments)
     direct = extract(tmp_path / 'direct', design, *extraction_arguments, *netlist_arguments) \
         if netlist_arguments else plain
-    again = extract_again(tmp_path / 'again', design, plain.result_path, *extraction_arguments, *netlist_arguments)
+    # Replay must use the snapshot it checked, without decoding it twice.
+    with mock.patch('kpex.kpex_cli.read_connectivity_snapshot', wraps=read_connectivity_snapshot) as read_snapshot:
+        again = extract_again(tmp_path / 'again', design, plain.result_path, *extraction_arguments, *netlist_arguments)
     assert_same_netlists(direct, again)
+    read_snapshot.assert_called_once()
     # NOTE: the netlist options leave the result unchanged
     assert_same_result(direct.result_path, plain.result_path)
 
@@ -1078,7 +1081,9 @@ def test_invalid_terminal_cannot_bypass_extracted_resistance(tmp_path: Path, nfe
 def test_result_inconsistent_with_its_snapshot_writes_no_netlist(tmp_path: Path, nfet_result: Path,
                                                                   change: Callable[[PEXResult], None], message: str):
     copy = saved_copy(tmp_path, nfet_result, change)
-    run = extract_again(tmp_path / 'again', NFET, copy, '--mode', 'RC')
+    with mock.patch('kpex.kpex_cli.connectivity_netlist') as rebuild:
+        run = extract_again(tmp_path / 'again', NFET, copy, '--mode', 'RC')
+    rebuild.assert_not_called()
     output = ' '.join(run.output.split())
     assert run.code == ExitCode.DIAGNOSTIC_ERRORS, output
     assert message in output and 'the result is inconsistent with its connectivity snapshot' in output, output
