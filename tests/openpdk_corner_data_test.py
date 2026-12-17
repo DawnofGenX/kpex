@@ -50,6 +50,18 @@ from tests.common.tech_catalog import add_scenario, read_catalog
 pytestmark = allure.parent_suite('Unit Tests')
 
 
+def test_invalid_nominal_resistance_preserves_previous_catalog(tmp_path: Path):
+    # A bad nominal row must not replace a usable component or the catalog that names its digest.
+    path = tmp_path / 'catalog.pb.json'
+    tech = TechInfo.parse_tech_def(PDK.SKY130A.config.tech_pb_json_path)
+    before = {p: p.read_bytes() for p in write_bundled_corner_catalog(tech, path)}
+    tech.process_parasitics.resistance.layers[0].resistance = -1.0
+    with pytest.raises(TechDefError, match='Resistance'):
+        write_bundled_corner_catalog(tech, path)
+    assert {p: p.read_bytes() for p in before} == before
+    load_technology_catalog(path)
+
+
 @pytest.mark.parametrize('pdk', list(PDK), ids=str)
 def test_imported_components_preserve_nominal_and_have_complete_corner_coverage(pdk: PDK, tmp_path: Path):
     technology = TechInfo.parse_tech_def(pdk.config.tech_pb_json_path)

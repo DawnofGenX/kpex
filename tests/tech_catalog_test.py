@@ -39,6 +39,7 @@ from kpex.pdk_config import PDK
 from kpex.tech_catalog import load_technology_catalog
 from kpex.tech_identity import message_sha256
 from kpex.tech_info import TechDefError, TechInfo
+from kpex_protobuf.kpex.tech.tech_pb2 import Technology
 from tests.common.cli_runner import run_python_script
 from tests.common.tech_catalog import (
     add_scenario, edit_dataset, read_catalog, small_catalog, small_technology, write_message,
@@ -310,16 +311,47 @@ def test_analytical_only_scenario_cannot_claim_nominal_physical_or_device_refere
     nominal.require_device_references()
 
 
+@pytest.mark.parametrize('edit, message', [
+    (lambda t: setattr(t, 'name', 'bad name'), 'technology ID'),
+    (lambda t: setattr(t.process_parasitics.resistance.layers[0], 'resistance', -math.ulp(0.0)), 'Resistance'),
+    (lambda t: setattr(t.process_parasitics.resistance.layers[0], 'resistance', math.nan), 'Resistance'),
+    (lambda t: setattr(t.process_parasitics.capacitance.sidewalls[0], 'offset', math.inf), 'Sidewall offset'),
+    (lambda t: t.process_parasitics.capacitance.overlaps.add(
+        top_layer_name='met2', bottom_layer_name='met1', capacitance=12.0), 'overlaps table has duplicate row keys'),
+    (lambda t: setattr(t.process_parasitics.capacitance.overlaps[0], 'top_layer_name', 'absent'), 'unknown layers'),
+    (lambda t: t.device_models.device_model_mappings[0].capacitance_references[0].terminal_names.append('C'),
+     'Invalid capacitance reference terminals'),
+])
+def test_nominal_writer_rejects_unreadable_data_before_creating_output(
+        edit: Callable[[Technology], None], message: str, tmp_path: Path):
+    path = tmp_path / 'output/catalog.pb.json'
+    tech = small_technology()
+    edit(tech)
+    before = tech.SerializeToString(deterministic=True)
+    with pytest.raises(TechDefError, match=message):
+        write_test_catalog(tech, path)
+    assert not path.parent.exists()
+    assert tech.SerializeToString(deterministic=True) == before
+
+
 def test_writer_returns_exactly_its_files_and_leaves_unrelated_data_alone(tmp_path: Path):
     leftover = tmp_path / 'old.pb.json'
     leftover.write_text('old', encoding='utf-8')
     path = tmp_path / 'catalog.pb.json'
-    written = write_test_catalog(small_technology(), path)
+    tech = small_technology()
+    # Zero coefficients and negative fitted offsets are valid. Reversing the layer order is a distinct row.
+    tech.process_parasitics.resistance.layers[0].resistance = 0.0
+    tech.process_parasitics.capacitance.overlaps.add(top_layer_name='met1', bottom_layer_name='met2', capacitance=0.0)
+    before = tech.SerializeToString(deterministic=True)
+    written = write_test_catalog(tech, path)
+    assert tech.SerializeToString(deterministic=True) == before
     assert len(written) == 6
     assert path in written
     assert leftover not in written
     assert leftover.read_text(encoding='utf-8') == 'old'
-    assert load_technology_catalog(path).selection.catalog_sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
+    resolved = load_technology_catalog(path)
+    assert resolved.tech == tech
+    assert resolved.selection.catalog_sha256 == hashlib.sha256(path.read_bytes()).hexdigest()
 
 
 @pytest.mark.parametrize('offset', [math.inf, -math.inf, math.nan])
