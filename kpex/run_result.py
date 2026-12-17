@@ -147,6 +147,7 @@ class RunResult:
     mode: Optional[str] = None  # --mode of the 2.5D engine
     inputs: Dict[str, Optional[str]] = field(default_factory=dict)  # e.g. {'gds': …}, absolute paths
     run_dir: Optional[str] = None  # absolute
+    write_default: bool = True  # the CLI enables this only after checking the destination
     out_result_path: Optional[str] = None  # --out-result
     stage: Stage = Stage.ARGUMENTS
     exit_code: Optional[int] = None  # None until the run ends
@@ -170,7 +171,8 @@ class RunResult:
         """
         :param path: of a file the run wrote
         """
-        self.files.append(WrittenFile(kind=kind, path=os.path.abspath(path), engine=engine,
+        # Follow directory links before '..' as the writer did. abspath can name another file.
+        self.files.append(WrittenFile(kind=kind, path=str(write_destination(path)), engine=engine,
                                       netlist_format=netlist_format, reduced=reduced, ports=ports))
 
     def enter(self, stage: Stage):
@@ -181,7 +183,9 @@ class RunResult:
         """
         :return: where the result file goes: into the run directory once it is known, and to --out-result
         """
-        paths = [os.path.join(self.run_dir, RESULT_FILE_NAME)] if self.run_dir is not None else []
+        paths = []
+        if self.run_dir is not None and self.write_default:
+            paths.append(os.path.join(self.run_dir, RESULT_FILE_NAME))
         if self.out_result_path is not None:
             # NOTE: the destination that the checks of the arguments compared with the files of the run
             destination = str(write_destination(self.out_result_path))

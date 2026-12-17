@@ -266,9 +266,10 @@ in another Unicode normalization on macOS:
   or LVS database
 - a file that the result of `--from-result` refers to
 
-The directory of `--out-result` and its ancestors must also leave these files and the run's logs
-free. For example, `--out-result out/kpex_plain.log/run.json` would prevent the next run with
-`--out-dir out` from opening its log.
+Both copies of the run metadata must leave inputs and generated files free, including the logs,
+netlists, engine scripts and both encodings of saved results. This also applies to the directories
+of `--out-result`. For example, `--out-result out/kpex_plain.log/run.json` would prevent the next
+run with `--out-dir out` from opening its log.
 
 It exits with code 2 for files named on the command line and the initial logs in `--out-dir`,
 and with 1 for collisions known only from the saved result or the run directory.
@@ -712,13 +713,13 @@ It is written:
   leaves again with `..`. A path that can't be written fails the run with exit code 2, also one that
   names a directory, e.g. with a separator or `.` at its end, or with `..` after a name that the OS
   finds no directory for, e.g. a file, a symbolic link to nothing or a missing directory
-- but with `--from-result`, whose result names the files that it refers to, or below `--out-dir`,
-  also in a run directory that links to elsewhere, or if `--out-dir` can't be listed to find such
-  links, only once the arguments identify the files of the run. The same check precedes creation
-  of missing directories so they cannot take the names of those files
+- with `--from-result` or a destination under `--out-dir`, only once the arguments identify the
+  files of the run. The same delay applies if `--out-dir` contains a directory or link, or cannot
+  be listed. An individual file in an earlier run can link to the destination or a parent outside
+  `--out-dir`, so the check also precedes creation of any missing directories
 - at the start of each stage, so that a run killed by the OS (e.g. for its memory) leaves the
   stage it was in, with `exit_code` `null`
-- when the run ends, also if it fails
+- when the run ends, also if it fails. Each copy is written only if its path has passed the checks
 - not for `--help`, nor for a command line with an unknown option or an invalid value (exit code 2)
 
 Keys (`format_version` 1, which goes up when a key is removed or changes its meaning, not for new keys):
