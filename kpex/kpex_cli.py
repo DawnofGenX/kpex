@@ -1459,6 +1459,7 @@ class KpexCLI:
                 problems.extend(output_alias_problems(pex_input, inputs + protected + directories))
                 problems.extend(output_alias_problems(KpexCLI.required_directories(pex_input),
                                                       inputs + protected + outputs))
+            if args.run_2_5D and args.saved_result is None:
                 problems.extend(KpexCLI.unsafe_preparation_files(KpexCLI.gds_preparation_files(args)))
                 if needs_lvs:
                     database = Path(KpexCLI.run_lvs_database_path(args))
@@ -1470,9 +1471,7 @@ class KpexCLI:
                             problems.append(f"Preparing here could replace the LVS database {database} of an "
                                             "earlier result, choose a different --out-dir")
             if args.run_2_5D and not args.prepare_only:
-                problems.extend(KpexCLI.unsafe_preparation_files(KpexCLI.in_place_2_5d_outputs(args)))
-                # --out-netlist copies even SPICE in place. Include the VACASK options file.
-                problems.extend(KpexCLI.unsafe_preparation_files(path for item, path in outputs if (item, path) not in pex_input))
+                problems.extend(KpexCLI.unsafe_2_5d_outputs(args))
             if replay_path is not None:
                 # Protect both result encodings and every output against the supplied files.
                 problems.extend(output_alias_problems(protected, inputs))
@@ -1484,7 +1483,7 @@ class KpexCLI:
                 found_errors = True
 
         # Validate paths before writing scratch files, even when the executable check below fails.
-        if not found_errors:
+        if not found_errors and args.saved_result is None:
             if args.gds_path and args.effective_gds_path != args.gds_path:
                 write_output_file(args.layout.cell(args.cell_name).write, args.effective_gds_path)
             if args.input_mode == InputMode.GDS:
@@ -2323,12 +2322,21 @@ class KpexCLI:
                 yield Path(vacask_output_paths(converted)[1])
 
     @classmethod
+    def unsafe_2_5d_outputs(cls, args: argparse.Namespace) -> Iterator[str]:
+        yield from cls.unsafe_preparation_files(cls.in_place_2_5d_outputs(args))
+        # The default SPICE writer replaces a regular file. An explicit copy opens it in place.
+        pex_input = cls.pex_input_output(args)
+        yield from cls.unsafe_preparation_files(path for item, path in cls.other_output_files(args)
+                                                if (item, path) not in pex_input)
+
+    @classmethod
     def other_run_files(cls, args: argparse.Namespace, needs_lvs: bool) -> Iterator[Path]:
         """Files of the run apart from its metadata and saved results."""
         directory = cls.run_directory(args)
         for name in CLI_LOG_NAMES:
             yield directory / name
-        yield from cls.gds_preparation_files(args)
+        if args.saved_result is None:
+            yield from cls.gds_preparation_files(args)
         if args.run_magic:
             yield from (Path(path) for path in _MagicOutputPaths.of(args) if path is not None)
         if args.run_fastercap or args.run_fastcap:
@@ -2749,6 +2757,11 @@ class KpexCLI:
                     'not arbitrary distributed-RC port impedance. Geometry reports and device-capacitance '
                     'checks still describe the coupled extraction')
 
+        # Log rotation and newly created input directories can expose links that were absent
+        # during argument validation. Check all destinations together before the first netlist.
+        problem = next(self.unsafe_2_5d_outputs(args), None)
+        if problem:
+            raise ArtifactError(problem)
         if netlist_csv_path is not None:
             # TODO: merge this with kpex/klayout/netlist_csv.py
 
@@ -2793,7 +2806,7 @@ class KpexCLI:
                     warning(message)
 
             netlist_printer = self.create_netlist_printer(args, ExtractionEngine.K25D, tech_info)
-            netlist_printer.write(expanded_netlist, expanded_netlist_path)
+            write_output_file(functools.partial(netlist_printer.write, expanded_netlist), expanded_netlist_path)
             subproc(f"Wrote expanded netlist to: {expanded_netlist_path}")
             self._rcx25_netlist_paths = {NetlistFormat.SPICE: expanded_netlist_path}  # NOTE: store for test case
             self.add_netlist(FileKind.NETLIST, expanded_netlist_path, ExtractionEngine.K25D,
@@ -3402,8 +3415,8 @@ class KpexCLI:
             info(f"{gds_pair} -> ({' '.join(names)})")
 
         extracted, internal, unnamed, nonempty = self.extraction_layout_paths(args)
-        pex_context.annotated_layout.write(str(extracted))
-        pex_context.lvsdb.internal_layout().write(str(internal))
+        write_output_file(pex_context.annotated_layout.write, str(extracted))
+        write_output_file(pex_context.lvsdb.internal_layout().write, str(internal))
 
         def dump_layers(cell: str,
                         layers: List[KLayoutExtractedLayerInfo],

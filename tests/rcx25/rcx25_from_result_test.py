@@ -33,6 +33,7 @@ from __future__ import annotations
 from collections import defaultdict
 import contextlib
 from dataclasses import dataclass
+from datetime import datetime
 import json
 import math
 import os
@@ -44,6 +45,7 @@ from unittest import mock
 
 import allure
 from google.protobuf.descriptor import FieldDescriptor
+import klayout.db as kdb
 import klayout.pex as klp
 import pytest
 
@@ -844,6 +846,97 @@ def test_linked_extraction_output_preserves_previous_result(tmp_path: Path, name
     else:
         assert path.is_file() and not path.samefile(first.result_path)
         assert_same_netlists(first, run)
+
+
+@pytest.mark.parametrize('name', ['k25d_pex_netlist.spice', 'l2n_extracted.oas', 'l2n_internal.oas', 'replay'])
+def test_symbolic_link_to_saved_result(tmp_path: Path, name: str):
+    # KLayout replaces hard links safely, but follows a symbolic link before replacing its target.
+    first = extract(tmp_path / 'first', NFET, '--mode', 'CC')
+    assert first.code == 0, first.output
+    saved = first.result_path.read_bytes()
+    out = tmp_path / 'second'
+    directory = out / 'nfet_li1__nfet_li1'
+    directory.mkdir(parents=True)
+    suffix = 'k25d_pex_netlist.spice' if name == 'replay' else name
+    link = directory / f'nfet_li1_{suffix}'
+    link.symlink_to(first.result_path)
+    if name == 'replay':
+        run = extract_again(out, NFET, first.result_path, '--mode', 'CC')
+    else:
+        run = extract(out, NFET, '--mode', 'CC')
+    assert first.result_path.read_bytes() == saved
+    read_pex_result(first.result_path)
+    assert not link.is_symlink() and link.is_file()
+    assert_same_netlists(first, run)
+
+
+@pytest.mark.parametrize('case', ['spice', 'vacask-options', 'rotated-log'])
+def test_linked_netlist_after_validation(tmp_path: Path, case: str):
+    first = extract(tmp_path / 'first', NFET, '--mode', 'CC')
+    assert first.code == 0, first.output
+    saved = first.result_path.read_bytes()
+    out = tmp_path / 'second'
+    directory = out / 'nfet_li1__nfet_li1'
+    directory.mkdir(parents=True)
+    options = ['--mode', 'CC']
+    if case == 'rotated-log':
+        # Log rotation moves the hard link to a previously absent destination after validation.
+        old = directory / 'kpex.log'
+        old.hardlink_to(first.result_path)
+        stamp = datetime.fromtimestamp(old.stat().st_ctime).strftime('%Y-%m-%d_%H-%M-%S')
+        destination = directory / f'kpex_{stamp}.bak.log'
+        assert not destination.exists()
+    else:
+        # Saving the input creates 'new'. Only then can POSIX look up the link through 'new/..'.
+        linked = 'external.spice' if case == 'spice' else 'external.options.inc'
+        (out / linked).hardlink_to(first.result_path)
+        destination = out / 'new' / '..' / ('external.spice' if case == 'spice' else 'external.inc')
+        options.extend(['--out-pex-input', str(out / 'new' / 'input.pb')])
+        if case == 'vacask-options':
+            options.extend(['--netlist-format', 'vacask'])
+    run = extract(out, NFET, *options, '--out-netlist', str(destination))
+    assert first.result_path.read_bytes() == saved
+    read_pex_result(first.result_path)
+    assert run.code == ExitCode.DIAGNOSTIC_ERRORS, run.output
+    assert not run.written()
+
+
+@pytest.mark.parametrize('case', ['dummy', 'replay', 'export', 'cache-hit'])
+def test_linked_gds_output(tmp_path: Path, case: str):
+    # Replay can refer to its own input through an unused scratch file. It need not write that file.
+    first = extract_with_its_lvs(tmp_path / 'first', '--mode', 'CC')
+    assert first.code == 0, first.output
+    saved = first.result_path.read_bytes()
+    out = tmp_path / 'second'
+    directory = out / 'nfet_li1__nfet_li1'
+    directory.mkdir(parents=True)
+    if case == 'export':
+        layout = kdb.Layout()
+        layout.read(NFET.gds_path)
+        layout.create_cell('OTHER')
+        source = tmp_path / 'nfet_li1.gds'
+        layout.write(str(source))
+        (directory / 'nfet_li1_exported.gds.gz').hardlink_to(first.result_path)
+        run = extract(out, NFET, '--mode', 'CC', '--gds', str(source), '--cell', 'nfet_li1')
+    elif case == 'cache-hit':
+        options = ('--mode', 'CC', '--cache-lvs', 'y', '--cache-dir', str(tmp_path / 'cache'))
+        seed = extract_with_its_lvs(tmp_path / 'seed', *options)
+        assert seed.code == 0, seed.output
+        (directory / 'nfet_li1.lvsdb.gz').hardlink_to(first.result_path)
+        run = extract_with_its_lvs(out, *options)
+    else:
+        (directory / 'nfet_li1_dummy_schematic.spice').hardlink_to(first.result_path)
+        if case == 'replay':
+            run = extract_again_with_its_lvs(out, first.result_path, '--mode', 'CC')
+        else:
+            run = extract_with_its_lvs(out, '--mode', 'CC')
+    assert first.result_path.read_bytes() == saved
+    read_pex_result(first.result_path)
+    if case == 'replay':
+        assert_same_netlists(first, run)
+    else:
+        assert run.code == ExitCode.DIAGNOSTIC_ERRORS, run.output
+        assert not run.written()
 
 
 @pytest.mark.parametrize('format_name', ['spice', 'dspf', 'vacask'])
