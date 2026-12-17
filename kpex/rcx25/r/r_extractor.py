@@ -85,8 +85,15 @@ def _conducting_elements(network: klp.RNetwork) -> Iterator[Tuple[klp.RElement, 
 
 
 def _sheets_at(index: RegionIndex, sheets: kdb.Region, box: kdb.Box) -> List[kdb.Polygon]:
-    # Include the boundary even for a point box. Polygon.inside misses the upper tip of a diamond (#726).
-    return [sheet for sheet in index.near(sheets, box).each() if sheet.touches(box)]
+    candidates = index.near(sheets, box)
+    if box.is_point():
+        # Polygon.touches can include a sloping edge less than one DBU away. Polygon.inside uses
+        # integer crossings but can miss a vertex where both edges descend (#726). Each hull
+        # and hole vertex occurs once as the start of an edge.
+        point = box.p1
+        return [sheet for sheet in candidates.each()
+                if sheet.inside(point) or any(edge.p1 == point for edge in sheet.each_edge())]
+    return [sheet for sheet in candidates.each() if sheet.touches(box)]
 
 
 def ideal_layer_id(layer_id: int) -> int:

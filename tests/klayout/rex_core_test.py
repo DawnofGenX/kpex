@@ -304,6 +304,43 @@ def test_square_counting_reports_open_path_between_tip_pins():
     assert "pin 'A' at (-3, 0)" in message and "pin 'B' at (3, 0)" in message
 
 
+@pytest.mark.parametrize('shift', [0, 1])
+def test_nearby_sloping_edge_does_not_hide_open_tip_connection(shift: int):
+    # At B the other sheet ends 0.5 or 1.5 DBU below the pin. Neither makes B a shared corner.
+    neighbor = kdb.Polygon([kdb.Point(299, -402), kdb.Point(299, -2 - shift),
+                            kdb.Point(499, 298 - shift), kdb.Point(499, -402)])
+    metal = diamond(300, 300) + kdb.Region(neighbor)
+    pins = [(0, -300, 0, 'A'), (0, 300, 0, 'B')]
+    extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING, {0: metal}, pins)
+    with pytest.raises(RExtractionTechError, match='no DC path'):
+        extractor.extract(request)
+
+
+@pytest.mark.parametrize('x,y,layers', [
+    (-1, 298, ['metal0']), (-1, 299, ['metal1']), (-2, 297, ['metal0', 'metal1']),
+])
+def test_split_layer_label_on_either_side_of_hole_boundary(x: int, y: int, layers: List[str]):
+    # The same drawn label is supplied to both LVS layers. At x=-1 the boundary is at y=298.5.
+    # Only the label exactly on the edge at x=-2 belongs to both the diamond and the surrounding metal.
+    inner = diamond(200, 300)
+    outer = kdb.Region(kdb.Box(-400, -400, 400, 400)) - inner
+    pins = [(layer, x, y, 'B') for layer in (0, 1)]
+    extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING, {0: inner, 1: outer}, pins)
+    network, = extractor.extract(request).networks
+    assert sorted(n.layer_name for n in network.nodes if n.node_kind == RNode.KIND_PIN) == layers
+
+
+def test_pin_at_shared_corner_does_not_require_a_path_across_the_corner():
+    metal = diamond(300, 300) + kdb.Region(kdb.Box(300, 0, 500, 200))
+    pins = [(0, -300, 0, 'A'), (0, 300, 0, 'B'), (0, 450, 50, 'C')]
+    extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING, {0: metal}, pins)
+    network, = extractor.extract(request).networks
+    names = {node.node_id: node.node_name for node in network.nodes if node.node_kind == RNode.KIND_PIN}
+    assert sorted(names.values()) == ['A', 'B', 'C']
+    wire, = network.elements
+    assert {names[wire.node_a.node_id], names[wire.node_b.node_id]} == {'B', 'C'}
+
+
 @pytest.mark.parametrize('metal,algorithm,upper,resistance', [
     # One DBU below the tip both ports lie on the same square-counting cross-section.
     (diamond(3, 3), RExtractorTech.ALGORITHM_SQUARE_COUNTING, 2, 0.0),
