@@ -492,14 +492,15 @@ def load_technology_catalog(catalog_path: Path, scenario_id: Optional[str] = Non
 def write_nominal_catalog(tech: Technology, catalog_path: Path, provenance: TechnologyProvenance,
                           description: str,
                           dataset_provenance: Dict[str, TechnologyProvenance]) -> List[Path]:
-    """Package existing nominal data losslessly. Return exactly the files written, including the catalog."""
+    """Validate nominal data before writing. Return exactly the files written, including the catalog."""
+    _id(tech.name, 'technology ID')
     _text(description, 'Technology catalog description')
     _provenance(provenance, 'Technology catalog')
     if set(dataset_provenance) != set(COMPONENT_KINDS):
         raise TechDefError(f'Nominal dataset provenance must cover exactly {", ".join(COMPONENT_KINDS)}')
     for kind, evidence in dataset_provenance.items():
         _provenance(evidence, f'{kind} dataset')
-    catalog_path.parent.mkdir(parents=True, exist_ok=True)
+    _validate_values(tech, f"{catalog_path} (corner 'nominal')")
     written: List[Path] = []
 
     def write(relative: str, message: Message) -> TechnologyFile:
@@ -523,6 +524,8 @@ def write_nominal_catalog(tech: Technology, catalog_path: Path, provenance: Tech
                 lvs_device_class_name=mapping.lvs_device_class_name,
                 capacitance_references=mapping.capacitance_references)
             mapping.ClearField('capacitance_references')
+    # Rejoin the references as the reader does, keeping them out of the shared mappings on disk.
+    _device_references(Technology(device_models=shared.device_models), reference_dataset)
     catalog = TechnologyCatalog(schema_version=1, technology_id=tech.name, description=description,
                                 provenance=provenance, default_scenario='nominal',
                                 shared=write('shared.pb.json', shared))
