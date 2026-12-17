@@ -27,19 +27,20 @@
 from copy import deepcopy
 import math
 from pathlib import Path
-from typing import Tuple
+from typing import List, Tuple
 from unittest.mock import patch
 
 import pytest
 
 from kpex.calibration.qualification import QualificationEvaluation
 from kpex.calibration.fit_evidence import read_verified_qualification, validation_coordinates
-from kpex.calibration.fit_replay import _matches_replayed_fit, replay_overlap_input
-from kpex.calibration.fringe_fit import FringeGeometry, FringeModel
+from kpex.calibration.fit_replay import _matches_replayed_fit, replay_fit, replay_overlap_input
+from kpex.calibration.fringe_fit import FringeFit, FringeGeometry, FringeModel, predicted_slope
 from kpex.calibration.fringe_report import build_fringe_fit, fit_qualified_fringe
-from kpex.calibration.overlap_dependency import OverlapDependencyError, checked_overlap_input
+from kpex.calibration.overlap_dependency import OverlapDependencyError, VerifiedOverlapInput, checked_overlap_input
 from kpex.calibration.overlap_report import fit_qualified_overlap
 from kpex.calibration.rectangle_report import RectangleFitFamily
+from kpex.calibration.validation import CalibrationError
 from kpex.common.artifacts import read_message, sha256_file, write_message
 from kpex.kpex_cli import KpexCLI
 from kpex.pdk_config import PDK
@@ -48,6 +49,7 @@ from kpex_protobuf.kpex.calibration.coefficients_pb2 import LayerProfileBinding
 from kpex_protobuf.kpex.calibration.fit_pb2 import CalibrationFitInput
 from kpex_protobuf.kpex.calibration.fringe_fit_pb2 import CalibrationFringeFitReport
 from kpex_protobuf.kpex.calibration.overlap_fit_pb2 import CalibrationOverlapFitReport
+from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationRefinementAxis as Axis
 from tests.common.calibration_candidate import (
     RectangleEvidence, export_candidate, make_rectangle_evidence, write_candidate_specification,
 )
@@ -205,8 +207,14 @@ def sensitive_fringe(overlap_prior: RectangleEvidence, tmp_path_factory: pytest.
     return _fringe_entry(root / 'fit/fit-fringe.pb.json', evidence), upstream
 
 
-def test_export_replays_sensitive_fringe_after_four_ulp_weight_change(
-        sensitive_fringe: Tuple[CalibrationFitInput, Path], overlap_prior: RectangleEvidence, tmp_path: Path):
+@pytest.mark.parametrize('section, steps', [
+    (FringeGeometry(0.5, 0.5, 0.5), 4),
+    (FringeGeometry(1, 1, -0.5), 2),  # Coefficient shift exceeds condition times epsilon.
+    (FringeGeometry(1, 1, -0.5), 4),  # Also moves the asymmetric holdout prediction.
+])
+def test_export_replays_sensitive_fringe_after_weight_roundoff(
+        sensitive_fringe: Tuple[CalibrationFitInput, Path], overlap_prior: RectangleEvidence, tmp_path: Path,
+        section: FringeGeometry, steps: int):
     fringe, upstream = sensitive_fringe
     saved = read_message(Path(fringe.fringe_fit_path), CalibrationFringeFitReport())
     assert saved.fit.status == saved.fit.ACCEPTED
@@ -215,8 +223,8 @@ def test_export_replays_sensitive_fringe_after_four_ulp_weight_change(
 
     def rounded_basis(model: FringeModel, geometry: FringeGeometry) -> Tuple[float, float, float]:
         forward, reverse, width = basis(model, geometry)
-        if geometry == FringeGeometry(0.5, 0.5, 0.5):
-            return (math.nextafter(forward, 0, steps=4), math.nextafter(reverse, 0, steps=4), width)
+        if geometry == section:
+            return (math.nextafter(forward, 0, steps=steps), math.nextafter(reverse, 0, steps=steps), width)
         return forward, reverse, width
 
     output = tmp_path / 'export'
@@ -249,18 +257,87 @@ def test_sensitive_fringe_replays_measured_platform_differences(sensitive_fringe
     assert _matches_replayed_fit(linux, mac)
 
 
-def test_sensitive_fringe_roundoff_needs_residual_budget(sensitive_fringe: Tuple[CalibrationFitInput, Path]):
-    fringe, _ = sensitive_fringe
-    local = read_message(Path(fringe.fringe_fit_path), CalibrationFringeFitReport())
-    saved = deepcopy(local)
-    # This shift cancels in the symmetric sections but moves the held-out
-    # prediction. Repeat with no room left in the residual budget.
-    saved.fit.edge_to_receiver_coefficient_f_per_um += 8e-29
-    saved.fit.receiver_to_edge_coefficient_f_per_um -= 8e-29
-    assert _matches_replayed_fit(saved, local)
-    for report in (saved, local):
-        report.fit.validation_samples[-1].residual_f = report.residual_budget_f
-    assert not _matches_replayed_fit(saved, local)
+@pytest.fixture(scope='module')
+def sensitive_inputs(sensitive_fringe: Tuple[CalibrationFitInput, Path], overlap_prior: RectangleEvidence,
+                     tmp_path_factory: pytest.TempPathFactory) -> Tuple[str, QualificationEvaluation, VerifiedOverlapInput]:
+    fringe, upstream = sensitive_fringe
+    root = tmp_path_factory.mktemp('sensitive-input')
+    dependency = write_message(root / 'input.pb.json', overlap_prior.entry(root, upstream))
+    digest, evaluation = read_verified_qualification(Path(fringe.study_path), Path(fringe.qualification_path))
+    return digest, evaluation, checked_overlap_input(replay_overlap_input(dependency))
+
+
+@pytest.mark.parametrize('boundary', ['recorded residual', 'combined shift', 'refinement slope', 'signal'])
+def test_sensitive_fringe_roundoff_must_preserve_fit_decisions(
+        sensitive_inputs: Tuple[str, QualificationEvaluation, VerifiedOverlapInput], boundary: str,
+        sensitive_fringe: Tuple[CalibrationFitInput, Path], tmp_path: Path):
+    digest, original, overlap = sensitive_inputs
+    evaluation = deepcopy(original)
+    if boundary == 'refinement slope':
+        # L/8 plus a vector orthogonal to the training slope and intercept.
+        # At 8 µm the fitted change exceeds every individual sample change.
+        for case in evaluation.report.cases:
+            if case.case_id.startswith('section3_length'):
+                length = int(case.case_id.split('length')[1])
+                mesh = next(axis for axis in case.refinements if axis.axis == Axis.INITIAL_MESH_MAX_AREA)
+                for entry in mesh.changes[-1].entries:
+                    if (entry.entry.charge_conductor_id, entry.entry.excitation_conductor_id) == ('A', 'B'):
+                        entry.signed_delta_f += {2: 0.125, 4: 0.6875, 6: 0.75, 8: 0.9375}[length] * 1e-22
+
+    fits: List[FringeFit] = []
+
+    def remember(fit: FringeFit) -> FringeFit:
+        fits.append(fit)
+        return fit
+
+    # Locate each boundary on this host. Last-bit differences in the solve
+    # can exceed the separation between the accepted and rejected examples.
+    offsets = validation_coordinates(('0.8',), 'Validation offsets')
+    initial = build_fringe_fit(evaluation, digest, 2e-22, offsets, overlap_input=overlap, verify_fit=remember)
+    assert initial.fit.status == initial.fit.ACCEPTED
+    section = initial.fit.cross_sections[-1]
+    shift = math.copysign(8e-29, section.distributed_coupling_error_f)
+    budget = abs(section.distributed_coupling_error_f) + 4e-29
+    if boundary == 'signal':
+        shift = -1.6e-28
+        midpoint = initial.fit.edge_to_receiver_coefficient_f_per_um + shift / 2
+        budget = 2e-22 * midpoint / fits[0].parameter_response_f_per_um[0]
+    elif boundary == 'refinement slope':
+        levels = [level for axis in initial.refinement_sensitivity for level in axis.levels]
+        index = next(i for i, level in enumerate(levels) if level.parameter_value == 0.75)
+        fit = fits[index + 1]
+        held = fit.sections[-1]
+        budget = abs(predicted_slope(fit, held) - held.distributed_coupling_f_per_um) * 8 + 1e-29
+        shift = -8e-29
+
+    saved = build_fringe_fit(evaluation, digest, budget, offsets, overlap_input=overlap)
+    assert saved.fit.status == saved.fit.ACCEPTED, list(saved.fit.diagnostics)
+    entry, _ = sensitive_fringe
+
+    def verify():
+        path = write_message(tmp_path / 'recorded.pb.json', saved, replace=True)
+        # Reuse the qualified matrices. Exercise the real replay, including
+        # each length fit, joint solve and comparison against the saved report.
+        with patch('kpex.calibration.fit_replay.read_verified_qualification', return_value=(digest, evaluation)):
+            replay_fit(path, Path(entry.study_path), Path(entry.qualification_path), CalibrationFringeFitReport(),
+                       overlaps={overlap.verified.fit_sha256: overlap.verified})
+
+    verify()
+    if boundary == 'recorded residual':
+        saved.fit.validation_samples[-1].residual_f = math.nextafter(budget, math.inf)
+    else:
+        pair = saved.fit
+        if boundary == 'refinement slope':
+            pair = next(level for axis in saved.refinement_sensitivity for level in axis.levels
+                        if level.parameter_value == 0.75)
+        pair.edge_to_receiver_coefficient_f_per_um += shift
+        pair.receiver_to_edge_coefficient_f_per_um -= shift
+        if boundary == 'combined shift':
+            # Each change alone fits. Together they consume more than 4e-29 F.
+            verify()
+            saved.fit.cross_sections[-1].edge_to_receiver_weight *= 1 + math.copysign(3.5e-13, shift)
+    with pytest.raises(CalibrationError, match='differs from the replayed fit'):
+        verify()
 
 
 @pytest.mark.parametrize('factor, matches', [(0.99, True), (1.01, False)])

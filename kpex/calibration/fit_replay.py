@@ -25,8 +25,8 @@
 """Verify a saved, completed fit by replaying its qualification and fit."""
 
 from contextlib import AbstractContextManager, nullcontext
-from dataclasses import dataclass
-from math import isclose, isfinite
+from dataclasses import dataclass, replace
+from math import isclose, isfinite, ulp
 from pathlib import Path
 from sys import float_info
 from typing import Callable, Mapping, Optional, Sequence, Set, Tuple, Union
@@ -35,7 +35,7 @@ from google.protobuf.message import Message
 
 from ..common.artifacts import artifact_path, read_message, sha256_file, verify_artifacts
 from .fit_evidence import read_verified_qualification, validation_coordinates
-from .fringe_fit import MAX_FRINGE_CONDITION_NUMBER
+from .fringe_fit import MAX_FRINGE_CONDITION_NUMBER, FringeFit, evaluate_fringe_fit, fit_fringe_sections
 from .fringe_report import build_fringe_fit
 from .sidewall_report import build_sidewall_fit, validation_gaps
 from .overlap_dependency import checked_overlap_input
@@ -170,7 +170,9 @@ def replay_fit(fit_path: Path, study_path: Path, qualification_path: Path, proto
             overlap_input = checked_overlap_input(overlaps[dependency.fit_sha256])
             if overlap_input.to_proto() != dependency:
                 raise CalibrationError(f"Fringe input '{saved.fixed_overlap_input.id}' has inconsistent evidence digests")
-        replayed = build_fringe_fit(evidence, qualification_digest, budget, offsets, overlap_input=overlap_input)
+        check = _fringe_replay(saved) if saved.fit.status == saved.fit.ACCEPTED else None
+        replayed = build_fringe_fit(evidence, qualification_digest, budget, offsets,
+                                    overlap_input=overlap_input, verify_fit=check)
         label = (f"Fringe fit report for targets '{replayed.edge_to_receiver_target.id}' "
                  f"and '{replayed.receiver_to_edge_target.id}'")
     else:
@@ -237,12 +239,79 @@ def _align_rectangle_parameters(saved: RectangleReport, fit: RectangleReport, ca
                                  scale=edge_scale)
 
 
+def _fringe_replay(saved: CalibrationFringeFitReport) -> Callable[[FringeFit], FringeFit]:
+    """Check each recorded pair against its own length fits before allowing roundoff."""
+    budget = saved.residual_budget_f
+    sections = saved.fit.cross_sections
+    # The report builder visits the reference first, then each refinement
+    # in report order. The final message comparison also checks that order.
+    recorded = iter([saved.fit, *(level for axis in saved.refinement_sensitivity for level in axis.levels)])
+
+    def mismatch() -> CalibrationError:
+        return CalibrationError(f"Fringe fit report for targets '{saved.edge_to_receiver_target.id}' "
+                                f"and '{saved.receiver_to_edge_target.id}' differs from the replayed fit")
+
+    for section in sections:
+        slope_error = section.predicted_distributed_coupling_f_per_um - section.distributed_coupling_f_per_um
+        if not (abs(section.distributed_coupling_error_f) <= budget
+                and abs(slope_error) * section.evaluation_length_um <= budget):
+            raise mismatch()
+
+    def check(fit: FringeFit) -> FringeFit:
+        supplied = next(recorded, None)
+        if supplied is None or len(sections) != len(fit.sections):
+            raise mismatch()
+        samples = list(supplied.validation_samples)
+        if isinstance(supplied, CalibrationFringeFitResult):
+            samples.extend(supplied.training_samples)
+        elif not 0 <= supplied.max_abs_training_residual_f <= budget:
+            raise mismatch()
+        if not all(abs(sample.residual_f) <= budget and sample.predicted_coupling_f >= 0
+                   and abs(sample.predicted_coupling_f - sample.solver_coupling_ab_f) <= budget for sample in samples):
+            raise mismatch()
+
+        # Only a measured last-bit change in the training integral may explain
+        # extra amplification. Never feed the full report tolerance into the solve.
+        largest_shift_ulps = 0.0
+        for ours, theirs in zip(fit.sections, sections):
+            for value, weight in ((ours.edge_to_receiver_weight, theirs.edge_to_receiver_weight),
+                                  (ours.receiver_to_edge_weight, theirs.receiver_to_edge_weight)):
+                if not isclose(value, weight, rel_tol=_FIT_ROUNDOFF_RELATIVE_TOLERANCE):
+                    raise mismatch()
+                if ours.role == TRAINING:
+                    largest_shift_ulps = max(largest_shift_ulps, abs(value - weight) / ulp(value))
+
+        weighted = tuple(replace(section, edge_to_receiver_weight=other.edge_to_receiver_weight,
+                                 receiver_to_edge_weight=other.receiver_to_edge_weight)
+                         for section, other in zip(fit.sections, sections))
+        candidate = replace(fit, sections=weighted,
+                            edge_to_receiver_coefficient_f_per_um=supplied.edge_to_receiver_coefficient_f_per_um,
+                            receiver_to_edge_coefficient_f_per_um=supplied.receiver_to_edge_coefficient_f_per_um)
+        if evaluate_fringe_fit(candidate, budget).diagnostics:
+            raise mismatch()
+
+        # A local rejection is final. Otherwise use the verified training
+        # weights throughout the joint solve, predictions and residuals.
+        if (not fit.diagnostics and 0 < largest_shift_ulps <= 4
+                and fit.condition_number * float_info.epsilon > _FIT_ROUNDOFF_RELATIVE_TOLERANCE):
+            training_adjusted = [other if section.role == TRAINING else section
+                                 for section, other in zip(fit.sections, weighted)]
+            alternate = fit_fringe_sections(training_adjusted, fit.model, budget)
+            adjusted = replace(candidate, parameter_response_f_per_um=alternate.parameter_response_f_per_um)
+            if evaluate_fringe_fit(adjusted, budget).diagnostics:
+                raise mismatch()
+            return alternate
+        return fit
+
+    return check
+
+
 def _align_sensitive_fringe(saved: CalibrationFringeFitReport, fit: CalibrationFringeFitReport):
     """Check a sensitive pair in the training equations before aligning either coefficient."""
     result = fit.fit
-    # A relative perturbation of one binary64 epsilon can be amplified by
-    # the condition number of the column-normalized design. Use the local
-    # condition only, and keep the ordinary comparison for stable fits.
+    # After replaying observed weight differences, cap any remaining
+    # cancellation at one epsilon times the local condition. This is a
+    # screening limit, not a componentwise error bound for least squares.
     limit = result.condition_number * float_info.epsilon
     if result.status != result.ACCEPTED or limit <= _FIT_ROUNDOFF_RELATIVE_TOLERANCE:
         return
