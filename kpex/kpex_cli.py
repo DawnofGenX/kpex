@@ -66,7 +66,8 @@ from .common.connectivity_snapshot import read_connectivity_snapshot, write_conn
 from .common.extraction_geometry import write_extraction_geometry
 from .common.pex_result import input_artifacts, read_pex_result, remove_pex_result, write_pex_result
 from .common.path_validation import (
-    FileValidationResult, create_directory, output_alias_problems, same_file, validate_files, write_destination
+    FileValidationResult, create_directory, create_file_directory, output_alias_problems, same_file, validate_files,
+    write_destination
 )
 from .env import EnvVar, Env
 from .extraction_engine import ExtractionEngine
@@ -2034,8 +2035,8 @@ class KpexCLI:
     @staticmethod
     def out_result_may_alias_run_files(args: argparse.Namespace) -> bool:
         """
-        :param args: once --out-dir is created and resolved (see main), as only then its run directories can be
-                     listed, and their paths found (#811)
+        :param args: once --out-dir is created and resolved, and the directory of --out-result created (see main),
+                     as only then the run directories can be listed, and the paths of both found (#811, #814)
         :return: whether --out-result could name a file of the run that validate_args knows only: with
                  --from-result, any artifact that its result names, else a file of a run directory, which lies
                  below --out-dir, but can be a symbolic link to elsewhere (#804); also if --out-dir can't be
@@ -2805,6 +2806,16 @@ class KpexCLI:
                 # NOTE: without writing --out-result, as for the usage errors of parse_args
                 error(f"--out-dir {args.output_dir_base_path!r}: can't create the directory: {exc}")
                 sys.exit(ExitCode.USAGE)
+            # NOTE: so is the directory of --out-result, which write_destination only then finds where the OS does.
+            #       Before, it took '..' after a file or a symbolic link to nothing for a step back, and the result
+            #       file replaced a file in a directory that the path doesn't reach, or a directory link that it
+            #       names (#814)
+            if args.out_result_path is not None:
+                try:
+                    create_file_directory(args.out_result_path)
+                except OSError as exc:
+                    error(f"--out-result {args.out_result_path!r}: can't write the result file there: {exc}")
+                    sys.exit(ExitCode.USAGE)
             # NOTE: to --out-result, which so fails before the run, not after it, unless it could be a file of the run,
             #       which validate_args checks then (#804)
             args.out_result_checked = not self.out_result_may_alias_run_files(args)

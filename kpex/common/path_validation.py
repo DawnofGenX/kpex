@@ -24,6 +24,7 @@
 #
 
 from dataclasses import dataclass, field
+import errno
 import os
 from pathlib import Path
 import tempfile
@@ -123,7 +124,9 @@ def write_destination(path: str | Path) -> Path:
     """
     :return: the file that writing the path replaces: in its directory as the OS finds it, following a symbolic
              link before '..', unlike os.path.abspath, and by its own name, as a replacement replaces a symbolic
-             link rather than its target (#804)
+             link rather than its target (#804). Only once the OS has found or created that directory by the path
+             as given (see create_file_directory): os.path.realpath takes '..' after a component that the OS can't
+             traverse, e.g. a file or a symbolic link to nothing, for a step back (#814)
     """
     path = Path(path).absolute()
     return Path(os.path.realpath(path.parent)) / path.name
@@ -140,6 +143,33 @@ def create_directory(path: str) -> Path:
     """
     os.makedirs(path, exist_ok=True)
     return Path(os.path.realpath(path, strict=True))
+
+
+def create_file_directory(path: str) -> Path:
+    """
+    Creates the directory of a file that a run writes, by the path as given, as the OS takes it: the directories
+    missing at its end, as os.makedirs does, but none that the path leaves again with '..', where POSIX finds no
+    directory, and the run may need a file by that name (#814)
+
+    :return: the file, in its directory as the OS found or created it (see write_destination)
+    :raise OSError: if the path names a directory, e.g. with a separator or '.' at its end, which Path drops, if a
+                    '..' follows a name that the OS finds no directory for, e.g. a file, a symbolic link to nothing
+                    or a missing directory, or if the OS can't create the directory
+    """
+    directory, name = os.path.split(path)
+    if name in ('', os.curdir, os.pardir):
+        raise IsADirectoryError(errno.EISDIR, 'names a directory', path)
+    parts = Path(directory).parts
+    for index, part in enumerate(parts):
+        prefix = os.path.join(*parts[:index + 1])
+        if part == os.pardir and not os.path.isdir(prefix):
+            raise NotADirectoryError(errno.ENOTDIR, f"'{os.pardir}' follows no directory", prefix)
+    directory = directory or os.curdir
+    # NOTE: not for one that exists, as os.makedirs would create a missing name before a '..' at its end, which
+    #       Windows drops with it
+    if not os.path.isdir(directory):
+        os.makedirs(directory, exist_ok=True)
+    return Path(os.path.realpath(directory, strict=True)) / name
 
 
 def _unavailable_root(path: Path) -> Optional[Path]:

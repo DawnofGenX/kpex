@@ -24,7 +24,7 @@
 
 import os
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 import unicodedata
 from unittest.mock import patch
 from uuid import uuid4
@@ -33,7 +33,7 @@ import allure
 import pytest
 
 from kpex.common.path_validation import (
-    create_directory, output_alias_problems, same_file, validate_files, write_destination
+    create_directory, create_file_directory, output_alias_problems, same_file, validate_files, write_destination
 )
 from tests.common.file_system import directory_the_os_creates, file_system_identifies, file_tree
 
@@ -122,6 +122,42 @@ class TestFileValidation:
         else:
             assert create_directory(spelling) == Path(os.path.realpath(tested)) / expected
         assert file_tree(tested) == file_tree(oracle)
+
+    # NOTE: compared with the OS, which writes a file by the spelling once create_file_directory created or found its
+    #       directory, where write_destination then finds it too. The directories that it creates lie on the way to
+    #       the file, none that the spelling leaves again with '..', where POSIX finds no directory, unlike
+    #       os.makedirs, and the run may need a file by that name. Where it fails, the OS can't write the file by the
+    #       spelling either, and nothing is created. A separator or '.' at the end names a directory, which Path
+    #       drops. True and False mark spellings that the OS writes, or not, also on Windows, which drops a name with
+    #       the '..' after it, None those that the OS decides (#814)
+    @pytest.mark.parametrize('spelling, written', [
+        ('run.json', True), ('new/sub/run.json', True), ('dir/../new/run.json', True), ('link/../run.json', True),
+        ('missing/../run.json', None), ('file/../run.json', None), ('dangling/../run.json', None),
+        ('missing/../new/run.json', None), ('dangling/run.json', False), ('link/', False), ('link/.', False),
+        ('dir/..', False), ('', False)])
+    def test_file_directory_is_where_the_os_writes_the_file(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+                                                           spelling: str, written: Optional[bool]):
+        (tmp_path / 'dir' / 'child').mkdir(parents=True)
+        (tmp_path / 'link').symlink_to(Path('dir', 'child'), target_is_directory=True)
+        (tmp_path / 'dangling').symlink_to(Path('dir', 'removed'), target_is_directory=True)
+        (tmp_path / 'file').touch()
+        monkeypatch.chdir(tmp_path)
+        tree = file_tree(tmp_path)
+        try:
+            destination = create_file_directory(spelling)
+        except OSError:
+            assert written is not True
+            assert file_tree(tmp_path) == tree
+            with pytest.raises(OSError):
+                open(spelling, 'x', encoding='utf-8').close()
+            return
+        assert written is not False
+        created = set(file_tree(tmp_path)) - set(tree)
+        assert all(Path(os.path.realpath(tmp_path), directory) in destination.parents for directory in created)
+        assert write_destination(spelling) == destination
+        with open(spelling, 'x', encoding='utf-8') as f:
+            f.write('written')
+        assert destination.read_text(encoding='utf-8') == 'written'
 
     def test_output_on_root_that_is_not_available_is_a_problem(self, tmp_path: Path):
         # NOTE: as a drive that is not available on Windows, which is its own parent: the search for an existing
