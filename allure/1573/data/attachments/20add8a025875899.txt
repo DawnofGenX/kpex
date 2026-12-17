@@ -1,0 +1,70 @@
+SUBPROCESS __kpex__:kpex_cli.py:2796 kpex extract --pdk ihp-sg13g2 --gds 'C:\Users\RUNNER~1\AppData\Local\Temp\tmpry8sadu7\x.gds' --2.5D --netlist-format dspf --out-dir 'C:\Users\RUNNER~1\AppData\Local\Temp\tmpry8sadu7' --mode RC
+ERROR    __kpex__:kpex_cli.py:1099 Cannot fingerprint extraction input: [Errno 2] No such file or directory: 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tmpry8sadu7\\x.gds'
+INFO     __kpex__:kpex_cli.py:1108 GDS input file passed, running in LVS mode
+ERROR    __kpex__:kpex_cli.py:1111 Can't read GDS file (LVS input) at path C:\Users\RUNNER~1\AppData\Local\Temp\tmpry8sadu7\x.gds
+ERROR    __kpex__:kpex_cli.py:1297 Can't locate KLayout executable at klayout_app (see KPEX_KLAYOUT_EXE)
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
+SUBPROCESS __kpex__:kpex_cli.py:2796 kpex extract --pdk ihp-sg13g2 --gds 'C:\Users\RUNNER~1\AppData\Local\Temp\tmpjp6az8ia\x.gds' --2.5D --netlist-format dspf --out-dir 'C:\Users\RUNNER~1\AppData\Local\Temp\tmpjp6az8ia' --mode R
+ERROR    __kpex__:kpex_cli.py:1099 Cannot fingerprint extraction input: [Errno 2] No such file or directory: 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tmpjp6az8ia\\x.gds'
+INFO     __kpex__:kpex_cli.py:1108 GDS input file passed, running in LVS mode
+ERROR    __kpex__:kpex_cli.py:1111 Can't read GDS file (LVS input) at path C:\Users\RUNNER~1\AppData\Local\Temp\tmpjp6az8ia\x.gds
+ERROR    __kpex__:kpex_cli.py:1297 Can't locate KLayout executable at klayout_app (see KPEX_KLAYOUT_EXE)
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
+SUBPROCESS __kpex__:kpex_cli.py:2796 kpex extract --pdk ihp-sg13g2 --gds 'C:\Users\RUNNER~1\AppData\Local\Temp\tmp1vcd2d2a\x.gds' --2.5D --netlist-format dspf --out-dir 'C:\Users\RUNNER~1\AppData\Local\Temp\tmp1vcd2d2a' --mode CC
+ERROR    __kpex__:kpex_cli.py:1099 Cannot fingerprint extraction input: [Errno 2] No such file or directory: 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tmp1vcd2d2a\\x.gds'
+INFO     __kpex__:kpex_cli.py:1108 GDS input file passed, running in LVS mode
+ERROR    __kpex__:kpex_cli.py:1111 Can't read GDS file (LVS input) at path C:\Users\RUNNER~1\AppData\Local\Temp\tmp1vcd2d2a\x.gds
+ERROR    __kpex__:kpex_cli.py:1297 Can't locate KLayout executable at klayout_app (see KPEX_KLAYOUT_EXE)
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
+SUBPROCESS __kpex__:kpex_cli.py:2796 kpex extract --pdk ihp-sg13g2 --gds 'C:\Users\RUNNER~1\AppData\Local\Temp\tmprtcqvr1g\x.gds' --2.5D --netlist-format dspf --out-dir 'C:\Users\RUNNER~1\AppData\Local\Temp\tmprtcqvr1g' --mode C
+ERROR    __kpex__:kpex_cli.py:1099 Cannot fingerprint extraction input: [Errno 2] No such file or directory: 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tmprtcqvr1g\\x.gds'
+INFO     __kpex__:kpex_cli.py:1108 GDS input file passed, running in LVS mode
+ERROR    __kpex__:kpex_cli.py:1111 Can't read GDS file (LVS input) at path C:\Users\RUNNER~1\AppData\Local\Temp\tmprtcqvr1g\x.gds
+ERROR    __kpex__:kpex_cli.py:1297 Can't locate KLayout executable at klayout_app (see KPEX_KLAYOUT_EXE)
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
+SUBPROCESS __kpex__:kpex_cli.py:2796 kpex extract --pdk ihp-sg13g2 --gds 'C:\Users\RUNNER~1\AppData\Local\Temp\tmp38shw7c1\x.gds' --2.5D --netlist-format dspf --out-dir 'C:\Users\RUNNER~1\AppData\Local\Temp\tmp38shw7c1' --mode RC --reduce none
+ERROR    __kpex__:kpex_cli.py:1099 Cannot fingerprint extraction input: [Errno 2] No such file or directory: 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tmp38shw7c1\\x.gds'
+INFO     __kpex__:kpex_cli.py:1108 GDS input file passed, running in LVS mode
+ERROR    __kpex__:kpex_cli.py:1111 Can't read GDS file (LVS input) at path C:\Users\RUNNER~1\AppData\Local\Temp\tmp38shw7c1\x.gds
+ERROR    __kpex__:kpex_cli.py:1297 Can't locate KLayout executable at klayout_app (see KPEX_KLAYOUT_EXE)
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
+SUBPROCESS __kpex__:kpex_cli.py:2796 kpex extract --pdk ihp-sg13g2 --gds 'C:\Users\RUNNER~1\AppData\Local\Temp\tmppl698dsh\x.gds' --2.5D --netlist-format dspf --out-dir 'C:\Users\RUNNER~1\AppData\Local\Temp\tmppl698dsh' --mode RC --reduce floating
+ERROR    __kpex__:kpex_cli.py:1099 Cannot fingerprint extraction input: [Errno 2] No such file or directory: 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tmppl698dsh\\x.gds'
+INFO     __kpex__:kpex_cli.py:1108 GDS input file passed, running in LVS mode
+ERROR    __kpex__:kpex_cli.py:1111 Can't read GDS file (LVS input) at path C:\Users\RUNNER~1\AppData\Local\Temp\tmppl698dsh\x.gds
+ERROR    __kpex__:kpex_cli.py:1297 Can't locate KLayout executable at klayout_app (see KPEX_KLAYOUT_EXE)
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
+SUBPROCESS __kpex__:kpex_cli.py:2796 kpex extract --pdk ihp-sg13g2 --gds 'C:\Users\RUNNER~1\AppData\Local\Temp\tmpxl6ny9zv\x.gds' --2.5D --netlist-format dspf --out-dir 'C:\Users\RUNNER~1\AppData\Local\Temp\tmpxl6ny9zv' --mode RC --reduce ticer
+ERROR    __kpex__:kpex_cli.py:1099 Cannot fingerprint extraction input: [Errno 2] No such file or directory: 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tmpxl6ny9zv\\x.gds'
+INFO     __kpex__:kpex_cli.py:1108 GDS input file passed, running in LVS mode
+ERROR    __kpex__:kpex_cli.py:1111 Can't read GDS file (LVS input) at path C:\Users\RUNNER~1\AppData\Local\Temp\tmpxl6ny9zv\x.gds
+ERROR    __kpex__:kpex_cli.py:1297 Can't locate KLayout executable at klayout_app (see KPEX_KLAYOUT_EXE)
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
+SUBPROCESS __kpex__:kpex_cli.py:2796 kpex extract --pdk ihp-sg13g2 --gds 'C:\Users\RUNNER~1\AppData\Local\Temp\tmpsldogpt3\x.gds' --2.5D --netlist-format dspf --out-dir 'C:\Users\RUNNER~1\AppData\Local\Temp\tmpsldogpt3' --mode R --reduce ticer
+ERROR    __kpex__:kpex_cli.py:1099 Cannot fingerprint extraction input: [Errno 2] No such file or directory: 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tmpsldogpt3\\x.gds'
+INFO     __kpex__:kpex_cli.py:1108 GDS input file passed, running in LVS mode
+ERROR    __kpex__:kpex_cli.py:1111 Can't read GDS file (LVS input) at path C:\Users\RUNNER~1\AppData\Local\Temp\tmpsldogpt3\x.gds
+ERROR    __kpex__:kpex_cli.py:1297 Can't locate KLayout executable at klayout_app (see KPEX_KLAYOUT_EXE)
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
+SUBPROCESS __kpex__:kpex_cli.py:2796 kpex extract --pdk ihp-sg13g2 --gds 'C:\Users\RUNNER~1\AppData\Local\Temp\tmpqf5oei_p\x.gds' --2.5D --netlist-format dspf --out-dir 'C:\Users\RUNNER~1\AppData\Local\Temp\tmpqf5oei_p' --mode RC --unmapped-devices error
+ERROR    __kpex__:kpex_cli.py:1099 Cannot fingerprint extraction input: [Errno 2] No such file or directory: 'C:\\Users\\RUNNER~1\\AppData\\Local\\Temp\\tmpqf5oei_p\\x.gds'
+INFO     __kpex__:kpex_cli.py:1108 GDS input file passed, running in LVS mode
+ERROR    __kpex__:kpex_cli.py:1111 Can't read GDS file (LVS input) at path C:\Users\RUNNER~1\AppData\Local\Temp\tmpqf5oei_p\x.gds
+ERROR    __kpex__:kpex_cli.py:1297 Can't locate KLayout executable at klayout_app (see KPEX_KLAYOUT_EXE)
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
+SUBPROCESS __kpex__:kpex_cli.py:2796 kpex extract --pdk ihp-sg13g2 --gds 'C:\Users\RUNNER~1\AppData\Local\Temp\tmpoaau9t_5\x.gds' --2.5D --netlist-format dspf --out-dir 'C:\Users\RUNNER~1\AppData\Local\Temp\tmpoaau9t_5' --mode RC --unmapped-devices keep
+ERROR    __kpex__:kpex_cli.py:1029 --netlist-format dspf needs a device model mapping of every device, use --unmapped-devices error, not --unmapped-devices keep
+INFO     __kpex__:kpex_cli.py:1108 GDS input file passed, running in LVS mode
+ERROR    __kpex__:kpex_cli.py:1111 Can't read GDS file (LVS input) at path C:\Users\RUNNER~1\AppData\Local\Temp\tmpoaau9t_5\x.gds
+ERROR    __kpex__:kpex_cli.py:1297 Can't locate KLayout executable at klayout_app (see KPEX_KLAYOUT_EXE)
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
