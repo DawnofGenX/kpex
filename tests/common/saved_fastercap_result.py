@@ -92,11 +92,14 @@ def fastercap_console(labels: Sequence[str], rows: Sequence[Sequence[float]]) ->
 
 
 @contextmanager
-def fastercap_process(console: str, report: Optional[str], *, returncode: int = 0) -> Iterator[mock.Mock]:
+def fastercap_process(console: str, report: Optional[str], *, returncode: int = 0,
+                      missing_report: bool = False) -> Iterator[mock.Mock]:
     """Only substitute the child. The runner must capture its actual stream and choose the report path."""
     def launch(arguments: List[str], **kwargs: Any) -> mock.Mock:
         paths = [Path(arg.removeprefix('--report=')) for arg in arguments if arg.startswith('--report=')]
-        if report is None:
+        if missing_report:
+            assert report is None and len(paths) == 1
+        elif report is None:
             assert not paths
         else:
             path, = paths

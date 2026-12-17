@@ -26,6 +26,7 @@
 
 import io
 import json
+import logging
 import os
 from pathlib import Path
 import sys
@@ -375,6 +376,98 @@ def test_layout_collects_only_completed_run(tmp_path: Path, change: str):
     assert not (tmp_path / f'{CELL_NAME}_FasterCap_Result_Matrix_Raw.csv').exists()
 
 
+@pytest.mark.parametrize('state', ['replaced', 'late'])
+def test_layout_report_is_bound_before_success_notification(tmp_path: Path, state: str):
+    from packaging.version import Version
+    from kpex import log
+    from kpex.kpex_cli import KpexCLI
+    from kpex.tool_version_constraints import Tool
+    from tests.common.fastercap_report import numerical_report
+
+    files = write_fastercap_deck(tmp_path / 'deck')
+    deck = files.deck(['A'])
+    report = tmp_path / f'{CELL_NAME}_FasterCap_Report.json'
+    original = json.dumps(numerical_report(['g1_A'], [[2e-9]], deck.list_file)) if state == 'replaced' else None
+    other = json.dumps(numerical_report(['g1_A'], [[7e-9]], deck.list_file))
+
+    class ReplaceOnSuccess(logging.Handler):
+        def emit(self, record: logging.LogRecord):
+            if record.getMessage().startswith('FasterCap succeeded after'):
+                assert (report.read_text(encoding='utf-8') if report.exists() else None) == original
+                report.write_text(other, encoding='utf-8')
+
+    cli = KpexCLI()
+    handler = ReplaceOnSuccess()
+    level = log.get_log_level()
+    log.set_log_level(log.LogLevel.INFO)
+    log.register_additional_handler(handler)
+    try:
+        with mock.patch.object(Tool, 'detect_version', return_value=Version(FASTERCAP_VERSION)), \
+                fastercap_process(fastercap_console(['g1_A'], [[2e-9]]), original, missing_report=state == 'late'), \
+                mock.patch('kpex.common.capacitance_matrix.symmetrized_capacitance_matrix', side_effect=MatrixObserved), \
+                pytest.raises((ArtifactError, FasterCapError), match=report.name):
+            cli.run_fastercap_extraction(fastercap_extraction_args(tmp_path), mock.Mock(), deck, str(files.scene),
+                                         None, mock.Mock())
+    finally:
+        log.deregister_additional_handler(handler)
+        log.set_log_level(level)
+    assert report.read_text(encoding='utf-8') == other
+    assert not list(tmp_path.glob(f'{CELL_NAME}_FasterCap_Result.pb*'))
+    assert not (tmp_path / f'{CELL_NAME}_FasterCap_Result_Matrix_Raw.csv').exists()
+
+
+@pytest.mark.parametrize('source', ['console', 'report'])
+def test_layout_verifies_bytes_used_to_parse_matrix(tmp_path: Path, source: str):
+    from packaging.version import Version
+    from kpex.tool_version_constraints import Tool
+    from tests.common.fastercap_report import numerical_report
+
+    files = write_fastercap_deck(tmp_path / 'deck')
+    deck = files.deck(['A'])
+    log = tmp_path / 'output.log'
+    version = Version(FASTERCAP_VERSION) if source == 'report' else None
+    with mock.patch.object(Tool, 'detect_version', return_value=version):
+        prepared = _prepare(tmp_path, deck, files.scene, sys.executable, log)
+    data = json.dumps(numerical_report(['g1_A'], [[2e-9]], deck.list_file)) if version else None
+    with fastercap_process(fastercap_console(['g1_A'], [[2e-9]]), data):
+        completed = prepared.launch()
+    path = tmp_path / 'report.json' if version else log
+    original = path.read_bytes()
+    changed = original.replace(b'2e-09', b'7e-09')
+    assert changed != original
+
+    # Only the full read for parsing sees a different, valid matrix. The
+    # streaming hashes before and after the read see the original file.
+    real_open = open
+    reads = []
+
+    def open_source(file: Any, *args: Any, **kwargs: Any) -> Any:
+        stream = real_open(file, *args, **kwargs)
+        if str(file) != str(path) or not stream.readable():
+            return stream
+        read = stream.read
+
+        def transient_read(*sizes: int) -> Any:
+            reads.append(path)
+            with real_open(path, 'wb') as writer:
+                writer.write(changed)
+            try:
+                return read(*sizes)
+            finally:
+                with real_open(path, 'wb') as writer:
+                    writer.write(original)
+
+        stream.read = transient_read
+        return stream
+
+    with mock.patch('builtins.open', open_source), mock.patch('io.open', open_source), \
+            pytest.raises(ArtifactError, match='SHA256 mismatch'):
+        completed.collect()
+    assert reads and path.read_bytes() == original
+    native = completed.collect().top_cell_extraction_result.c_result.field_solver_result.native_matrix
+    assert native.rows[0].values[0] == approx(2e-15)
+
+
 class MatrixObserved(Exception):
     """Stops extraction at the existing netlist-processing boundary"""
 
@@ -481,7 +574,7 @@ def test_layout_log_cannot_truncate_solver_itself(tmp_path: Path):
 
 
 @pytest.mark.skipif(os.name != 'posix', reason='POSIX executable script')
-@pytest.mark.parametrize('owner', ['solver', 'invocation', 'target', 'list', 'panel', 'scene'])
+@pytest.mark.parametrize('owner', ['solver', 'invocation', 'target', 'intermediate', 'list', 'panel', 'scene'])
 def test_layout_report_does_not_remove_solver_or_inputs(tmp_path: Path, owner: str):
     from kpex.kpex_cli import KpexCLI
 
@@ -496,6 +589,10 @@ def test_layout_report_does_not_remove_solver_or_inputs(tmp_path: Path, owner: s
     if owner in ('invocation', 'target'):
         invocation = report if owner == 'invocation' else tmp_path / 'alias'
         invocation.symlink_to(program)
+    elif owner == 'intermediate':
+        invocation = tmp_path / 'alias'
+        invocation.symlink_to(report.name)
+        report.symlink_to(program.name)
     elif owner == 'scene':
         scene = scene.rename(report)
     elif owner in ('list', 'panel'):
@@ -509,7 +606,8 @@ def test_layout_report_does_not_remove_solver_or_inputs(tmp_path: Path, owner: s
     with mock.patch.dict(os.environ, {}), pytest.raises((ArtifactError, FasterCapError)):
         cli.run_fastercap_extraction(args, mock.Mock(), files.deck(['A']), str(scene), None, mock.Mock())
     assert report.is_file() and report.read_bytes() == original
-    assert report.is_symlink() == (owner == 'invocation')
+    assert report.is_symlink() == (owner in ('invocation', 'intermediate'))
+    assert invocation.resolve(strict=True) == program
     assert not (tmp_path / f'{CELL_NAME}_FasterCap_Output.txt').exists()
 
 

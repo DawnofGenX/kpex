@@ -63,6 +63,10 @@ class _FasterCapSources:
     def artifacts(self) -> Tuple['ArtifactReference', ...]:
         return (self.log,) if self.report is None else (self.log, self.report)
 
+    @property
+    def matrix_sha256(self) -> str:
+        return (self.report if self.report is not None else self.log).sha256
+
     @contextmanager
     def verified(self, root: Path, arguments: Sequence[str]) -> Iterator[Tuple[Path, Optional[Path], Optional[str]]]:
         # A relocated report still names the original, possibly quoted, input.
@@ -109,7 +113,8 @@ def native_fastercap_matrix(parsed: CapacitanceMatrix, conductor_ids: Collection
 def collect_native_fastercap_matrix(log: Path, conductor_ids: Collection[str], *,
                                     numerical_report: Optional[Path] = None,
                                     expected_input: Optional[str] = None,
-                                    expected_version: Optional[str] = None) -> Matrix:
+                                    expected_version: Optional[str] = None,
+                                    _source_sha256: Optional[str] = None) -> Matrix:
     """
     The matrix of all conductors of a completed run (see native_fastercap_matrix),
     of the numerical report if requested, which a run with a log only can't fall back from
@@ -119,18 +124,19 @@ def collect_native_fastercap_matrix(log: Path, conductor_ids: Collection[str], *
     :param expected_version: the FasterCap version the report must name
     """
     if numerical_report is None:
-        parsed = fastercap_parse_capacitance_matrix(str(log))
+        parsed = fastercap_parse_capacitance_matrix(str(log), _sha256=_source_sha256)
     else:
         from .numerical_report import read_numerical_report
         parsed = read_numerical_report(numerical_report, expected_input=expected_input,
-                                       expected_version=expected_version)
+                                       expected_version=expected_version, _sha256=_source_sha256)
     return native_fastercap_matrix(parsed, conductor_ids)
 
 
 def collect_fastercap_matrix(log: Path, signals: List[str], ground: str, *,
                              numerical_report: Optional[Path] = None,
                              expected_input: Optional[str] = None,
-                             expected_version: Optional[str] = None) -> Tuple[Matrix, Matrix]:
+                             expected_version: Optional[str] = None,
+                             _source_sha256: Optional[str] = None) -> Tuple[Matrix, Matrix]:
     """
     :return: the native matrix of the signals and the finite ground, exactly those,
              and the principal submatrix of the signals with the ground held at zero
@@ -138,7 +144,8 @@ def collect_fastercap_matrix(log: Path, signals: List[str], ground: str, *,
     if not signals or len(set(signals)) != len(signals) or ground in signals or not ground:
         raise FasterCapError('Measured conductors and ground must be distinct nonempty identities')
     native = collect_native_fastercap_matrix(log, {*signals, ground}, numerical_report=numerical_report,
-                                             expected_input=expected_input, expected_version=expected_version)
+                                             expected_input=expected_input, expected_version=expected_version,
+                                             _source_sha256=_source_sha256)
     names = list(native.conductor_ids)
     measured = Matrix(unit=Matrix.FARAD, conductor_ids=signals,
                       conductor_selection=Matrix.GROUNDED_PRINCIPAL_SUBMATRIX,

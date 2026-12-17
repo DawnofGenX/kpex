@@ -30,6 +30,7 @@ from dataclasses import dataclass
 import os
 from pathlib import Path
 import shutil
+import stat
 from typing import Mapping, Optional, Tuple, TYPE_CHECKING
 
 from .fastercap_error import FasterCapError
@@ -97,19 +98,38 @@ class _PreparedLayout:
         verify_artifacts(self.root, [self.scene])
         if self.report is not None and os.path.lexists(self.report):
             raise FasterCapError(f"Numerical report already exists: {self.report}")
-        run = _run_fastercap_command(
-            self.arguments, str(self.log), report_path=str(self.report) if self.report is not None else None,
-            inputs=self.inputs, env={**os.environ, **self.controlled_environment}, cwd=str(self.cwd))
-        report = None
-        if self.report is not None:
-            path = artifact_path(self.root, self.report.relative_to(self.root).as_posix(), required=False)
-            if path.is_file():
-                report = artifact_reference(path, self.root).SerializeToString(deterministic=True)
-        return _CompletedLayout(self, run, report)
+        with _run_fastercap_command(
+                self.arguments, str(self.log), report_path=str(self.report) if self.report is not None else None,
+                inputs=self.inputs, env={**os.environ, **self.controlled_environment}, cwd=str(self.cwd)) as run:
+            report = None
+            if self.report is not None:
+                path = artifact_path(self.root, self.report.relative_to(self.root).as_posix(), required=False)
+                if path.is_file():
+                    report = artifact_reference(path, self.root).SerializeToString(deterministic=True)
+            return _CompletedLayout(self, run, report)
 
     @property
     def controlled_environment(self) -> Mapping[str, str]:
         return {'OMP_NUM_THREADS': str(self.num_threads)}
+
+
+def _invocation_uses_link(invocation: Path, entry: os.stat_result) -> bool:
+    """Follow the selected executable one link at a time, including directory aliases."""
+    if not stat.S_ISLNK(entry.st_mode):
+        return False
+    # Check that the full path still resolves after the version probe before tracing its links.
+    invocation.stat()
+    pending = list(reversed(invocation.absolute().parts))
+    current = Path()
+    while pending:
+        current /= pending.pop()
+        component = current.lstat()
+        if stat.S_ISLNK(component.st_mode):
+            if os.path.samestat(entry, component):
+                return True
+            pending.extend(reversed(current.readlink().parts))
+            current = current.parent
+    return False
 
 
 def _prepare_layout(*, root: Path, cell_name: str, deck: FasterCapDeck, scene_path: str,
@@ -145,7 +165,8 @@ def _prepare_layout(*, root: Path, cell_name: str, deck: FasterCapDeck, scene_pa
             entry = report.lstat()
             protected = [Path(invocation), Path(solver.executable_path), root / scene.path,
                          *(root / item.path for item in deck_files)]
-            if any(os.path.samestat(entry, path.lstat()) for path in protected):
+            if (any(os.path.samestat(entry, path.lstat()) for path in protected)
+                    or _invocation_uses_link(Path(invocation), entry)):
                 raise FasterCapError(f"Numerical report would replace a solver input or executable: {report}")
             report.unlink()
     arguments = fastercap_arguments(
@@ -191,7 +212,8 @@ class _CompletedLayout:
         with sources.verified(root, self.run.arguments) as (console, report, expected_input):
             native = collect_native_fastercap_matrix(console, case.conductor_ids, numerical_report=report,
                                                       expected_input=expected_input,
-                                                      expected_version=inputs.solver.version or None)
+                                                      expected_version=inputs.solver.version or None,
+                                                      _source_sha256=sources.matrix_sha256)
         return fastercap_extraction_result(
             cell_name=case.cell_name, scene=case.scene, inputs=inputs, sources=sources, run=self.run,
             controlled_environment=case.controlled_environment, native_matrix=native)

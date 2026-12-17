@@ -206,7 +206,8 @@ class FasterCapCalibrationBackend:
             with sources.verified(root, checkpoint.execution.arguments) as (console, numerical_report, expected_input):
                 native, measured = collect_fastercap_matrix(
                     console, list(pattern.measurement.conductor_order), pattern.measurement.reference.profile,
-                    numerical_report=numerical_report, expected_input=expected_input, expected_version=version)
+                    numerical_report=numerical_report, expected_input=expected_input, expected_version=version,
+                    _source_sha256=sources.matrix_sha256)
             evaluation = record.evaluations.add(derivation=CAPACITANCE_DERIVATION,
                                                 native_matrix=native, measured_matrix=measured)
             evaluation.source_artifacts.extend(sources.artifacts)
