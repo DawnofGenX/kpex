@@ -78,20 +78,33 @@ def deb822_field_lines(lines: List[str], name: str) -> List[int]:
         if line.startswith("#"):
             continue
         if not line[0].isspace():
-            in_field = line.lower().startswith(name.lower() + ":")
+            field, colon, _ = line.partition(":")
+            in_field = bool(colon) and field.rstrip().lower() == name.lower()
+            if in_field:
+                indices.clear()  # APT uses the last occurrence of a field.
         if in_field:
             indices.append(index)
     return indices
 
 
+def deb822_disabled(value: str) -> bool:
+    # APT skips a leading newline only when a space follows it. A tab alone
+    # keeps the newline in the value passed to StringToBool.
+    # https://github.com/Debian/apt/blob/2.8.2/apt-pkg/tagfile.cc#L564-L568
+    value = value.rstrip().lstrip(" \t").lower()
+    if value.startswith("\n "):
+        value = value[1:].lstrip(" \t")
+    # The numeric conversion (strtol with base 0) skips all leading whitespace.
+    # https://github.com/Debian/apt/blob/2.8.2/apt-pkg/contrib/strutl.cc#L792-L808
+    return (value in ("no", "false", "off", "disable", "without")
+            or re.fullmatch(r"[+-]?(?:0[xb])?0+", value.lstrip()) is not None)
+
+
 def rewrite_deb822_stanza(block: str, rewrite_uri: Callable[[str], str]) -> str:
     lines = block.splitlines(keepends=True)
     enabled = deb822_field_lines(lines, "Enabled")
-    if enabled:
-        value = "".join(lines[i] for i in enabled).partition(":")[2].strip().lower()
-        # APT's StringToBool accepts several spellings of false.
-        if value in ("no", "false", "off", "disable", "without") or re.fullmatch(r"[+-]?0+", value):
-            return block
+    if enabled and deb822_disabled("".join(lines[i] for i in enabled).partition(":")[2]):
+        return block
 
     removed = False
     retained = False
@@ -109,7 +122,7 @@ def rewrite_deb822_stanza(block: str, rewrite_uri: Callable[[str], str]) -> str:
     for index in deb822_field_lines(lines, "URIs"):
         line = lines[index]
         continuation = line[0].isspace()
-        start = 0 if continuation else len("URIs:")
+        start = 0 if continuation else line.index(":") + 1
         values = re.sub(r"([ \t]*)(\S+)", rewrite_token, line[start:])
         lines[index] = "" if continuation and not values.strip() else line[:start] + values
 

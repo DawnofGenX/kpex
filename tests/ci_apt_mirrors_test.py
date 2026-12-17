@@ -32,6 +32,7 @@ import shutil
 import socket
 import subprocess
 import threading
+from typing import Dict
 
 import pytest
 
@@ -308,14 +309,46 @@ def test_network_settings_sort_after_runner_defaults(apt_dir: Path):
     assert runner_config.read_text(encoding="utf-8") == 'Acquire::Retries "99";\n'
 
 
-def test_native_apt_accepts_generated_sources_and_effective_limits(apt_dir: Path):
+@pytest.fixture
+def apt_env(apt_dir: Path) -> Dict[str, str]:
     # Exercise Ubuntu's own parsers without downloads or changes to system APT.
-    import os
-    import shutil
-    import subprocess
-
     if not shutil.which("apt-get") or not shutil.which("apt-config"):
         pytest.skip("APT is available on Linux runners")
+    bootstrap = apt_dir / "bootstrap.conf"
+    bootstrap.write_text(f'Dir::Etc "{apt_dir}";\nDir::State::lists "{apt_dir}/lists";\n'
+                         f'Dir::Cache "{apt_dir}/cache";\n', encoding="utf-8")
+    return {**os.environ, "APT_CONFIG": str(bootstrap)}
+
+
+def _update_uris(apt_env: Dict[str, str]) -> str:
+    result = subprocess.run(["apt-get", "--print-uris", "update"], env=apt_env,
+                            capture_output=True, text=True, encoding="utf-8", timeout=20)
+    assert result.returncode == 0, result.stderr
+    return result.stdout
+
+
+@pytest.mark.parametrize("enabled", ["\n no", "\n\tno", "\n\t0", " 0x0", " 0b0", " 0x1",
+                                     " no\nEnabled : yes", " yes\nEnabled : no"])
+def test_mixed_stanza_enablement_matches_apt(apt_dir: Path, apt_env: Dict[str, str], enabled: str):
+    # The only archive shares a stanza with the feed. A wrong decision either
+    # drops an active archive or claims that a disabled one provides fallback.
+    source = apt_dir / "sources.list.d/ubuntu.sources"
+    archive = "https://archive.ubuntu.com/ubuntu/"
+    contents = (f"Types: deb\nURIs: {archive} {RUNNER_FEED}\nSuites: noble\n"
+                f"Components: main\nEnabled:{enabled}\n")
+    source.write_text(contents, encoding="utf-8")
+    if archive in _update_uris(apt_env):
+        configure_apt(apt_dir)
+        requests = _update_uris(apt_env)
+        assert MIRROR_URI in requests
+        assert RUNNER_FEED not in requests
+    else:
+        with pytest.raises(ValueError, match="No active Ubuntu archive"):
+            configure_apt(apt_dir)
+        assert source.read_text(encoding="utf-8") == contents
+
+
+def test_native_apt_accepts_generated_sources_and_effective_limits(apt_dir: Path, apt_env: Dict[str, str]):
     source = apt_dir / "sources.list.d/ubuntu.sources"
     source.write_text("Types: deb\nURIs: http://us-west-2.ec2.archive.ubuntu.com/ubuntu/\n"
                       "Suites: noble noble-security\nComponents: main\nArchitectures: amd64\n"
@@ -337,23 +370,17 @@ def test_native_apt_accepts_generated_sources_and_effective_limits(apt_dir: Path
     configure_apt(apt_dir)
     source.write_text(source.read_text(encoding="utf-8").replace(MIRROR_URI, f"mirror+file:{apt_dir}/apt-mirrors.txt"),
                       encoding="utf-8")
-    bootstrap = apt_dir / "bootstrap.conf"
-    bootstrap.write_text(f'Dir::Etc "{apt_dir}";\nDir::State::lists "{apt_dir}/lists";\n'
-                         f'Dir::Cache "{apt_dir}/cache";\n', encoding="utf-8")
-    env = {**os.environ, "APT_CONFIG": str(bootstrap)}
-    configuration = subprocess.run(["apt-config", "dump"], env=env, capture_output=True, text=True, encoding="utf-8")
+    configuration = subprocess.run(["apt-config", "dump"], env=apt_env, capture_output=True, text=True, encoding="utf-8")
     assert configuration.returncode == 0, configuration.stderr
     for expected in ['Acquire::Retries "0";', 'Acquire::http::Timeout "20";',
                      'Acquire::https::Timeout "20";', 'APT::Update::Error-Mode "any";']:
         assert expected in configuration.stdout
-    result = subprocess.run(["apt-get", "--print-uris", "update"], env=env,
-                            capture_output=True, text=True, encoding="utf-8", timeout=20)
-    assert result.returncode == 0, result.stderr
-    assert "mirror+file:" in result.stdout
-    assert "noble/InRelease" in result.stdout
-    assert "noble-security/InRelease" in result.stdout
-    assert ELMER_PPA + "dists/noble/InRelease" in result.stdout
-    assert "packages.microsoft.com" not in result.stdout
+    requests = _update_uris(apt_env)
+    assert "mirror+file:" in requests
+    assert "noble/InRelease" in requests
+    assert "noble-security/InRelease" in requests
+    assert ELMER_PPA + "dists/noble/InRelease" in requests
+    assert "packages.microsoft.com" not in requests
 
 
 class _QuietHandler(SimpleHTTPRequestHandler):
