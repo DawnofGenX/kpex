@@ -27,7 +27,7 @@
 from dataclasses import replace
 from fractions import Fraction
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 from ..common.artifacts import artifact_path, read_message, sha256_file, validate_output_directory
 from .fit_report import sensitivity_sample, write_fit_report
@@ -141,14 +141,14 @@ def _observations(report: CalibrationFringeFitReport, evaluation: QualificationE
 
 
 def _record(result: CalibrationFringeFitResult, fit: FringeFit, observations: Sequence[FringeObservation],
-            couplings_ba: Dict[str, float], geometries: Dict[FringeGeometry, CalibrationFringeCrossSection], model: FringeModel):
+            couplings_ba: Dict[str, float], geometries: Dict[FringeGeometry, CalibrationFringeCrossSection]):
     result.edge_to_receiver_coefficient_f_per_um = fit.edge_to_receiver_coefficient_f_per_um
     result.receiver_to_edge_coefficient_f_per_um = fit.receiver_to_edge_coefficient_f_per_um
     result.condition_number = fit.condition_number
     result.diagnostics.extend(fit.diagnostics)
     roles = {section.geometry: section.role for section in fit.sections}
     for section in fit.sections:
-        slope = predicted_slope(fit, section, model)
+        slope = predicted_slope(fit, section)
         result.cross_sections.add(
             geometry=geometries[section.geometry], role=section.role,
             distributed_coupling_f_per_um=section.distributed_coupling_f_per_um,
@@ -189,9 +189,14 @@ def fit_qualified_fringe(study_path: Path, qualification_path: Path, output_dir:
 
 
 def build_fringe_fit(evaluation: QualificationEvaluation, digest: str, budget_f: float,
-                     offsets: Sequence[Fraction], *, overlap_input: Optional[VerifiedOverlapInput] = None
+                     offsets: Sequence[Fraction], *, overlap_input: Optional[VerifiedOverlapInput] = None,
+                     verify_fit: Optional[Callable[[FringeFit], FringeFit]] = None
                      ) -> CalibrationFringeFitReport:
-    """Compute a report from verified evidence without writing any files."""
+    """Compute the reference and refinement fits from verified evidence.
+
+    Replay can check each solution while its length observations and
+    parameter responses are available, before recording the predictions.
+    """
     require_available_coordinates(offsets,
         (micrometers(case.pattern.dimensions_grid.lateral_offset, case.units)
          for case in evaluation.report.cases), 'offsets')
@@ -211,16 +216,20 @@ def build_fringe_fit(evaluation: QualificationEvaluation, digest: str, budget_f:
     except CalibrationError as exc:
         report.fit.diagnostics.append(str(exc))
     else:
-        _record(report.fit, fit, observations, couplings_ba, geometries, model)
+        if verify_fit is not None:
+            fit = verify_fit(fit)
+        _record(report.fit, fit, observations, couplings_ba, geometries)
         reference_errors = {item.case_id: item.residual_f for item in report.fit.validation_samples}
 
         def refit(couplings: Dict[str, float], level: CalibrationFringeSensitivityLevel):
             alternate = [replace(item, coupling_f=couplings[item.case_id]) for item in observations]
             fit = fit_fringe_series(alternate, float_offsets, model, budget_f)
+            if verify_fit is not None and not fit.diagnostics:
+                fit = verify_fit(fit)
             if fit.diagnostics:
                 raise CalibrationError('; '.join(fit.diagnostics))
             result = CalibrationFringeFitResult()
-            _record(result, fit, alternate, couplings_ba, geometries, model)
+            _record(result, fit, alternate, couplings_ba, geometries)
             level.edge_to_receiver_coefficient_f_per_um = fit.edge_to_receiver_coefficient_f_per_um
             level.receiver_to_edge_coefficient_f_per_um = fit.receiver_to_edge_coefficient_f_per_um
             level.max_abs_training_residual_f = max(abs(item.residual_f) for item in result.training_samples)

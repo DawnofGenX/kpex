@@ -24,7 +24,7 @@
 
 """Fit edge-to-receiver and receiver-to-edge fringe coefficients after separating finite-length effects."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
 from typing import Dict, List, Sequence, Tuple
 
@@ -35,6 +35,8 @@ from .length_fit import LengthFitPolicy, LengthObservation, fit_length_series
 from .validation import CalibrationError
 from ..rcx25.c.capacitance_integrals import fringe_alpha, fringe_capacitance, fringe_normalization
 from kpex_protobuf.kpex.calibration.patterns_pb2 import TRAINING, VALIDATION
+
+MAX_FRINGE_CONDITION_NUMBER: float = 1e8
 
 
 @dataclass(frozen=True, order=True)
@@ -105,6 +107,7 @@ class FringeSectionFit:
     edge_to_receiver_weight: float
     receiver_to_edge_weight: float
     overlap_width_um: float
+    observations: Tuple[FringeObservation, ...]
 
 
 @dataclass(frozen=True)
@@ -115,15 +118,18 @@ class FringeFit:
     sections: Tuple[FringeSectionFit, ...]
     predictions_f: Dict[str, float]
     diagnostics: Tuple[str, ...]
+    model: FringeModel
+    parameter_response_f_per_um: Tuple[float, float]
 
 
-def predicted_slope(fit: FringeFit, section: FringeSectionFit, model: FringeModel) -> float:
+def predicted_slope(fit: FringeFit, section: FringeSectionFit) -> float:
     return (fit.edge_to_receiver_coefficient_f_per_um * section.edge_to_receiver_weight
             + fit.receiver_to_edge_coefficient_f_per_um * section.receiver_to_edge_weight
-            + model.overlap_f_per_um2 * section.overlap_width_um)
+            + fit.model.overlap_f_per_um2 * section.overlap_width_um)
 
 
-def _coefficients(training: Sequence[FringeSectionFit], model: FringeModel) -> Tuple[float, float, float, Tuple[str, ...]]:
+def _coefficients(training: Sequence[FringeSectionFit], model: FringeModel
+                  ) -> Tuple[float, float, float, Tuple[float, float]]:
     length_scale = max(item.weighting_length_um for item in training)
     weights = np.array([item.weighting_length_um / length_scale for item in training])
     if np.any(weights == 0):
@@ -137,7 +143,7 @@ def _coefficients(training: Sequence[FringeSectionFit], model: FringeModel) -> T
         raise CalibrationError('Both edge-to-receiver and receiver-to-edge fringe coefficients must be identifiable after subtracting overlap')
     solution, _, rank, singular = np.linalg.lstsq(design / norms, target / scale, rcond=None)
     condition = float(singular[0] / singular[-1]) if singular[-1] > 0 else math.inf
-    if rank != 2 or not math.isfinite(condition) or condition > 1e8:
+    if rank != 2 or not math.isfinite(condition) or condition > MAX_FRINGE_CONDITION_NUMBER:
         raise CalibrationError(f'Edge-to-receiver and receiver-to-edge fringe coefficients are not identifiable (condition {condition:g})')
     coefficients = solution * scale / norms
     if not np.isfinite(coefficients).all():
@@ -146,13 +152,7 @@ def _coefficients(training: Sequence[FringeSectionFit], model: FringeModel) -> T
     # Testing the two columns separately misses nearly cancelling directions.
     bounds = np.array([item.slope_response_f_per_um for item in training]) * weights
     response = parameter_response(design, bounds)
-    diagnostics = tuple(
-        f'{name} fringe coefficient is unresolved at the declared fit budget: '
-        f'parameter response {change:.6g} F/um reaches its magnitude {abs(value):.6g} F/um'
-        for name, value, change in zip(('Edge-to-receiver', 'Receiver-to-edge'), coefficients, response)
-        if change >= abs(value)
-    )
-    return float(coefficients[0]), float(coefficients[1]), condition, diagnostics
+    return float(coefficients[0]), float(coefficients[1]), condition, (float(response[0]), float(response[1]))
 
 
 def fit_fringe_series(observations: Sequence[FringeObservation], validation_offsets_um: Sequence[float],
@@ -200,15 +200,36 @@ def fit_fringe_series(observations: Sequence[FringeObservation], validation_offs
             fit.distributed_coupling_f_per_um, fit.end_correction_f,
             fit.condition_number, max(item.length_um for item in members),
             max(item.length_um for item in members if item.role == TRAINING),
-            fit.slope_response_f_per_um, *model.basis(geometry),
+            fit.slope_response_f_per_um, *model.basis(geometry), tuple(members),
         ))
+    result = fit_fringe_sections(sections, model, budget_f)
+    return replace(result, diagnostics=tuple(diagnostics) + result.diagnostics)
+
+
+def fit_fringe_sections(sections: Sequence[FringeSectionFit], model: FringeModel, budget_f: float) -> FringeFit:
+    """Solve the joint system using the independently fitted length series."""
     training = [item for item in sections if item.role == TRAINING]
     try:
         with np.errstate(over='raise', divide='raise', invalid='raise'):
-            edge_to_receiver, receiver_to_edge, condition, sensitivity_diagnostics = _coefficients(training, model)
+            forward, reverse, condition, response = _coefficients(training, model)
     except (ArithmeticError, np.linalg.LinAlgError, ValueError) as exc:
         raise CalibrationError(f'Fringe fit exceeds the stable numeric range: {exc}') from exc
-    diagnostics.extend(sensitivity_diagnostics)
+    result = FringeFit(forward, reverse, condition, tuple(sections), {}, (), model, response)
+    return evaluate_fringe_fit(result, budget_f)
+
+
+def evaluate_fringe_fit(result: FringeFit, budget_f: float) -> FringeFit:
+    """Apply the same signal and residual checks to solved and recorded coefficients."""
+    edge_to_receiver = result.edge_to_receiver_coefficient_f_per_um
+    receiver_to_edge = result.receiver_to_edge_coefficient_f_per_um
+    training = [item for item in result.sections if item.role == TRAINING]
+    diagnostics = [
+        f'{name} fringe coefficient is unresolved at the declared fit budget: '
+        f'parameter response {change:.6g} F/um reaches its magnitude {abs(value):.6g} F/um'
+        for name, value, change in zip(('Edge-to-receiver', 'Receiver-to-edge'),
+                                       (edge_to_receiver, receiver_to_edge), result.parameter_response_f_per_um)
+        if change >= abs(value)
+    ]
     if min(edge_to_receiver, receiver_to_edge) <= 0:
         diagnostics.append('Both edge-to-receiver and receiver-to-edge fringe coefficients must be positive')
     # A finite numerical rank alone does not establish signal resolution.
@@ -217,15 +238,14 @@ def fit_fringe_series(observations: Sequence[FringeObservation], validation_offs
         if max(abs(coefficient) * getattr(item, attribute) * item.weighting_length_um for item in training) <= budget_f:
             diagnostics.append(f'{name} fringe contribution is unresolved at the declared fit budget')
     predictions: Dict[str, float] = {}
-    result = FringeFit(edge_to_receiver, receiver_to_edge, condition, tuple(sections), predictions, ())
-    for section in sections:
-        slope = predicted_slope(result, section, model)
+    for section in result.sections:
+        slope = predicted_slope(result, section)
         error = (slope - section.distributed_coupling_f_per_um) * section.evaluation_length_um
         if not math.isfinite(error):
             raise CalibrationError('Fringe cross-section residual exceeds the finite fitting range')
         if abs(error) > budget_f:
             diagnostics.append(f'Cross section {section.geometry} distributed-coupling error exceeds the declared budget')
-        for item in grouped[section.geometry]:
+        for item in section.observations:
             prediction = slope * item.length_um + section.end_correction_f
             if not math.isfinite(prediction):
                 raise CalibrationError('Fringe prediction is outside the finite range')
@@ -234,4 +254,4 @@ def fit_fringe_series(observations: Sequence[FringeObservation], validation_offs
             predictions[item.case_id] = prediction
             if abs(prediction - item.coupling_f) > budget_f:
                 diagnostics.append(f"Case '{item.case_id}' residual exceeds the declared budget")
-    return FringeFit(edge_to_receiver, receiver_to_edge, condition, tuple(sections), predictions, tuple(diagnostics))
+    return replace(result, predictions_f=predictions, diagnostics=tuple(diagnostics))
