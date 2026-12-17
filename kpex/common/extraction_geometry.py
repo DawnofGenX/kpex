@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
-from typing import Dict, Final, Iterable, Set, Tuple, TYPE_CHECKING
+from typing import Final, Iterable, Set, Tuple, TYPE_CHECKING
 
 from .artifacts import ArtifactError, ProtobufEncoding, is_sha256_digest, read_message, write_message_artifact
 from .connectivity_snapshot import snapshot_top_circuit
@@ -129,7 +129,7 @@ def validate_extraction_geometry(geometry: ExtractionGeometry,
 
     top_circuit = snapshot_top_circuit(snapshot)
     net_ids = {net.id for net in top_circuit.nets}
-    terminal_counts = _terminal_counts_by_device(snapshot)
+    terminal_nets_by_device = {device.id: device.terminal_net_ids for device in top_circuit.devices}
 
     layer_ids: Set[int] = set()
     layer_names: Set[str] = set()
@@ -158,11 +158,14 @@ def validate_extraction_geometry(geometry: ExtractionGeometry,
     terminal_layers: Set[Tuple[int, int, int]] = set()
     for region in geometry.terminal_regions:
         what = f'the region of terminal {region.terminal_index} of device {region.device_id}'
-        terminal_count = terminal_counts.get(region.device_id)
-        if terminal_count is None:
+        terminal_nets = terminal_nets_by_device.get(region.device_id)
+        if terminal_nets is None:
             raise ValueError(f'{what} refers to a device that the top circuit of the snapshot lacks')
-        if region.terminal_index >= terminal_count:
-            raise ValueError(f'{what} refers to a terminal its device lacks, which has {terminal_count} terminals')
+        if region.terminal_index >= len(terminal_nets):
+            raise ValueError(f'{what} refers to a terminal its device lacks, which has {len(terminal_nets)} terminals')
+        if terminal_nets[region.terminal_index] == 0:
+            raise ValueError(f'terminal {region.terminal_index} of device {region.device_id} is unconnected '
+                             f'and cannot have a region')
         if region.layer_id not in layer_ids:
             raise ValueError(f'{what} refers to layer {region.layer_id}, which the geometry lacks')
         key = (region.device_id, region.terminal_index, region.layer_id)
@@ -170,16 +173,6 @@ def validate_extraction_geometry(geometry: ExtractionGeometry,
             raise ValueError(f'{what} on layer {region.layer_id} is there more than once')
         terminal_layers.add(key)
         _check_polygons(region.polygons, f'{what} on layer {region.layer_id}')
-
-
-def _terminal_counts_by_device(snapshot: ConnectivitySnapshot) -> Dict[int, int]:
-    """
-    :return: the number of terminals of each device of the top circuit, by device ID
-    """
-    terminal_counts_by_class = {device_class.id: len(device_class.terminal_names)
-                                for device_class in snapshot.device_classes}
-    top_circuit = snapshot_top_circuit(snapshot)
-    return {device.id: terminal_counts_by_class[device.device_class_id] for device in top_circuit.devices}
 
 
 def _check_polygons(polygons: Iterable[Polygon2D], what: str):
