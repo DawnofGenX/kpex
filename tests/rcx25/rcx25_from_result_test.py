@@ -786,6 +786,105 @@ def test_options_that_extract_are_a_usage_error(tmp_path: Path, arguments: Seque
     assert not (tmp_path / name).exists()
 
 
+@pytest.mark.parametrize('name,format_name,expected', [
+    ('kpex_plain.log', 'spice', ExitCode.USAGE), ('kpex.log', 'spice', ExitCode.USAGE),
+    ('unnamed_LVS_layers.gds.gz', 'spice', ExitCode.DIAGNOSTIC_ERRORS),
+    ('nonempty_LVS_layers.gds.gz', 'spice', ExitCode.DIAGNOSTIC_ERRORS),
+    ('k25d_pex_report.rdb.gz', 'spice', ExitCode.DIAGNOSTIC_ERRORS),
+    ('k25d_pex_netlist.csv', 'spice', ExitCode.DIAGNOSTIC_ERRORS),
+    ('k25d_pex_netlist.dspf', 'dspf', ExitCode.DIAGNOSTIC_ERRORS),
+    ('k25d_pex_netlist.inc', 'vacask', ExitCode.DIAGNOSTIC_ERRORS),
+    ('k25d_pex_netlist.options.inc', 'vacask', ExitCode.DIAGNOSTIC_ERRORS),
+    # Reduction uses a different writer even for SPICE, and changes the base name for conversions.
+    ('k25d_pex_netlist_reduced.spice', 'spice', ExitCode.DIAGNOSTIC_ERRORS),
+    ('k25d_pex_netlist_reduced.dspf', 'dspf', ExitCode.DIAGNOSTIC_ERRORS),
+    ('k25d_pex_netlist_reduced.inc', 'vacask', ExitCode.DIAGNOSTIC_ERRORS),
+    ('k25d_pex_netlist_reduced.options.inc', 'vacask', ExitCode.DIAGNOSTIC_ERRORS),
+    ('external.spice', 'spice', ExitCode.DIAGNOSTIC_ERRORS),
+    ('external.dspf', 'dspf', ExitCode.DIAGNOSTIC_ERRORS),
+    ('external.inc', 'vacask', ExitCode.DIAGNOSTIC_ERRORS),
+    ('external.options.inc', 'vacask', ExitCode.DIAGNOSTIC_ERRORS),
+    # These writers already replace their destinations and can safely break a hard link.
+    ('k25d_pex_netlist.spice', 'spice', 0), ('l2n_extracted.oas', 'spice', 0),
+    ('l2n_internal.oas', 'spice', 0), (RESULT_FILE_NAME, 'spice', 0), ('run.json', 'spice', 0),
+])
+def test_linked_extraction_output_preserves_previous_result(tmp_path: Path, name: str, format_name: str,
+                                                           expected: int):
+    # The first result is unrelated to the second run, so checking only the command-line inputs misses it.
+    first = extract(tmp_path / 'first', NFET, '--mode', 'CC')
+    assert first.code == 0, first.output
+    saved = first.result_path.read_bytes()
+    result = read_pex_result(first.result_path)
+    output = tmp_path / 'second'
+    directory = output / 'nfet_li1__nfet_li1'
+    directory.mkdir(parents=True)
+    options = ['--mode', 'RC', '--reduce', 'floating'] if '_reduced' in name else ['--mode', 'CC']
+    options.extend(['--netlist-format', format_name])
+    if name.startswith('external.'):
+        path = output / name
+        options.extend(['--out-netlist', str(output / name.replace('.options.inc', '.inc'))])
+    elif name == 'run.json':
+        path = output / name
+        options.extend(['--out-result', str(path)])
+    elif name.endswith('.log'):
+        path = output / name
+    elif name == RESULT_FILE_NAME:
+        path = directory / name
+    else:
+        path = directory / f'nfet_li1_{name}'
+    path.hardlink_to(first.result_path)
+
+    run = extract(output, NFET, *options)
+    assert first.result_path.read_bytes() == saved
+    assert read_pex_result(first.result_path) == result
+    assert run.code == expected, run.output
+    if expected:
+        assert str(path) in ' '.join(run.output.split()), run.output
+        assert not run.written() and not any(f.kind == FileKind.PEX_RESULT for f in run.cli.run_result.files)
+    else:
+        assert path.is_file() and not path.samefile(first.result_path)
+        assert_same_netlists(first, run)
+
+
+@pytest.mark.parametrize('format_name', ['spice', 'dspf', 'vacask'])
+def test_regular_extraction_outputs_allow_rerun(tmp_path: Path, format_name: str):
+    options = ('--mode', 'CC', '--netlist-format', format_name, '--out-netlist', str(tmp_path / 'external.inc'))
+    first = extract(tmp_path, NFET, *options)
+    assert first.code == 0, first.output
+    directory = first.result_path.parent
+    for name in ('kpex_plain.log', 'kpex.log'):
+        (tmp_path / name).write_text('previous log', encoding='utf-8')
+    for name in ('report.rdb.gz', 'netlist.csv'):
+        (directory / f'nfet_li1_k25d_pex_{name}').write_bytes(b'previous output')
+    again = extract(tmp_path, NFET, *options)
+    assert again.code == 0, again.output
+    read_pex_result(again.result_path)
+    for name in ('report.rdb.gz', 'netlist.csv'):
+        assert (directory / f'nfet_li1_k25d_pex_{name}').read_bytes() not in (b'', b'previous output')
+
+
+def test_netlist_rewrite_skips_linked_report_but_protects_csv(tmp_path: Path):
+    first = extract(tmp_path / 'first', NFET, '--mode', 'CC')
+    assert first.code == 0, first.output
+    saved = first.result_path.read_bytes()
+    output = tmp_path / 'again'
+    directory = output / 'nfet_li1__nfet_li1'
+    directory.mkdir(parents=True)
+    (directory / 'nfet_li1_k25d_pex_report.rdb.gz').hardlink_to(first.result_path)
+    rewritten = extract_again(output, NFET, first.result_path, '--mode', 'CC')
+    assert_same_netlists(first, rewritten)
+    assert first.result_path.read_bytes() == saved
+
+    csv = directory / 'nfet_li1_k25d_pex_netlist.csv'
+    csv.unlink()
+    csv.hardlink_to(first.result_path)
+    refused = extract_again(output, NFET, first.result_path, '--mode', 'CC')
+    assert first.result_path.read_bytes() == saved
+    read_pex_result(first.result_path)
+    assert refused.code == ExitCode.DIAGNOSTIC_ERRORS, refused.output
+    assert str(csv) in ' '.join(refused.output.split()), refused.output
+
+
 # NOTE: the inputs on the command line are checked before the first write, to --out-result, before the result is read.
 #       A copy of the LVS database, which the replay would overwrite otherwise
 @pytest.mark.parametrize('option', ['--out-result', '--out-netlist', '--out_spice'])

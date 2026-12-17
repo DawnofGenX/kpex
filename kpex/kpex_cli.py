@@ -1469,8 +1469,10 @@ class KpexCLI:
                         if any(Path(stem + encoding.suffix).exists() for stem in stems for encoding in ProtobufEncoding):
                             problems.append(f"Preparing here could replace the LVS database {database} of an "
                                             "earlier result, choose a different --out-dir")
-            if replay_path is not None or (pex_input and not args.prepare_only):
+            if args.run_2_5D and not args.prepare_only:
                 problems.extend(KpexCLI.unsafe_preparation_files(KpexCLI.in_place_2_5d_outputs(args)))
+                # --out-netlist copies even SPICE in place. Include the VACASK options file.
+                problems.extend(KpexCLI.unsafe_preparation_files(path for item, path in outputs if (item, path) not in pex_input))
             if replay_path is not None:
                 # Protect both result encodings and every output against the supplied files.
                 problems.extend(output_alias_problems(protected, inputs))
@@ -2310,6 +2312,15 @@ class KpexCLI:
         if args.saved_result is None:
             yield Path(cls.kpex_2_5d_output_path(args, 'report.rdb.gz'))
         yield Path(cls.kpex_2_5d_output_path(args, 'netlist.csv'))
+        netlist = cls.kpex_2_5d_output_path(args, 'netlist.spice')
+        if args.reduce_mode != ReductionMode.NONE:
+            netlist = reduced_netlist_path(netlist)
+            yield Path(netlist)
+        if args.netlist_format != NetlistFormat.SPICE:
+            converted = Path(netlist).with_suffix(args.netlist_format.file_extension)
+            yield converted
+            if args.netlist_format == NetlistFormat.VACASK:
+                yield Path(vacask_output_paths(converted)[1])
 
     @classmethod
     def other_run_files(cls, args: argparse.Namespace, needs_lvs: bool) -> Iterator[Path]:
@@ -2338,16 +2349,8 @@ class KpexCLI:
             yield from cls.extraction_layout_paths(args)
         if args.run_2_5D:
             yield from cls.in_place_2_5d_outputs(args)
-            netlist = cls.kpex_2_5d_output_path(args, 'netlist.spice')
-            yield Path(netlist)
-            if args.reduce_mode != ReductionMode.NONE:
-                netlist = reduced_netlist_path(netlist)
-                yield Path(netlist)
-            if args.netlist_format != NetlistFormat.SPICE:
-                converted = Path(netlist).with_suffix(args.netlist_format.file_extension)
-                yield converted
-                if args.netlist_format == NetlistFormat.VACASK:
-                    yield Path(vacask_output_paths(converted)[1])
+            # KLayout replaces this file. Reduction and conversion write their files in place.
+            yield Path(cls.kpex_2_5d_output_path(args, 'netlist.spice'))
 
     @staticmethod
     def solver_output_entry(path: Path) -> Optional[os.stat_result]:
@@ -3197,8 +3200,7 @@ class KpexCLI:
                 log_files = [(f'log {log}', log) for log in logs]
                 problems.extend(output_alias_problems(log_files, self.input_files(args) + pex_input))
                 problems.extend(output_alias_problems(self.required_directories(pex_input), log_files))
-                # The destination of a linked log may be an earlier input or result of the same cell.
-                problems.extend(self.unsafe_preparation_files(logs))
+            problems.extend(self.unsafe_preparation_files(logs))
             if problems:
                 for problem in problems:
                     error(problem)
@@ -3406,6 +3408,10 @@ class KpexCLI:
         def dump_layers(cell: str,
                         layers: List[KLayoutExtractedLayerInfo],
                         layout_dump_path: str):
+            # Only the compressed dumps actually requested by this layout use the gzip writer.
+            problem = next(self.unsafe_preparation_files([Path(layout_dump_path)]), None)
+            if problem:
+                raise ArtifactError(problem)
             layout = kdb.Layout()
             layout.dbu = lvsdb.internal_layout().dbu
 
