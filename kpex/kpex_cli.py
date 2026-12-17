@@ -1023,6 +1023,18 @@ class KpexCLI:
                 check_file_spelling(args.out_pex_input_path)
                 path = Path(args.out_pex_input_path)
                 ProtobufEncoding.of_path(path)
+                # The writer can create missing directories, but cannot traverse a file or a
+                # dangling link. Check before resolving aliases or retiring a previous result.
+                for parent in path.parents:
+                    try:
+                        entry = parent.stat()
+                    except FileNotFoundError:
+                        if parent.is_symlink():
+                            raise
+                        continue
+                    if not stat.S_ISDIR(entry.st_mode):
+                        parser.error(f"--out-pex-input {path}: {parent} is not a directory")
+                    break
                 if path.is_symlink() or path.exists():
                     parser.error(f"--out-pex-input {path} already exists, choose a new file")
                 logs = [(f'log {name}', Path(args.output_dir_base_path) / name) for name in CLI_LOG_NAMES]
@@ -1444,6 +1456,17 @@ class KpexCLI:
             default = (f'the result file {metadata} of the run', metadata)
             inputs = KpexCLI.input_files(args)
             protected = result_files + [(f'the file {path}', path) for path in KpexCLI.other_run_files(args, needs_lvs)]
+            previous_database = None
+            if getattr(args, 'prepare_only', False):
+                # An earlier result names the exact database bytes. An external --lvsdb skips LVS
+                # but can share the run directory, so metadata must still preserve that database.
+                database = Path(KpexCLI.run_lvs_database_path(args))
+                stems = (KpexCLI.kpex_2_5d_result_stem(args), KpexCLI.fastercap_result_stem(args))
+                if database.exists() and any(Path(stem + encoding.suffix).exists()
+                                             for stem in stems for encoding in ProtobufEncoding):
+                    previous_database = database
+                    if not needs_lvs:
+                        protected.append((f'the LVS database {database} of an earlier result', database))
             outputs = KpexCLI.other_output_files(args)
             directories = KpexCLI.required_directories(protected + outputs)
             if args.run_fastercap or args.run_fastcap:
@@ -1475,18 +1498,15 @@ class KpexCLI:
                 if needs_lvs:
                     database = Path(KpexCLI.run_lvs_database_path(args))
                     problems.extend(KpexCLI.unsafe_preparation_files([database, *KpexCLI.lvs_output_files(args)]))
-                    # An earlier result names the exact database bytes, even on a cache hit.
-                    if args.prepare_only and database.exists():
-                        stems = (KpexCLI.kpex_2_5d_result_stem(args), KpexCLI.fastercap_result_stem(args))
-                        if any(Path(stem + encoding.suffix).exists() for stem in stems for encoding in ProtobufEncoding):
-                            problems.append(f"Preparing here could replace the LVS database {database} of an "
-                                            "earlier result, choose a different --out-dir")
+                    if previous_database is not None:
+                        problems.append(f"Preparing here could replace the LVS database {previous_database} of an "
+                                        "earlier result, choose a different --out-dir")
             if replay_path is not None or (pex_input and not args.prepare_only):
                 problems.extend(KpexCLI.unsafe_preparation_files(KpexCLI.in_place_2_5d_outputs(args)))
+                # --out-netlist copies even SPICE in place. Include the VACASK options file.
+                problems.extend(KpexCLI.unsafe_preparation_files(path for item, path in outputs
+                                                                if (item, path) not in pex_input))
             if replay_path is not None:
-                # The requested copy writes in place even for SPICE. VACASK also names an options
-                # file. Neither destination may need a generated file as its parent directory.
-                problems.extend(KpexCLI.unsafe_preparation_files(path for _, path in outputs))
                 problems.extend(f"--out-netlist: {problem}" for problem in output_alias_problems(
                     KpexCLI.required_directories(outputs), protected))
                 # Protect both result encodings and every output against the supplied files.
@@ -3408,6 +3428,9 @@ class KpexCLI:
                                                                   port_labels=args.port_labels,
                                                                   schematic=schematic)
         log_peak_memory('preparing the LVSDB')
+        if not pex_context.extracted_layers:
+            error("No extracted layers found")
+            sys.exit(1)
         if args.prepare_only:
             self.run_result.enter(Stage.K25D)
             self.check_coupling_policy(args, pex_context.top_circuit, tech_info, ())
@@ -3425,6 +3448,11 @@ class KpexCLI:
         def dump_layers(cell: str,
                         layers: List[KLayoutExtractedLayerInfo],
                         layout_dump_path: str):
+            # Only the compressed dumps actually requested by this layout use the gzip writer.
+            if args.out_pex_input_path is not None:
+                problem = next(self.unsafe_preparation_files([Path(layout_dump_path)]), None)
+                if problem:
+                    raise ArtifactError(problem)
             layout = kdb.Layout()
             layout.dbu = lvsdb.internal_layout().dbu
 
@@ -3442,16 +3470,11 @@ class KpexCLI:
                         layers=pex_context.unnamed_layers,
                         layout_dump_path=str(unnamed))
 
-        if len(pex_context.extracted_layers) >= 1:
-            nonempty_layers = [l \
-                               for layers in pex_context.extracted_layers.values() \
-                               for l in layers.source_layers]
-            dump_layers(cell=args.effective_cell_name,
-                        layers=nonempty_layers,
-                        layout_dump_path=str(nonempty))
-        else:
-            error("No extracted layers found")
-            sys.exit(1)
+        nonempty_layers = [layer for layers in pex_context.extracted_layers.values()
+                           for layer in layers.source_layers]
+        dump_layers(cell=args.effective_cell_name,
+                    layers=nonempty_layers,
+                    layout_dump_path=str(nonempty))
 
         exclusions = self.exclusions_of(args, pex_context, tech_info)
         self.run_result.devices = self.device_counts(pex_context.top_circuit, tech_info.device_models,

@@ -26,6 +26,7 @@
 
 from __future__ import annotations
 
+from copy import deepcopy
 import gzip
 from pathlib import Path
 import shutil
@@ -37,20 +38,70 @@ import klayout.db as kdb
 import pytest
 
 from kpex.common.artifacts import sha256_file
-from kpex.common.pex_input import connectivity_sha256, read_pex_input
+from kpex.common.pex_input import connectivity_sha256, pex_input_technology, read_pex_input
 from kpex.common.pex_result import read_pex_result
 from kpex.kpex_cli import KpexCLI
 from kpex.pex25d.diagnostics import ExitCode
+from kpex.rcx25._capacitance_inputs import prepare_extraction
+from kpex.rcx25.extraction_results import ExtractionResults
 from kpex.rcx25.extractor import RCX25Extractor
 from kpex.run_result import FileKind
+from kpex.tech_identity import message_sha256
 from kpex_protobuf.kpex.request.pex_input_pb2 import PEXInput
 from kpex_protobuf.kpex.result.pex_result_pb2 import RCX25ExtractionSettings as Settings
 from tests.common.cli_runner import run_cli
+from tests.common.numeric_assertions import approx
+from tests.common.pdk_test_config import PDKName
 from tests.rcx25.rcx25_from_result_test import (Design, NFET, extract, extract_again_with_its_lvs,
                                                extract_with_its_lvs)
 
 
 pytestmark = [allure.parent_suite('Integration Tests'), allure.tag('CLI', 'PEX', '2.5D')]
+
+
+PLATES = Design(PDKName.SKY130A, ('test_patterns', 'overlap_plates_100um_x_100um_li1_m1.gds.gz'))
+
+
+def test_restored_coefficients_give_same_live_and_saved_capacitances(tmp_path: Path):
+    run_engine = KpexCLI.run_kpex_2_5d_engine
+
+    def restore_before_extraction(cli: KpexCLI, **arguments: Any) -> ExtractionResults:
+        selected = arguments['tech_info']
+        table = selected.tech.process_parasitics.capacitance
+        original = deepcopy(table)
+        for row in table.overlaps:
+            row.capacitance *= 2
+        # A lookup during a trial must not keep the trial coefficients after restoring the table.
+        _ = selected.overlap_cap_by_layer_names
+        table.CopyFrom(original)
+        assert message_sha256(selected.tech) == selected.selection.resolved_technology_sha256
+        return run_engine(cli, **arguments)
+
+    saved = tmp_path / 'input.pb'
+    with mock.patch.object(KpexCLI, 'run_kpex_2_5d_engine', restore_before_extraction):
+        live = extract(tmp_path, PLATES, '--mode', 'C', '--out-pex-input', str(saved))
+    assert live.code == 0, live.output
+    message = read_pex_input(saved)
+    assert read_pex_result(live.result_path).inputs.technology == message.technology_selection
+    assert message.settings.side_halo_um == message.technology.process_parasitics.side_halo
+    replay = prepare_extraction(
+        message.connectivity, message.extraction_geometry, pex_input_technology(message),
+        message.technology_selection, message.settings, snapshot_sha256=connectivity_sha256(message.connectivity),
+        report_path=str(tmp_path / 'replay.rdb'), report_caps=False)
+    pairs = replay.extract().summarize().capacitances
+    assert len(pairs) == 3
+    assert live.cli.rcx25_extraction_results.summarize().capacitances == approx(pairs)
+
+
+def test_prepare_only_rejects_unmapped_layout_before_publication(tmp_path: Path):
+    # Both conductors have shapes but neither is mapped by this technology.
+    args = ('--pdk', str(PDKName.GF180MCUD), '--mode', 'C')
+    live = extract(tmp_path / 'live', PLATES, *args)
+    assert live.code == 1 and 'No extracted layers found' in live.output, live.output
+    saved = tmp_path / 'input.pb'
+    prep = extract(tmp_path / 'prepare', PLATES, *args, '--prepare-only', '--out-pex-input', str(saved))
+    assert prep.code == live.code and 'No extracted layers found' in prep.output, prep.output
+    assert not saved.exists() and not prep.written()
 
 
 def test_prepare_only_records_input_and_preserves_previous_results(tmp_path: Path):
@@ -182,17 +233,33 @@ def test_pex_input_cannot_take_run_paths(tmp_path: Path, alias: str):
     assert not saved.exists() and not run.written()
 
 
-@pytest.mark.parametrize('name', ['report.rdb.gz', 'netlist.csv'])
-def test_saving_input_and_continuing_cannot_clobber_another_input(tmp_path: Path, name: str):
+@pytest.mark.parametrize('name,format_name', [
+    ('nfet_li1_k25d_pex_report.rdb.gz', 'spice'),
+    ('nfet_li1_k25d_pex_netlist.csv', 'spice'),
+    ('nfet_li1_unnamed_LVS_layers.gds.gz', 'spice'),
+    ('nfet_li1_nonempty_LVS_layers.gds.gz', 'spice'),
+    ('nfet_li1_k25d_pex_netlist.dspf', 'dspf'),
+    ('nfet_li1_k25d_pex_netlist.inc', 'vacask'),
+    ('nfet_li1_k25d_pex_netlist.options.inc', 'vacask'),
+    ('out.spice', 'spice'),
+    ('out.dspf', 'dspf'),
+    ('out.inc', 'vacask'),
+    ('out.options.inc', 'vacask'),
+])
+def test_saving_input_and_continuing_cannot_clobber_another_input(
+        tmp_path: Path, name: str, format_name: str):
     previous = tmp_path / 'previous.pb'
     first = extract(tmp_path / 'first', NFET, '--prepare-only', '--out-pex-input', str(previous))
     assert first.code == 0, first.output
     original = previous.read_bytes()
     run_dir = tmp_path / 'nfet_li1__nfet_li1'
     run_dir.mkdir()
-    (run_dir / ('nfet_li1_k25d_pex_' + name)).hardlink_to(previous)
+    (run_dir / name).hardlink_to(previous)
     fresh = tmp_path / 'fresh.pb'
-    run = extract(tmp_path, NFET, '--out-pex-input', str(fresh), '--report-caps', 'y')
+    args = ['--netlist-format', format_name, '--report-caps', 'y']
+    if name.startswith('out.'):
+        args += ['--out-netlist', str(run_dir / ('out.inc' if format_name == 'vacask' else name))]
+    run = extract(tmp_path, NFET, '--out-pex-input', str(fresh), *args)
     assert previous.read_bytes() == original
     assert run.code != 0 and not fresh.exists() and not run.written(), run.output
 
@@ -247,6 +314,41 @@ def test_prepare_only_preserves_generated_lvs_database_of_previous_result(tmp_pa
     assert not (database.parent / 'nfet_li1_k25d_pex_input.pb').exists()
     replay = extract_again_with_its_lvs(tmp_path / 'replay', earlier.result_path, '--mode', 'CC')
     assert replay.code == 0 and replay.written(), replay.output
+
+
+@pytest.mark.parametrize('encoding,alias', [('pb', False), ('json', True)])
+def test_preparation_metadata_preserves_previous_generated_database(tmp_path: Path, encoding: str, alias: bool):
+    output = tmp_path / 'run'
+    earlier = extract_with_its_lvs(output, '--mode', 'CC', '--pex-result-format', encoding)
+    assert earlier.code == 0, earlier.output
+    database = next(Path(f.path) for f in earlier.cli.run_result.files if f.kind == FileKind.LVSDB)
+    original = database.read_bytes()
+    destination = database
+    if alias:
+        directory = tmp_path / 'alias'
+        directory.symlink_to(database.parent, target_is_directory=True)
+        destination = directory / database.name
+    # Reading an external database skips LVS but still uses the previous run directory.
+    prep = extract(output, NFET, '--prepare-only', '--out-result', str(destination))
+    replay = extract_again_with_its_lvs(tmp_path / 'replay', earlier.result_path, '--mode', 'CC')
+    assert database.read_bytes() == original and replay.code == 0 and replay.written(), replay.output
+    assert prep.code != 0 and '--out-result' in prep.output, prep.output
+    assert not (database.parent / 'nfet_li1_k25d_pex_input.pb').exists()
+
+
+@pytest.mark.parametrize('parent', ['file', 'cycle', 'dangling'])
+def test_impossible_input_parent_preserves_previous_result(tmp_path: Path, parent: str):
+    initial = extract(tmp_path, NFET)
+    assert initial.code == 0, initial.output
+    original = initial.result_path.read_bytes()
+    existing = tmp_path / 'existing'
+    if parent == 'file':
+        existing.write_bytes(b'file')
+    else:
+        existing.symlink_to(existing if parent == 'cycle' else tmp_path / 'absent', target_is_directory=True)
+    retry = extract(tmp_path, NFET, '--out-pex-input', str(existing / 'other.pb'))
+    assert initial.result_path.is_file() and initial.result_path.read_bytes() == original, retry.output
+    assert retry.code == ExitCode.USAGE and '--out-pex-input' in retry.output, retry.output
 
 
 def test_pex_input_cannot_be_its_output_directory(tmp_path: Path):
