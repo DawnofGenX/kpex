@@ -111,6 +111,35 @@ def fastercap_process(console: str, report: Optional[str], *, returncode: int = 
         yield start
 
 
+@contextmanager
+def transient_solver_read(path: Path, original: bytes, changed: bytes) -> Iterator[List[Path]]:
+    """Only the parser sees the substitution. File digests before and after see the original."""
+    real_open = open
+    reads = []
+
+    def open_source(file: Any, *args: Any, **kwargs: Any) -> Any:
+        stream = real_open(file, *args, **kwargs)
+        if str(file) != str(path) or not stream.readable():
+            return stream
+        read = stream.read
+
+        def transient_read(*sizes: int) -> Any:
+            reads.append(path)
+            with real_open(path, 'wb') as writer:
+                writer.write(changed)
+            try:
+                return read(*sizes)
+            finally:
+                with real_open(path, 'wb') as writer:
+                    writer.write(original)
+
+        stream.read = transient_read
+        return stream
+
+    with mock.patch('builtins.open', open_source), mock.patch('io.open', open_source):
+        yield reads
+
+
 def write_fastercap_outputs(log: Path, report: Optional[Path], list_file: str,
                             labels: Sequence[str], rows: Sequence[Sequence[float]]):
     """
@@ -145,14 +174,15 @@ def save_fastercap_result(directory: Path, rows: Sequence[Sequence[float]], *,
     write_fastercap_outputs(log, report, str(list_file), labels, rows)
     matrix = collect_native_fastercap_matrix(log, conductor_ids, numerical_report=report,
                                              expected_input=str(list_file), expected_version=FASTERCAP_VERSION)
-    invocation, solver = fastercap_solver_identity(sys.executable, Version(FASTERCAP_VERSION))
+    invocation, solver = fastercap_solver_identity(sys.executable, Version(FASTERCAP_VERSION) if report else None)
+    arguments = ('FasterCap', f'--report={report}', str(list_file)) if report else ('FasterCap', str(list_file))
     result = fastercap_extraction_result(
         cell_name=CELL_NAME, scene=artifact_reference(scene, directory),
         sources=_FasterCapSources(artifact_reference(log, directory),
                                   artifact_reference(report, directory) if report else None),
         inputs=SolverInputs(directory, solver, tuple(artifact_reference(path, directory) for path in files.inputs),
                             invocation),
-        run=SolverRunResult(('FasterCap', str(list_file)), 0, 0.25),
+        run=SolverRunResult(arguments, 0, 0.25),
         controlled_environment={'OMP_NUM_THREADS': '1'}, native_matrix=matrix)
     path = write_message(directory / f'{CELL_NAME}_FasterCap_Result{encoding.suffix}', result, encoding=encoding)
     return SavedFasterCapResult(path=path, encoding=encoding, conductor_ids=list(conductor_ids), scene=scene,

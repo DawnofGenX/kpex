@@ -28,14 +28,13 @@ import os
 from pathlib import Path
 import tarfile
 
-from kpex.calibration.backend import calibration_backend
 from kpex.calibration.fit_evidence import _ignore_eigensolver_roundoff, read_verified_qualification
 from kpex.calibration.prepared_input import read_preparation
 from kpex.calibration.qualification import (
     METHOD_VERSION, QualificationEvaluation, _case_collection_ids, _qualify_case, _validate_case_selections,
 )
 from kpex.calibration.qualification_evidence import (
-    QualificationMeasurement, QualificationRun, read_collection, read_measurement,
+    QualificationMeasurement, QualificationRun, _qualification_backend, read_collection, read_measurement,
 )
 from kpex.common.artifacts import read_message, sha256_file, verify_artifacts
 from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationQualificationReport, CalibrationQualificationStudy
@@ -102,7 +101,7 @@ def archived_measurement(run: QualificationRun, case_id: str) -> QualificationMe
     root = (run.root / run.collection.run_manifest.path).parent
     checkpoint = read_message(run.artifact(root / case.checkpoint_path), CalibrationRunCheckpoint())
     assert record.execution == checkpoint.execution
-    calibration_backend(run.manifest.solver.name).verify_result(
+    _qualification_backend(run.manifest).verify_result(
         case, checkpoint, pattern, root, record, run.manifest.solver.version)
     prepared = (root / run.manifest.preparation.path).parent
     scene = PEX25DScene.FromString(run.artifact(prepared / pattern.scene).read_bytes())

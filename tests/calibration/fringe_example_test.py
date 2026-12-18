@@ -34,6 +34,7 @@ import pytest
 
 from kpex.calibration.fringe_fit import FringeGeometry, FringeModel
 from kpex.calibration.qualification import QualificationEvaluation, charge_rows
+from kpex.calibration.validation import CalibrationError
 from kpex.common.artifacts import read_message, sha256_file
 from kpex.fastercap.calibration_backend import controls_message, statistics_message
 from kpex.kpex_cli import KpexCLI
@@ -406,6 +407,23 @@ def test_fringe_margin_steps_pass_but_reference_is_nonreciprocal(tmp_path: Path)
     assert controls.mesh_refinement == 0.0001171875
     assert controls.interaction_ratio == 0.5
     assert controls.gmres_tolerance == 1e-8
+
+
+def test_archived_measurement_checks_recorded_solver_controls(tmp_path: Path):
+    # The compact archive omits panel files but retains the command, report
+    # and typed controls. A different interaction ratio must still be detected.
+    unpack_fringe_pilot(tmp_path, ('panels-24um/collections.tar.xz',))
+    path = tmp_path / 'collected' / 'panel-60' / 'collection.pb.json'
+    run = archived_collection(path, sha256_file(path))
+    case = run.manifest.cases[0]
+    measurement = archived_measurement(run, case.case_id)
+    assert measurement.evaluation.native_matrix.rows
+
+    controls = controls_message(run.manifest.options.solver_controls)
+    controls.interaction_ratio *= 2
+    run.manifest.options.solver_controls.Pack(controls)
+    with pytest.raises(CalibrationError, match='command'):
+        archived_measurement(run, case.case_id)
 
 
 def test_fringe_interaction_ratio_preserves_panels_but_misses_reciprocity(tmp_path: Path):

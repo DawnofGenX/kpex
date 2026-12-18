@@ -91,8 +91,13 @@ def fastercap_arguments(exe_path: str, lst_file_path: str, log_path: str,
                         auto_preconditioner: bool, galerkin_scheme: bool, jacobi_preconditioner: bool,
                         *, cwd: Optional[str] = None, mesh_refinement: Optional[float] = None,
                         gmres_tolerance: Optional[float] = None, report_path: Optional[str] = None) -> List[str]:
-    if '"' in lst_file_path:
-        raise FasterCapError('Input path cannot contain double quotes')
+    report = _launch_report_path(report_path, log_path, cwd)
+    return _fastercap_command(exe_path, lst_file_path, tolerance, d_coeff, ooc_condition,
+                              auto_preconditioner, galerkin_scheme, jacobi_preconditioner,
+                              mesh_refinement=mesh_refinement, gmres_tolerance=gmres_tolerance, report_path=report)
+
+
+def _launch_report_path(report_path: Optional[str], log_path: str, cwd: Optional[str]) -> Optional[str]:
     if report_path is not None:
         if not isinstance(report_path, str) or not report_path or '"' in report_path:
             raise FasterCapError('report_path must be a nonempty path without double quotes')
@@ -101,6 +106,17 @@ def fastercap_arguments(exe_path: str, lst_file_path: str, log_path: str,
             raise FasterCapError(f"Numerical report already exists: {report_path}")
         if report_path == os.path.abspath(log_path):
             raise FasterCapError('Numerical report and console log must have different paths')
+    return report_path
+
+
+def _fastercap_command(exe_path: str, lst_file_path: str, tolerance: Optional[float],
+                       d_coeff: float, ooc_condition: Optional[int], auto_preconditioner: bool,
+                       galerkin_scheme: bool, jacobi_preconditioner: bool, *,
+                       mesh_refinement: Optional[float], gmres_tolerance: Optional[float],
+                       report_path: Optional[str]) -> List[str]:
+    """Render already bound paths and controls without probing the launch filesystem."""
+    if '"' in lst_file_path:
+        raise FasterCapError('Input path cannot contain double quotes')
     if tolerance is None:
         if mesh_refinement is None or gmres_tolerance is None:
             raise FasterCapError('Manual refinement requires both mesh_refinement and gmres_tolerance')
@@ -222,19 +238,19 @@ def _run_fastercap_command(args: Sequence[str], log_path: str, *, report_path: O
     info(f'FasterCap succeeded after {result.duration_seconds:.4g}s')
 
 
-def _matrix_text(path: Path, sha256: Optional[str]) -> str:
+def _solver_text(path: Path, sha256: Optional[str], *, errors: str = 'strict') -> str:
     """Check the very bytes being decoded, before any text-mode newline conversion."""
     data = path.read_bytes()
     if sha256 is not None and hashlib.sha256(data).hexdigest() != sha256:
         from ..common.artifacts import ArtifactError
         raise ArtifactError(f"Artifact '{path}' has changed (SHA256 mismatch)")
-    return data.decode('utf-8')
+    return data.decode('utf-8', errors=errors)
 
 
 def fastercap_parse_capacitance_matrix(log_path: str, *, _sha256: Optional[str] = None) -> CapacitanceMatrix:
     """Read the final complete square matrix; preserve native labels and signs."""
     try:
-        lines = _matrix_text(Path(log_path), _sha256).splitlines()
+        lines = _solver_text(Path(log_path), _sha256).splitlines()
         starts = [i for i, line in enumerate(lines) if line.strip() == 'Capacitance matrix is:']
         if not starts:
             raise ValueError('no capacitance matrix')

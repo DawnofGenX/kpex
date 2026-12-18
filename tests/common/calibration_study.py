@@ -26,6 +26,7 @@
 from dataclasses import replace
 import json
 import math
+import platform
 from pathlib import Path
 import sys
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
@@ -164,7 +165,8 @@ def mock_solver(monkeypatch: pytest.MonkeyPatch, matrix_for_case: Callable[[str,
     """
     executable = Path(sys.executable).resolve()
     identity = SolverIdentity(name='fastercap', version='6.4.0', executable_path=str(executable),
-                              executable_sha256=sha256_file(executable), operating_system='test', architecture='test')
+                              executable_sha256=sha256_file(executable), operating_system=platform.system(),
+                              architecture='test')
     monkeypatch.setattr('kpex.fastercap.calibration_execution.solver_identity', lambda _: identity)
 
     def run(exe: str, deck: str, log: str, *args: Any, report_path: str, **kwargs: Any) -> FasterCapRunResult:

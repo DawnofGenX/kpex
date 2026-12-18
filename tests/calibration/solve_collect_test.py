@@ -27,6 +27,7 @@
 import errno
 import json
 import math
+import platform
 from pathlib import Path
 import sys
 from unittest import mock
@@ -66,7 +67,8 @@ def preparation(tmp_path: Path, pattern_data: Dict[str, Any], tech_info: TechInf
 def fake_solver(monkeypatch: pytest.MonkeyPatch) -> Callable:
     executable = Path(sys.executable).resolve()
     identity = SolverIdentity(name='fastercap', version='6.2.1', executable_path=str(executable),
-                              executable_sha256=sha256_file(executable), operating_system='test', architecture='test')
+                              executable_sha256=sha256_file(executable), operating_system=platform.system(),
+                              architecture='test')
     monkeypatch.setattr('kpex.fastercap.calibration_execution.solver_identity', lambda _: identity)
 
     def run(exe: str, deck: str, log: str, *args: Any, **kwargs: Any) -> FasterCapRunResult:
@@ -512,6 +514,110 @@ def report_solver(fake_solver: Callable, monkeypatch: pytest.MonkeyPatch, report
     return run
 
 
+@pytest.mark.parametrize('report_version', ['6.4.0'])
+@pytest.mark.parametrize('destination', [
+    'runs', '../runs',
+    pytest.param('alias/../runs', marks=pytest.mark.skipif(sys.platform == 'win32', reason='POSIX symlink')),
+])
+def test_solve_binds_input_and_report_to_output_directory(
+        preparation: Path, report_solver: Callable, report_version: str,
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, destination: str):
+    from kpex.kpex_cli import KpexCLI
+    from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCheckpoint, CalibrationRunManifest
+    from tests.common.cli_runner import run_cli
+
+    work = tmp_path / 'work'
+    work.mkdir()
+    monkeypatch.chdir(work)
+    if destination.startswith('alias'):
+        # Stepping back from the target lands in a different directory
+        # than cancelling the last two components of the argument.
+        target = tmp_path / 'actual' / 'nested'
+        target.mkdir(parents=True)
+        (work / 'alias').symlink_to(target, target_is_directory=True)
+    root = Path(destination).resolve()
+    code, output = run_cli(KpexCLI().main, ['kpex', 'calibrate', 'solve', '--manifest', str(preparation),
+                                           '--out-dir', destination])
+    assert code == 0 and '2 collected' in output, output
+    manifest = read_message(root / 'manifest.json', CalibrationRunManifest())
+    for case in manifest.cases:
+        checkpoint = read_message(root / case.checkpoint_path, CalibrationRunCheckpoint())
+        report, primary = checkpoint.execution.arguments[-2:]
+        assert Path(primary.strip('"')).samefile(root / case.primary_input_path)
+        assert '..' not in Path(primary.strip('"')).parts
+        assert Path(report.removeprefix('--report=')).samefile(root / case.outputs[0].path)
+    moved = root.rename(tmp_path / 'moved')
+    again = collect_calibration(moved / 'manifest.json', tmp_path / 'again')
+    assert again.successful_cases == 2
+
+
+@pytest.mark.parametrize('report_version', ['6.4.0'])
+def test_recollect_moved_run_with_parent_in_original_input(
+        preparation: Path, report_solver: Callable, report_version: str, tmp_path: Path):
+    from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCheckpoint, CalibrationRunManifest
+
+    # Earlier launches kept .. in the input and emitted an absolute,
+    # normalized report. Both the checkpoint and the report name that input.
+    root = tmp_path / 'runs'
+    result = solve_calibration(preparation, root)
+    case = read_message(result.manifest_path, CalibrationRunManifest()).cases[0]
+    (root / 'completed.pb.json').unlink()
+    path = root / case.checkpoint_path
+    checkpoint = read_message(path, CalibrationRunCheckpoint())
+    work = tmp_path / 'work'
+    work.mkdir()
+    original = work / '..' / root.name / case.primary_input_path
+    assert original.samefile(root / case.primary_input_path)
+    checkpoint.execution.arguments[-1] = f'"{original}"' if ' ' in str(original) else str(original)
+    report = root / case.outputs[0].path
+    data = json.loads(report.read_text(encoding='utf-8'))
+    data['input_file'] = str(original)
+    report.write_text(json.dumps(data), encoding='utf-8')
+    checkpoint.outputs[0].artifact.sha256 = sha256_file(report)
+    write_message(path, checkpoint, replace=True)
+    moved = root.rename(tmp_path / 'moved')
+    work.rmdir()
+    again = collect_calibration(moved / 'manifest.json', tmp_path / 'again')
+    assert again.successful_cases == 2
+
+
+@pytest.mark.parametrize('report_version', ['6.4.0'])
+@pytest.mark.parametrize('ratio', [10**16 - 2, 10**16, 10**16 + 2, 1e16])
+def test_collect_exact_integer_control(preparation: Path, report_solver: Callable, report_version: str,
+                                       tmp_path: Path, ratio: float):
+    from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunManifest
+
+    # These are adjacent representable values across the switch to
+    # exponential notation in the manifest's recovered double.
+    result = solve_calibration(preparation, tmp_path / 'runs', options=FasterCapSolveOptions(interaction_ratio=ratio))
+    manifest = read_message(result.manifest_path, CalibrationRunManifest())
+    assert validate_options_message(manifest.options).interaction_ratio == ratio
+    assert result.successful_cases == 2
+
+
+@pytest.mark.parametrize('report_version', ['6.4.0'])
+def test_reject_unequal_integer_controls_that_round_to_saved_value(
+        preparation: Path, report_solver: Callable, report_version: str, tmp_path: Path):
+    from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCheckpoint, CalibrationRunManifest
+
+    root = tmp_path / 'runs'
+    result = solve_calibration(preparation, root, options=FasterCapSolveOptions(interaction_ratio=1e16))
+    assert result.successful_cases == 2
+    (root / 'completed.pb.json').unlink()
+    manifest = read_message(result.manifest_path, CalibrationRunManifest())
+    for case, unequal in zip(manifest.cases, (10**16 - 1, 10**16 + 1), strict=True):
+        assert unequal != 1e16 and float(unequal) == 1e16
+        path = root / case.checkpoint_path
+        checkpoint = read_message(path, CalibrationRunCheckpoint())
+        args = checkpoint.execution.arguments
+        args[list(args).index('-d1e+16')] = f'-d{unequal}'
+        write_message(path, checkpoint, replace=True)
+    again = collect_calibration(result.manifest_path, tmp_path / 'again')
+    for record in read_message(again.manifest_path, CalibrationCollection()).cases:
+        assert record.status == CalibrationCaseResult.INVALID_RESULT and not record.evaluations
+        assert 'command' in ' '.join(record.diagnostics).lower()
+
+
 def test_numerical_report_precision_artifacts_and_relocated_offline_collection(
         preparation: Path, report_solver: Callable, report_version: str, tmp_path: Path):
     import shutil
@@ -573,6 +679,153 @@ def test_report_failure_never_uses_successful_console_matrix(
     if failure != 'missing':
         assert (tmp_path / 'runs/collection/runs/cases/plates/numerical-report.json').read_bytes() == (
             tmp_path / 'runs/cases/plates/numerical-report.json').read_bytes()
+
+
+@pytest.mark.parametrize('report_version', ['6.4.0'])
+@pytest.mark.parametrize('change', ['executable', 'tolerance', 'mesh', 'automatic', 'interaction', 'truncated'])
+def test_offline_collection_checks_solver_controls(preparation: Path, report_solver: Callable,
+                                                   report_version: str, tmp_path: Path, change: str):
+    from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCheckpoint, CalibrationRunManifest
+
+    # An interrupted run has no completion hash. Only the altered case must
+    # lose its evaluation, even when both cases have parseable numerical reports.
+    root = tmp_path / 'saved run'
+    options = (FasterCapSolveOptions() if change == 'automatic' else
+               FasterCapSolveOptions(mesh_refinement=0.1, gmres_tolerance=1e-7, interaction_ratio=1))
+    result = solve_calibration(preparation, root, options=options)
+    assert result.successful_cases == 2
+    (root / 'completed.pb.json').unlink()
+    case = read_message(result.manifest_path, CalibrationRunManifest()).cases[0]
+    path = root / case.checkpoint_path
+    checkpoint = read_message(path, CalibrationRunCheckpoint())
+    arguments = checkpoint.execution.arguments
+    if change == 'executable':
+        arguments[0] = str(tmp_path / 'other')
+    elif change == 'truncated':
+        arguments[:-2] = ['-b']
+    else:
+        prefix = {'tolerance': '-t', 'mesh': '-m', 'automatic': '-a', 'interaction': '-d'}[change]
+        index, = [i for i, arg in enumerate(arguments) if arg.startswith(prefix) and arg != '-ap']
+        arguments[index] = prefix + '0.2'
+    write_message(path, checkpoint, replace=True)
+    again = collect_calibration(result.manifest_path, tmp_path / 'again')
+    first, second = read_message(again.manifest_path, CalibrationCollection()).cases
+    assert second.status == CalibrationCaseResult.COLLECTED
+    assert first.status == CalibrationCaseResult.INVALID_RESULT and not first.evaluations
+    assert 'command' in ' '.join(first.diagnostics).lower()
+
+
+@pytest.mark.parametrize('report_version', ['6.4.0'])
+@pytest.mark.parametrize('change', [
+    'undeclared', 'wrong-report', 'other-root', 'wrong-role', 'missing-command', 'slash',
+    pytest.param('backslash', marks=pytest.mark.skipif(sys.platform == 'win32', reason='POSIX filename')),
+    pytest.param('relative', marks=pytest.mark.skipif(sys.platform == 'win32', reason='POSIX filename')),
+    pytest.param('dotdot', marks=pytest.mark.skipif(sys.platform == 'win32', reason='POSIX symlink')),
+])
+def test_offline_collection_requires_requested_report(preparation: Path, report_solver: Callable,
+                                                      report_version: str, tmp_path: Path, change: str):
+    from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCheckpoint, CalibrationRunManifest
+    from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverArtifactRole
+
+    # Interrupted runs are collectable without a batch completion digest. The first
+    # checkpoint still identifies a report-capable run with a rounded console matrix.
+    root = tmp_path / 'runs' / 'first'
+    root.parent.mkdir()
+    result = solve_calibration(preparation, root)
+    (root / 'completed.pb.json').unlink()
+    manifest = read_message(result.manifest_path, CalibrationRunManifest())
+    case = manifest.cases[0]
+    path = root / case.checkpoint_path
+    checkpoint = read_message(path, CalibrationRunCheckpoint())
+    arguments = checkpoint.execution.arguments
+    assert arguments[-2].startswith('--report=')
+    if change == 'undeclared':
+        case.ClearField('outputs')
+        checkpoint.ClearField('outputs')
+    elif change == 'wrong-role':
+        case.outputs[0].role = checkpoint.outputs[0].role = SolverArtifactRole.MESH
+    elif change == 'wrong-report':
+        arguments[-2] = '--report=' + str(root / manifest.cases[1].outputs[0].path)
+    elif change == 'other-root':
+        arguments[-2] = '--report=' + str(tmp_path / 'other' / case.outputs[0].path)
+    elif change == 'backslash':
+        # A POSIX component can contain a literal backslash.
+        other = tmp_path / r'runs\first' / case.outputs[0].path
+        other.parent.mkdir(parents=True)
+        other.write_bytes(b'other run')
+        arguments[-2] = f'--report={other}'
+    elif change == 'relative':
+        arguments[-2] = arguments[-2].replace('/', '\\')
+    elif change == 'dotdot':
+        # Lexically cancelling alias/.. would hide the different directory.
+        other = tmp_path / 'elsewhere' / case.outputs[0].path
+        other.parent.mkdir(parents=True)
+        other.write_bytes(b'other run')
+        (root / 'alias').symlink_to(tmp_path / 'elsewhere' / 'cases', target_is_directory=True)
+        changed = root / 'alias/..' / case.outputs[0].path
+        assert changed.samefile(other)
+        arguments[-2] = f'--report={changed}'
+    elif change == 'slash':
+        arguments[-2] += '/'
+    else:
+        del arguments[-2]
+    write_message(result.manifest_path, manifest, replace=True)
+    write_message(path, checkpoint, replace=True)
+    again = collect_calibration(result.manifest_path, tmp_path / 'again')
+    first, second = read_message(again.manifest_path, CalibrationCollection()).cases
+    assert first.status == CalibrationCaseResult.INVALID_RESULT and not first.evaluations
+    assert 'report' in ' '.join(first.diagnostics).lower()
+    assert second.status == CalibrationCaseResult.COLLECTED
+    assert second.evaluations[0].measured_matrix.rows[0].values[0] == 7.000000000123456e-9 / 1e6
+
+
+@pytest.mark.parametrize('report_version', ['6.4.0'])
+def test_collection_checks_statistics_against_captured_log(preparation: Path, report_solver: Callable,
+                                                          report_version: str, tmp_path: Path):
+    from tests.common.saved_fastercap_result import transient_solver_read
+
+    result = solve_calibration(preparation, tmp_path / 'runs')
+    output = tmp_path / 'again'
+    relative = 'cases/plates/solver.log'
+    original = (result.manifest_path.parent / relative).read_bytes()
+    changed = original.replace(b'refinement: 123', b'refinement: 987')
+    assert original != changed
+    path = output / 'runs' / relative
+    with transient_solver_read(path, original, changed) as reads:
+        again = collect_calibration(result.manifest_path, output)
+    assert reads and path.read_bytes() == original
+    first, second = read_message(again.manifest_path, CalibrationCollection()).cases
+    assert first.status == CalibrationCaseResult.INVALID_RESULT and not first.evaluations
+    assert not first.HasField('solver_statistics') and 'SHA256' in ' '.join(first.diagnostics)
+    assert second.status == CalibrationCaseResult.COLLECTED
+    assert statistics_message(second.solver_statistics).refined_panels == 123
+
+
+@pytest.mark.parametrize('report_version', ['6.4.0'])
+def test_qualification_checks_actual_report_bytes(preparation: Path, report_solver: Callable,
+                                                 report_version: str, tmp_path: Path):
+    from kpex.calibration.qualification_evidence import read_collection, read_measurement
+    from tests.common.saved_fastercap_result import transient_solver_read
+
+    result = solve_calibration(preparation, tmp_path / 'runs')
+    # A changed result can agree with a temporary report, but not with the
+    # report identified by the checkpoint and collection.
+    path = result.collection_path
+    collection = read_message(path, CalibrationCollection())
+    case = collection.cases[0]
+    evaluation = case.evaluations[0]
+    evaluation.native_matrix.rows[0].values[0] = 9e-9 / 1e6
+    evaluation.measured_matrix.rows[1].values[1] = 9e-9 / 1e6
+    write_message(path, collection, replace=True)
+    run = read_collection(path, sha256_file(path))
+    report = path.parent / 'runs' / run.manifest.cases[0].outputs[0].path
+    original = report.read_bytes()
+    changed = original.replace(b'5.000000000123456e-09', b'9e-09')
+    assert original != changed
+    with transient_solver_read(report, original, changed) as reads, \
+            pytest.raises((ArtifactError, CalibrationError), match='SHA256 mismatch'):
+        read_measurement(run, case.case_id)
+    assert reads and report.read_bytes() == original
 
 
 def test_changed_numerical_report_is_rejected(preparation: Path, report_solver: Callable, tmp_path: Path):

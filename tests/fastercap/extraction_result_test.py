@@ -47,7 +47,7 @@ from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverArtifactRole, S
 from tests.common.numeric_assertions import approx
 from tests.common.saved_fastercap_result import (
     CELL_NAME, FASTERCAP_VERSION, fastercap_extraction_args, save_fastercap_result, write_fastercap_deck,
-    fastercap_console, fastercap_process, write_fastercap_outputs,
+    fastercap_console, fastercap_process, transient_solver_read, write_fastercap_outputs,
 )
 
 if TYPE_CHECKING:
@@ -76,7 +76,7 @@ def test_writer_records_native_matrix_and_relative_provenance(tmp_path: Path):
     assert capacitance.derivation == Derivation.SURFACE_CHARGE
     execution = capacitance.execution
     assert execution.status == SolverExecution.SUCCEEDED and execution.return_code == 0
-    assert list(execution.arguments) == ['FasterCap', str(saved.inputs[0])]
+    assert list(execution.arguments) == ['FasterCap', f'--report={saved.report}', str(saved.inputs[0])]
     assert dict(execution.controlled_environment) == {'OMP_NUM_THREADS': '1'}
     executable = Path(sys.executable).resolve()
     assert (capacitance.solver.name, capacitance.solver.version) == ('fastercap', FASTERCAP_VERSION)
@@ -160,6 +160,120 @@ def test_collect_layout_without_executable(tmp_path: Path, case: str):
             assert list(field.native_matrix.conductor_ids) == ['A']
             assert field.native_matrix.rows[0].values[0] == approx(7e-15 if version else 2e-15)
             assert [item.path for item in field.source_artifacts] == ([log.name, report.name] if version else [log.name])
+
+
+@pytest.mark.parametrize('system', ['Windows', 'Linux'])
+def test_layout_recollection_uses_original_path_rules(tmp_path: Path, system: str):
+    from pathlib import PurePosixPath, PureWindowsPath
+    from kpex.fastercap.extraction_result import _collect_layout_matrix
+
+    saved = save_fastercap_result(tmp_path / 'moved', ROWS)
+    field = read_pex_result(saved.path).top_cell_extraction_result.c_result.field_solver_result
+    # The source directories do not exist on this machine. A backslash is
+    # part of a POSIX directory name but separates components on Windows.
+    original = PureWindowsPath(r'C:\runs\first run') if system == 'Windows' else PurePosixPath(r'/runs\first run')
+    primary = str(original / field.inputs[0].path)
+    output = field.outputs[0].artifact
+    field.solver.operating_system = system
+    field.execution.arguments[-2:] = [f'--report={original / output.path}', f'"{primary}"']
+    write_fastercap_outputs(saved.log, saved.report, primary, field.native_matrix.native_labels, ROWS)
+    output.sha256 = field.source_artifacts[1].sha256 = sha256_file(saved.report)
+    assert _collect_layout_matrix(saved.path.parent, field, saved.conductor_ids) == field.native_matrix
+
+
+@pytest.mark.parametrize('with_report', [True, False])
+def test_layout_recollection_rejects_ambiguous_saved_input(tmp_path: Path, with_report: bool):
+    from kpex.fastercap.extraction_result import _collect_layout_matrix
+
+    saved = save_fastercap_result(tmp_path / 'moved', ROWS, with_report=with_report)
+    field = read_pex_result(saved.path).top_cell_extraction_result.c_result.field_solver_result
+    # Once moved, there is no way to tell where alias/.. actually led.
+    primary = str(saved.path.parent / 'alias' / '..' / field.inputs[0].path)
+    field.execution.arguments[-1] = primary
+    if with_report:
+        write_fastercap_outputs(saved.log, saved.report, primary, field.native_matrix.native_labels, ROWS)
+        field.outputs[0].artifact.sha256 = field.source_artifacts[1].sha256 = sha256_file(saved.report)
+    with pytest.raises(FasterCapError, match='input'):
+        _collect_layout_matrix(saved.path.parent, field, saved.conductor_ids)
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='POSIX symlink followed by parent traversal')
+@pytest.mark.parametrize('item', ['list', 'panel', 'scene'])
+def test_layout_rejects_ambiguous_input_before_launch(tmp_path: Path, item: str):
+    from kpex.common import solver_runner
+
+    # Both decks exist. The filesystem steps back from the target of alias
+    # while abspath would silently select a stale file under the result root.
+    target = tmp_path / 'other' / 'nested'
+    target.mkdir(parents=True)
+    (tmp_path / 'alias').symlink_to(target, target_is_directory=True)
+    files = write_fastercap_deck(target.parent / 'deck')
+    stale = write_fastercap_deck(tmp_path / 'deck')
+    index = {'list': 0, 'panel': 1, 'scene': 2}[item]
+    selected = [*files.inputs, files.scene]
+    other = [*stale.inputs, stale.scene][index]
+    other.write_bytes(b'stale')
+    selected[index] = tmp_path / 'alias' / '..' / 'deck' / other.name
+    assert not selected[index].samefile(other) and sha256_file(selected[index]) != sha256_file(other)
+    deck = FasterCapDeck(paths=[str(path) for path in selected[:2]], conductor_ids=['A'])
+    with mock.patch.object(solver_runner, 'run_solver', wraps=solver_runner.run_solver) as launched:
+        with pytest.raises(ArtifactError, match='input'):
+            _extract(tmp_path, deck, selected[2], FASTERCAP_VERSION, ['g1_A'], [[3e-9]])
+        assert launched.call_count == 0
+    assert not (tmp_path / f'{CELL_NAME}_FasterCap_Result.pb').exists()
+
+
+def test_layout_parent_input_identifies_the_same_deck(tmp_path: Path):
+    from packaging.version import Version
+    from kpex.tool_version_constraints import Tool
+    from tests.common.fastercap_report import numerical_report
+
+    work = tmp_path / 'work'
+    work.mkdir()
+    files = write_fastercap_deck(work / '..' / 'deck')
+    with mock.patch.object(Tool, 'detect_version', return_value=Version(FASTERCAP_VERSION)):
+        prepared = _prepare(tmp_path, files.deck(['A']), files.scene, sys.executable, tmp_path / 'output.log')
+    primary = prepared.arguments[-1].strip('"')
+    assert Path(primary).samefile(files.inputs[0])
+    data = numerical_report(['g1_A'], [[3e-9]], primary)
+    with fastercap_process('', json.dumps(data)):
+        result = prepared.launch().collect()
+    field = result.top_cell_extraction_result.c_result.field_solver_result
+    assert field.inputs[0].sha256 == sha256_file(files.inputs[0])
+
+
+@pytest.mark.parametrize('inside', [True, False])
+def test_layout_collection_with_relative_quoted_input(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inside: bool):
+    from packaging.version import Version
+    from kpex.common.pex_result import write_pex_result
+    from kpex.fastercap.extraction_result import _collect_layout_matrix
+    from kpex.tool_version_constraints import Tool
+    from tests.common.fastercap_report import numerical_report
+
+    # From inside the run only the tail is known. From above it the
+    # original run name is also part of the quoted input, even after moving.
+    root = tmp_path / 'first run'
+    files = write_fastercap_deck(root / 'nested' / 'with spaces')
+    cwd = root / 'nested' if inside else tmp_path
+    monkeypatch.chdir(cwd)
+    paths = [str(path.relative_to(cwd)) for path in files.inputs]
+    deck = FasterCapDeck(paths=paths, conductor_ids=['A'])
+    with mock.patch.object(Tool, 'detect_version', return_value=Version(FASTERCAP_VERSION)):
+        prepared = _prepare(root, deck, files.scene, sys.executable, root / 'output.log')
+    assert prepared.arguments[-1] == f'"{deck.list_file}"'
+    data = numerical_report(['g1_A'], [[7e-9]], deck.list_file)
+    with fastercap_process('', json.dumps(data)):
+        completed = prepared.launch()
+    monkeypatch.chdir(tmp_path)
+    path = root / 'result.pb'
+    write_pex_result(path, completed.collect())
+    moved = root.rename(tmp_path / 'moved')
+    field = read_pex_result(moved / path.name).top_cell_extraction_result.c_result.field_solver_result
+    assert _collect_layout_matrix(moved, field, ['A']).rows[0].values[0] == approx(7e-15)
+    if not inside:
+        field.execution.arguments[-2] = '--report=' + str(tmp_path / 'second run' / 'report.json')
+        with pytest.raises(FasterCapError, match='report'):
+            _collect_layout_matrix(moved, field, ['A'])
 
 
 @pytest.mark.parametrize('change', ['solver', 'panel', 'scene', 'report'])
@@ -438,29 +552,7 @@ def test_layout_verifies_bytes_used_to_parse_matrix(tmp_path: Path, source: str)
 
     # Only the full read for parsing sees a different, valid matrix. The
     # streaming hashes before and after the read see the original file.
-    real_open = open
-    reads = []
-
-    def open_source(file: Any, *args: Any, **kwargs: Any) -> Any:
-        stream = real_open(file, *args, **kwargs)
-        if str(file) != str(path) or not stream.readable():
-            return stream
-        read = stream.read
-
-        def transient_read(*sizes: int) -> Any:
-            reads.append(path)
-            with real_open(path, 'wb') as writer:
-                writer.write(changed)
-            try:
-                return read(*sizes)
-            finally:
-                with real_open(path, 'wb') as writer:
-                    writer.write(original)
-
-        stream.read = transient_read
-        return stream
-
-    with mock.patch('builtins.open', open_source), mock.patch('io.open', open_source), \
+    with transient_solver_read(path, original, changed) as reads, \
             pytest.raises(ArtifactError, match='SHA256 mismatch'):
         completed.collect()
     assert reads and path.read_bytes() == original
@@ -691,6 +783,78 @@ def test_extraction_saves_and_lists_result_of_its_deck(tmp_path: Path, version: 
     reports = [f'{CELL_NAME}_FasterCap_Report.json'] if version == '6.3.0' else []
     assert [item.path for item in capacitance.source_artifacts] == [f'{CELL_NAME}_FasterCap_Output.txt', *reports]
     assert capacitance.solver.version == version
+
+    # Move only the referenced artifacts and result. The original deck paths
+    # no longer exist, and the fresh process has no geometry or launch state.
+    import subprocess
+    moved = tmp_path / 'relocated'
+    moved.mkdir()
+    for artifact in [capacitance.scene, *capacitance.inputs, *capacitance.source_artifacts]:
+        destination = moved / artifact.path
+        destination.parent.mkdir(exist_ok=True, parents=True)
+        (tmp_path / artifact.path).rename(destination)
+    saved = path.rename(moved / path.name)
+    code = """
+import sys
+from pathlib import Path
+from unittest import mock
+
+sys.modules['klayout'] = None
+sys.modules['klayout.db'] = None
+from kpex.common.pex_result import read_pex_result
+from kpex.fastercap.extraction_result import _collect_layout_matrix
+
+path = Path(sys.argv[1])
+conductors = sys.argv[2:]
+with mock.patch('subprocess.Popen', side_effect=AssertionError('unexpected launch')), \\
+     mock.patch('shutil.which', side_effect=AssertionError('unexpected lookup')):
+    result = read_pex_result(path, conductor_ids=conductors)
+    field = result.top_cell_extraction_result.c_result.field_solver_result
+    collected = _collect_layout_matrix(path.parent, field, conductors)
+    assert collected == field.native_matrix
+"""
+    completed = subprocess.run([sys.executable, '-c', code, str(saved), *reversed(deck.conductor_ids)],
+                               capture_output=True, text=True, encoding='utf-8')
+    assert completed.returncode == 0, completed.stderr
+
+
+@pytest.mark.parametrize('change', ['solver', 'failed', 'missing-input', 'command', 'version', 'role', 'sources',
+                                    'mapping', 'label', 'value', 'sign', 'log', 'report', 'panel', 'scene'])
+def test_layout_recollection_rejects_inconsistent_evidence(tmp_path: Path, change: str):
+    from kpex.fastercap.extraction_result import _collect_layout_matrix
+
+    saved = save_fastercap_result(tmp_path / 'run', [[3e-9, -0.0], [-1.25e-9, 2.5e-9]])
+    field = read_pex_result(saved.path).top_cell_extraction_result.c_result.field_solver_result
+    conductors = saved.conductor_ids
+    assert _collect_layout_matrix(saved.path.parent, field, conductors) == field.native_matrix
+    paths = {'scene': saved.scene, 'panel': saved.inputs[1], 'report': saved.report, 'log': saved.log}
+    if change in paths:
+        paths[change].write_bytes(b'stale')
+    elif change == 'solver':
+        field.solver.name = 'other'
+    elif change == 'failed':
+        field.execution.status = SolverExecution.FAILED
+    elif change == 'missing-input':
+        field.ClearField('inputs')
+    elif change == 'command':
+        field.execution.arguments[-1] = 'other.lst'
+    elif change == 'version':
+        field.solver.version = '6.2.1'
+    elif change == 'role':
+        field.outputs[0].role = SolverArtifactRole.MESH
+    elif change == 'sources':
+        del field.source_artifacts[-1]
+    elif change == 'mapping':
+        conductors = ['A', 'C']
+    elif change == 'label':
+        field.native_matrix.native_labels[0] = 'g9_A'
+    elif change == 'value':
+        field.native_matrix.rows[0].values[0] *= 2
+    else:
+        # Double equality alone cannot distinguish the two zero signs.
+        field.native_matrix.rows[0].values[1] = 0.0
+    with pytest.raises(ArtifactError if change in paths else FasterCapError):
+        _collect_layout_matrix(saved.path.parent, field, conductors)
 
 
 @pytest.mark.parametrize('earlier,rerun', [(ProtobufEncoding.BINARY, ProtobufEncoding.BINARY),

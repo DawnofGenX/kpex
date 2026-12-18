@@ -534,6 +534,37 @@ def test_changed_raw_collection_is_detected(study: Tuple[CalibrationQualificatio
     assert not (tmp_path / 'bad').exists()
 
 
+def test_qualification_checks_recorded_tolerances(study: Tuple[CalibrationQualificationStudy, Path], tmp_path: Path):
+    from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCheckpoint
+
+    specification, path = study
+    assert qualify_study(path, tmp_path / 'control').report.cases[0].status == Status.STABILIZED
+    # A previously collected study may have matching hashes and executions
+    # but use the reference tolerance for every linear solver refinement.
+    for name in ('solver-coarse', 'solver-medium'):
+        artifact = next(item.collection for item in specification.collections if item.id == name)
+        collection_path = tmp_path / artifact.path
+        collection = read_message(collection_path, CalibrationCollection())
+        manifest_path = collection_path.parent / collection.run_manifest.path
+        case, = read_message(manifest_path, CalibrationRunManifest()).cases
+        checkpoint_path = manifest_path.parent / case.checkpoint_path
+        checkpoint = read_message(checkpoint_path, CalibrationRunCheckpoint())
+        arguments = checkpoint.execution.arguments
+        index, = [i for i, arg in enumerate(arguments) if arg.startswith('-t')]
+        assert arguments[index] != '-t1e-08'
+        arguments[index] = '-t1e-08'
+        write_message(checkpoint_path, checkpoint, replace=True)
+        saved = next(item for item in collection.artifacts if collection_path.parent / item.path == checkpoint_path)
+        saved.sha256 = sha256_file(checkpoint_path)
+        collection.cases[0].execution.CopyFrom(checkpoint.execution)
+        write_message(collection_path, collection, replace=True)
+        artifact.sha256 = sha256_file(collection_path)
+    write_message(path, specification, replace=True)
+    with pytest.raises(CalibrationError, match='command'):
+        qualify_study(path, tmp_path / 'changed')
+    assert not (tmp_path / 'changed').exists()
+
+
 def test_older_solver_report_cannot_qualify(study: Tuple[CalibrationQualificationStudy, Path], tmp_path: Path):
     specification, path = study
     artifact = specification.collections[0].collection
