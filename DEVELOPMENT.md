@@ -278,6 +278,10 @@ in another Unicode normalization on macOS:
   or LVS database
 - a file that the result of `--from-result` refers to
 
+The directory for `--out-netlist` must exist by the end of argument validation. It can be
+the run directory created during validation. A missing directory stops the run before LVS or
+extraction with exit code 2.
+
 Both copies of the run metadata must leave inputs and generated files free, including the logs,
 netlists, engine scripts, solver input list, active LVS cache and both encodings of saved results.
 Neither copy may occupy a directory these files need. The directories of `--out-result` must also
