@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
-    <title>Coverage for kpex/gerber/inventory.py: 91%</title>
+    <title>Coverage for kpex/gerber/inventory.py: 90%</title>
     <link rel="icon" sizes="32x32" href="favicon_32_cb_c827f16f.png">
     <link rel="stylesheet" href="style_cb_4667309f.css" type="text/css">
     <script src="coverage_html_cb_54cfdca1.js" defer></script>
@@ -12,7 +12,7 @@
     <div class="content">
         <h1>
             <span class="text">Coverage for </span><b>kpex<span class="sep">/</span>gerber<span class="sep">/</span>inventory.py</b>:
-            <span class="pc_cov">91%</span>
+            <span class="pc_cov">90%</span>
         </h1>
         <aside id="help_panel_wrapper">
             <input id="help_panel_state" type="checkbox">
@@ -55,8 +55,8 @@
         </aside>
         <h2>
             <span class="text">258 statements &nbsp;</span>
-            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">235<span class="text"> run</span></button>
-            <button type="button" class="mis show_mis button_toggle_mis" value="mis" data-shortcut="m" title="Toggle lines missing">23<span class="text"> missing</span></button>
+            <button type="button" class="run button_toggle_run" value="run" data-shortcut="r" title="Toggle lines run">232<span class="text"> run</span></button>
+            <button type="button" class="mis show_mis button_toggle_mis" value="mis" data-shortcut="m" title="Toggle lines missing">26<span class="text"> missing</span></button>
             <button type="button" class="exc show_exc button_toggle_exc" value="exc" data-shortcut="x" title="Toggle lines excluded">0<span class="text"> excluded</span></button>
         </h2>
         <p class="text">
@@ -65,7 +65,7 @@
             <a id="nextFileLink" class="nav" href="z_a25c9f6f0a2fa9bc_net_evidence_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-18 04:02 +0000
+            created at 2026-12-18 04:08 +0000
         </p>
         <aside class="hidden">
             <button type="button" class="button_next_chunk" data-shortcut="j"></button>
@@ -214,12 +214,12 @@
     <p class="run"><span class="n"><a id="t132" href="#t132">132</a></span><span class="t">        <span class="key">return</span> <span class="nam">ext</span><span class="op">[</span><span class="nam">suffix</span><span class="op">]</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t133" href="#t133">133</a></span><span class="t">    <span class="nam">inner</span> <span class="op">=</span> <span class="nam">re</span><span class="op">.</span><span class="nam">fullmatch</span><span class="op">(</span><span class="str">r&#x27;\.g([12])l?&#x27;</span><span class="op">,</span> <span class="nam">suffix</span><span class="op">)</span> <span class="key">or</span> <span class="nam">re</span><span class="op">.</span><span class="nam">search</span><span class="op">(</span><span class="str">r&#x27;(?:^|[-_.])in([12])[-_.]cu$&#x27;</span><span class="op">,</span> <span class="nam">path</span><span class="op">.</span><span class="nam">stem</span><span class="op">)</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t134" href="#t134">134</a></span><span class="t">    <span class="key">if</span> <span class="nam">inner</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t135" href="#t135">135</a></span><span class="t">        <span class="key">return</span> <span class="fst">f&#x27;</span><span class="fst">Copper,L</span><span class="op">{</span><span class="nam">int</span><span class="op">(</span><span class="nam">inner</span><span class="op">[</span><span class="num">1</span><span class="op">]</span><span class="op">)</span> <span class="op">+</span> <span class="num">1</span><span class="op">}</span><span class="fst">,Inr</span><span class="fst">&#x27;</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis show_mis"><span class="n"><a id="t135" href="#t135">135</a></span><span class="t">        <span class="key">return</span> <span class="fst">f&#x27;</span><span class="fst">Copper,L</span><span class="op">{</span><span class="nam">int</span><span class="op">(</span><span class="nam">inner</span><span class="op">[</span><span class="num">1</span><span class="op">]</span><span class="op">)</span> <span class="op">+</span> <span class="num">1</span><span class="op">}</span><span class="fst">,Inr</span><span class="fst">&#x27;</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t136" href="#t136">136</a></span><span class="t">    <span class="key">for</span> <span class="nam">face</span><span class="op">,</span> <span class="nam">position</span> <span class="key">in</span> <span class="op">(</span><span class="op">(</span><span class="str">&#x27;f&#x27;</span><span class="op">,</span> <span class="str">&#x27;Top&#x27;</span><span class="op">)</span><span class="op">,</span> <span class="op">(</span><span class="str">&#x27;b&#x27;</span><span class="op">,</span> <span class="str">&#x27;Bot&#x27;</span><span class="op">)</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t137" href="#t137">137</a></span><span class="t">        <span class="key">if</span> <span class="nam">re</span><span class="op">.</span><span class="nam">search</span><span class="op">(</span><span class="fst">rf&#x27;</span><span class="fst">(?:^|[-_.])</span><span class="op">{</span><span class="nam">face</span><span class="op">}</span><span class="fst">[._-]cu$</span><span class="fst">&#x27;</span><span class="op">,</span> <span class="nam">path</span><span class="op">.</span><span class="nam">stem</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t138" href="#t138">138</a></span><span class="t">            <span class="key">return</span> <span class="str">&#x27;Copper,L1,Top&#x27;</span> <span class="key">if</span> <span class="nam">face</span> <span class="op">==</span> <span class="str">&#x27;f&#x27;</span> <span class="key">else</span> <span class="str">&#x27;Copper,Bot&#x27;</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis show_mis"><span class="n"><a id="t138" href="#t138">138</a></span><span class="t">            <span class="key">return</span> <span class="str">&#x27;Copper,L1,Top&#x27;</span> <span class="key">if</span> <span class="nam">face</span> <span class="op">==</span> <span class="str">&#x27;f&#x27;</span> <span class="key">else</span> <span class="str">&#x27;Copper,Bot&#x27;</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t139" href="#t139">139</a></span><span class="t">        <span class="key">if</span> <span class="nam">re</span><span class="op">.</span><span class="nam">search</span><span class="op">(</span><span class="fst">rf&#x27;</span><span class="fst">(?:^|[-_.])</span><span class="op">{</span><span class="nam">face</span><span class="op">}</span><span class="fst">[._-]mask$</span><span class="fst">&#x27;</span><span class="op">,</span> <span class="nam">path</span><span class="op">.</span><span class="nam">stem</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
-    <p class="run"><span class="n"><a id="t140" href="#t140">140</a></span><span class="t">            <span class="key">return</span> <span class="str">&#x27;Soldermask,&#x27;</span> <span class="op">+</span> <span class="nam">position</span>&nbsp;</span><span class="r"></span></p>
+    <p class="mis show_mis"><span class="n"><a id="t140" href="#t140">140</a></span><span class="t">            <span class="key">return</span> <span class="str">&#x27;Soldermask,&#x27;</span> <span class="op">+</span> <span class="nam">position</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t141" href="#t141">141</a></span><span class="t">    <span class="key">if</span> <span class="nam">re</span><span class="op">.</span><span class="nam">search</span><span class="op">(</span><span class="str">r&#x27;(?:^|[-_.])edge[._-]cuts$&#x27;</span><span class="op">,</span> <span class="nam">path</span><span class="op">.</span><span class="nam">stem</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
     <p class="mis show_mis"><span class="n"><a id="t142" href="#t142">142</a></span><span class="t">        <span class="key">return</span> <span class="str">&#x27;Profile&#x27;</span>&nbsp;</span><span class="r"></span></p>
     <p class="run"><span class="n"><a id="t143" href="#t143">143</a></span><span class="t">    <span class="key">if</span> <span class="nam">suffix</span> <span class="key">in</span> <span class="op">(</span><span class="str">&#x27;.drl&#x27;</span><span class="op">,</span> <span class="str">&#x27;.xnc&#x27;</span><span class="op">,</span> <span class="str">&#x27;.xln&#x27;</span><span class="op">)</span><span class="op">:</span>&nbsp;</span><span class="r"></span></p>
@@ -427,7 +427,7 @@
             <a class="nav" href="z_a25c9f6f0a2fa9bc_net_evidence_py.html">&#xbb; next</a>
             &nbsp; &nbsp; &nbsp;
             <a class="nav" href="https://coverage.readthedocs.io/en/7.18.0">coverage.py v7.18.0</a>,
-            created at 2026-12-18 04:02 +0000
+            created at 2026-12-18 04:08 +0000
         </p>
     </div>
 </footer>
