@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Dict
 import zipfile
 
 import klayout.db as kdb
@@ -119,6 +120,55 @@ def test_arcs_regions_and_thermal_spokes(tmp_path: Path):
     for void in (box(4.3, 3.9, 4.6, 4.1), box(2.5, 2.5, 3.5, 3.5)):
         assert (void & region).is_empty()
     assert region.count() == 1
+
+
+def four_foil_files(second: str, third: str) -> Dict[str, str]:
+    # Distinct pad positions expose swapped foil order even if all files import.
+    edge = board(image('Copper'))['edge.gbr']
+    data = {'board.gko': edge.replace('%TF.FileFunction,Profile,NP*%', '')}
+    for x, name in zip((2, 4, 6, 8), ('board.gtl', second, third, 'board.gbl'), strict=True):
+        pad = image('Copper', f'D10*\nX{x}000000Y4000000D03*')
+        data[name] = pad.replace('%TF.FileFunction,Copper*%', '')
+    return data
+
+
+@pytest.mark.parametrize('second,third', [
+    ('board.G2L', 'board.g3l'), ('board.g1', 'board.G2'), ('board.g2L', 'board.g2'),
+    ('board-In1.Cu.gbr', 'board-In2.Cu.gbr'),
+])
+def test_inner_foil_filename_numbering(tmp_path: Path, second: str, third: str):
+    data = four_foil_files(second, third)
+    result = read_artwork(write_job(tmp_path, data, archive=True))
+    for layer, x in enumerate((2, 4, 6, 8), 1):
+        assert (result.copper[layer] ^ box(x - 1, 3, x + 1, 5)).is_empty()
+
+
+def test_mixed_foil_names_cannot_assign_the_same_layer_twice(tmp_path: Path):
+    # Both names mean L2. Treating .g2l as L3 silently accepts this job.
+    with pytest.raises(GerberError, match='duplicate Copper,L2'):
+        read_artwork(write_job(tmp_path, four_foil_files('board.g1', 'board.g2l')))
+
+
+@pytest.mark.parametrize('suffix', ['g1l', 'g4l'])
+def test_unrecognized_inner_foil_name_needs_a_declaration(tmp_path: Path, suffix: str):
+    data = four_foil_files(f'board.{suffix}', 'board.g2')
+    with pytest.raises(GerberError, match=rf'board\.{suffix}: ambiguous file role'):
+        read_artwork(write_job(tmp_path, data))
+
+
+def test_declared_foil_roles_take_precedence_over_filenames(tmp_path: Path):
+    # This job uses the opposite order. The mapping and job are authoritative.
+    data = four_foil_files('board.g3l', 'board.g2l')
+    data['board.gbrjob'] = json.dumps({'FilesAttributes': [
+        {'Path': 'board.g2l', 'FileFunction': 'Copper,L3,Inr'}]})
+    source = write_job(tmp_path, data)
+    mappings = {'board.g3l': FileMapping('Copper,L2,Inr')}
+    result = read_artwork(source, mappings=mappings)
+    assert (result.copper[2] ^ box(3, 3, 5, 5)).is_empty()
+    assert (result.copper[3] ^ box(5, 3, 7, 5)).is_empty()
+    mappings['board.g2l'] = FileMapping('Copper,L2,Inr')
+    with pytest.raises(GerberError, match=r'board\.g2l: conflicting FileFunction'):
+        read_artwork(source, mappings=mappings)
 
 
 def test_mapping_and_unattributed_files(tmp_path: Path):
