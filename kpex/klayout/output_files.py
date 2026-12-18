@@ -39,7 +39,15 @@ def write_output_file(write: Callable[[str], object], path: str):
     :param path: e.g. cell.gds.gz, or cell.oas, which the writer writes itself
     """
     if not path.lower().endswith('.gz'):
-        write(path)
+        if os.path.islink(path):
+            # KLayout follows a symbolic link before replacing its target. Keep the suffix for format
+            # detection and publish the completed file over the link, beside the original destination.
+            with tempfile.TemporaryDirectory(dir=os.path.dirname(path) or '.') as tmp_dir:
+                temporary = os.path.join(tmp_dir, os.path.basename(path))
+                write(temporary)
+                os.replace(temporary, path)
+        else:
+            write(path)
         return
     with tempfile.TemporaryDirectory() as tmp_dir:
         # NOTE: without .gz, but with the suffix that selects the format (e.g. .gds)

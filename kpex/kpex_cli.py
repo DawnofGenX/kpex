@@ -2828,7 +2828,7 @@ class KpexCLI:
                     warning(message)
 
             netlist_printer = self.create_netlist_printer(args, ExtractionEngine.K25D, tech_info)
-            netlist_printer.write(expanded_netlist, expanded_netlist_path)
+            write_output_file(functools.partial(netlist_printer.write, expanded_netlist), expanded_netlist_path)
             subproc(f"Wrote expanded netlist to: {expanded_netlist_path}")
             self._rcx25_netlist_paths = {NetlistFormat.SPICE: expanded_netlist_path}  # NOTE: store for test case
             self.add_netlist(FileKind.NETLIST, expanded_netlist_path, ExtractionEngine.K25D,
@@ -3442,8 +3442,8 @@ class KpexCLI:
             info(f"{gds_pair} -> ({' '.join(names)})")
 
         extracted, internal, unnamed, nonempty = self.extraction_layout_paths(args)
-        pex_context.annotated_layout.write(str(extracted))
-        pex_context.lvsdb.internal_layout().write(str(internal))
+        write_output_file(pex_context.annotated_layout.write, str(extracted))
+        write_output_file(pex_context.lvsdb.internal_layout().write, str(internal))
 
         def dump_layers(cell: str,
                         layers: List[KLayoutExtractedLayerInfo],
