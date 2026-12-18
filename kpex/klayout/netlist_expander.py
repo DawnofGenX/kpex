@@ -32,7 +32,7 @@ from ..log import (
     info,
     warning,
 )
-from ..common.capacitance_matrix import CapacitanceMatrix
+from ..common.capacitance_matrix import CapacitanceMatrix, _netlist_capacitances
 from ..device_models import DeviceModelError, DeviceModels
 from .parasitic_device_classes import PARASITIC_CAPACITOR_CLASS_NAME
 from ..util.unit_formatter import format_spice_number
@@ -161,11 +161,9 @@ class NetlistExpander:
 
         cap_threshold = 0.0
 
-        def add_parasitic_cap(i: int,
-                              j: int,
-                              net1: kdb.Net,
-                              net2: kdb.Net,
-                              cap_value: float):
+        ground_index = signal_names.index(substrate_net_name) if substrate_net_name in signal_names else 0
+        for i, j, other, cap_value in _netlist_capacitances(cap_matrix, ground_index):
+            net1, net2 = nets[i], nets[other]
             if cap_value > cap_threshold:
                 c: kdb.Device = top_circuit.create_device(cap, f"Cext_{i}_{j}")
                 c.connect_terminal('A', net1)
@@ -174,40 +172,8 @@ class NetlistExpander:
                 if net1 == net2:
                     raise Exception(f"Invalid attempt to create cap {c.name} between "
                                     f"same net {net1} with value format_capacitance(cap_value)")
-            elif cap_value != 0.0:  # NOTE: e.g. left out, see Exclusions.capacitance_matrix_of_nets
+            else:
                 warning(f"Ignoring capacitance matrix cell [{i},{j}], "
                         f"{format_spice_number(cap_value)} is below threshold {format_spice_number(cap_threshold)}")
-
-        # -------------------------------------------------------------
-        # Example capacitance matrix:
-        #     [C11+C12+C13           -C12            -C13]
-        #     [-C21           C21+C22+C23            -C23]
-        #     [-C31                  -C32     C31+C32+C33]
-        # -------------------------------------------------------------
-        #
-        # - Diagonal elements m[i][i] contain the capacitance over GND (Cii),
-        #   but in a sum including all the other values of the row
-        #
-        # https://www.fastfieldsolvers.com/Papers/The_Maxwell_Capacitance_Matrix_WP110301_R03.pdf
-        #
-        ground_index = signal_names.index(substrate_net_name) if substrate_net_name in signal_names else 0
-
-        for i in range(0, cap_matrix.dimension):
-            row = cap_matrix[i]
-            cap_ii = row[i]
-            for j in range(0, cap_matrix.dimension):
-                if i == j:
-                    continue
-                cap_value = -row[j]  # off-diagonals are always stored as negative values
-                cap_ii -= cap_value  # subtract summands to filter out Cii
-                if j > i:
-                    add_parasitic_cap(i=i, j=j,
-                                      net1=nets[i], net2=nets[j],
-                                      cap_value=cap_value)
-            # NOTE: the rest of the diagonal element (the capacitance to infinity) goes to the substrate
-            if i != ground_index:
-                add_parasitic_cap(i=i, j=i,
-                                  net1=nets[i], net2=nets[ground_index],
-                                  cap_value=cap_ii)
 
         return expanded_netlist

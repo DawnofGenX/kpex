@@ -626,6 +626,19 @@ physical input; the layout, LVS database and technology are not recorded yet.
 
 The result's directory can be moved or copied as a whole.
 
+For the netlist, KPEX first averages each pair of reciprocal coefficients and applies
+the scene's accounting rules. In the resulting symmetric matrix in farads, the branch
+between conductors `i` and `j` is `-C[i,j]`. The row sum gives the remaining
+capacitance to infinity. The netlist attaches that remainder to the substrate,
+omitting the substrate's own remainder. When the substrate has no matrix axis,
+the first conductor is the reference.
+
+For example, the rows `[5, -2]` and `[-2, 3]` in fF give a mutual branch of
+2 fF. With the second conductor as substrate, the first also contributes 3 fF
+to that net, for 5 fF total. Using the first conductor as substrate instead
+gives 2 fF plus the second row's 1 fF. This choice affects the netlist only.
+The saved matrix retains both original rows.
+
 ### Qualifying collected measurements
 
 `kpex calibrate qualify --study study.pb.json --out-dir qualification` consumes a
