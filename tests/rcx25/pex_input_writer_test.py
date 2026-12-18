@@ -426,7 +426,7 @@ def test_gds_preparation_cannot_truncate_linked_files(tmp_path: Path, scratch: s
         layout.create_cell('OTHER')
         source = tmp_path / 'nfet_li1.gds'
         layout.write(str(source))
-        options += ['--gds', str(source), '--cell', 'nfet_li1']
+        options += ['--layout', str(source), '--cell', 'nfet_li1']
     run = extract_with_its_lvs(output, *options)
     assert previous.read_bytes() == original
     assert not fresh.exists()

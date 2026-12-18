@@ -31,11 +31,15 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import logging
 import os
+from pathlib import Path
 import subprocess
 import sys
 from typing import *
+
+from kpex.run_result import RESULT_FILE_NAME
 
 REPO_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -62,6 +66,14 @@ def run_cli(main: Callable[[List[str]], None], argv: List[str]) -> Tuple[int, st
     finally:
         logger.removeHandler(handler)
     return code, output.getvalue() + '\n'.join(r.getMessage() for r in records)
+
+
+def run_result(run_dir: Path) -> Dict[str, Any]:
+    """
+    :return: the result file of the run in the run directory (see kpex.run_result)
+    """
+    with open(run_dir / RESULT_FILE_NAME, encoding='utf-8') as f:
+        return json.load(f)
 
 
 def run_cli_process(module: str,

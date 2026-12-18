@@ -142,9 +142,9 @@ def extract_again(out_dir: Path, design: Design, result_path: Path, *arguments: 
         return extract(out_dir, design, *arguments, '--from-result', str(result_path), lvsdb_path=lvsdb_path)
 
 
-@pytest.mark.parametrize('input_option', ['--lvsdb', '--gds', '--schematic'])
+@pytest.mark.parametrize('input_option', ['--lvsdb', '--layout', '--schematic'])
 def test_changed_input_cannot_be_attributed_to_extracted_values(tmp_path: Path, input_option: str):
-    source = {'--lvsdb': A21O.lvsdb_path, '--gds': A21O.gds_path, '--schematic': A21O_SCHEMATIC}[input_option]
+    source = {'--lvsdb': A21O.lvsdb_path, '--layout': A21O.gds_path, '--schematic': A21O_SCHEMATIC}[input_option]
     changed = tmp_path / Path(source).name
     shutil.copyfile(source, changed)
     lvsdb_path = str(changed) if input_option == '--lvsdb' else A21O.lvsdb_path
@@ -179,7 +179,7 @@ def test_changed_companion_database_cannot_be_attributed_to_extracted_values(tmp
     cli = KpexCLI()
     with mock.patch('kpex.kpex_cli.LVSRunner.run_klayout_lvs', side_effect=run_lvs), \
             mock.patch.object(KpexCLI, 'save_kpex_2_5d_result', replace_before_save):
-        code, output = run_cli(cli.main, ['kpex', 'extract', '--pdk', 'sky130A', '--gds', NFET.gds_path,
+        code, output = run_cli(cli.main, ['kpex', 'extract', '--pdk', 'sky130A', '--layout', NFET.gds_path,
                                          '--2.5D', '--mode', 'RC', '--tool-version-checks', 'off',
                                          '--cache-lvs', 'n', '--out-dir', str(tmp_path / 'output')])
     assert code == ExitCode.DIAGNOSTIC_ERRORS, output
@@ -410,9 +410,9 @@ def plain_extraction(tmp_path_factory: pytest.TempPathFactory) -> Callable[..., 
     (A21O, ('--mode', 'CC'), ('--coupling', 'grounded')),
     (A21O, ('--mode', 'C'), ()),
     # ports at an exclusion marker, of the terminals of a device within it
-    (NMOS_DIODE, ('--mode', 'RC', '--gds', NMOS_DIODE.gds_path, '--exclusion-markers', 'ports'), ()),
+    (NMOS_DIODE, ('--mode', 'RC', '--layout', NMOS_DIODE.gds_path, '--exclusion-markers', 'ports'), ()),
     # a device that a cut removes, left to its model
-    (NFET_BESIDE_CUT, ('--mode', 'R', '--blackbox', 'y', '--gds', NFET_BESIDE_CUT.gds_path, '--cut', 'block=X'), ()),
+    (NFET_BESIDE_CUT, ('--mode', 'R', '--blackbox', 'y', '--layout', NFET_BESIDE_CUT.gds_path, '--cut', 'block=X'), ()),
 ], ids=lambda value: ' '.join(value) if isinstance(value, tuple) else None)
 def test_netlists_written_again_are_those_of_the_extraction(tmp_path: Path, plain_extraction: Callable[..., Run],
                                                              design: Design, extraction_arguments: Sequence[str],
@@ -435,8 +435,8 @@ def test_netlists_written_again_are_those_of_the_extraction(tmp_path: Path, plai
 #       that the extraction adds to KLayout's at an exclusion marker and at a cut
 @pytest.mark.parametrize('design,arguments', [
     (A21O, ('--mode', 'RC', '--schematic', A21O_SCHEMATIC)),
-    (NMOS_DIODE, ('--mode', 'RC', '--gds', NMOS_DIODE.gds_path, '--exclusion-markers', 'ports')),
-    (NFET_BESIDE_CUT, ('--mode', 'R', '--blackbox', 'y', '--gds', NFET_BESIDE_CUT.gds_path, '--cut', 'block=X')),
+    (NMOS_DIODE, ('--mode', 'RC', '--layout', NMOS_DIODE.gds_path, '--exclusion-markers', 'ports')),
+    (NFET_BESIDE_CUT, ('--mode', 'R', '--blackbox', 'y', '--layout', NFET_BESIDE_CUT.gds_path, '--cut', 'block=X')),
 ], ids=lambda value: ' '.join(value) if isinstance(value, tuple) else None)
 def test_identical_extractions_save_the_same_result(tmp_path: Path, plain_extraction: Callable[..., Run],
                                                      design: Design, arguments: Sequence[str]):
@@ -654,7 +654,7 @@ def extract_with_its_lvs(out_dir: Path, *arguments: str) -> Run:
     with mock.patch.dict(os.environ, {'KPEX_KLAYOUT_EXE': str(executable)}), \
             mock.patch('kpex.kpex_cli.LVSRunner.run_klayout_lvs', side_effect=run_lvs):
         code, output = run_cli(cli.main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'RC',
-                                          '--gds', NFET.gds_path, '--cache-lvs', 'n', '--out-dir', str(out_dir),
+                                          '--layout', NFET.gds_path, '--cache-lvs', 'n', '--out-dir', str(out_dir),
                                           '--tool-version-checks', 'off', *arguments])
     return Run(cli, code, output)
 
@@ -670,7 +670,7 @@ def extract_again_with_its_lvs(out_dir: Path, result_path: Path, *arguments: str
             mock.patch.object(KpexCLI, 'create_lvsdb', side_effect=AssertionError('runs LVS')), \
             mock.patch('klayout.db.LayoutVsSchematic', side_effect=AssertionError('reads an LVS database')):
         code, output = run_cli(cli.main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'RC',
-                                          '--gds', NFET.gds_path, '--out-dir', str(out_dir),
+                                          '--layout', NFET.gds_path, '--out-dir', str(out_dir),
                                           '--from-result', str(result_path), *arguments])
     return Run(cli, code, output)
 
@@ -940,7 +940,7 @@ def test_result_of_the_lvs_of_its_run_checks_its_lvs_database(tmp_path: Path, ou
     assert again.cli.run_result.inputs['pex_result'] == str(direct.result_path)
 
     # Its LVS database is an artifact of the result, not an input: --lvsdb, even with that database, is another run
-    output = rejected(tmp_path, direct.result_path, '--mode', 'RC', '--gds', NFET.gds_path,
+    output = rejected(tmp_path, direct.result_path, '--mode', 'RC', '--layout', NFET.gds_path,
                       lvsdb_path=str(lvs_database))
     assert f'--lvsdb {lvs_database}: the result was extracted without --lvsdb' in output, output
 
@@ -1103,7 +1103,7 @@ def test_linked_gds_output(tmp_path: Path, case: str):
         source = tmp_path / 'nfet_li1.gds'
         layout.write(str(source))
         (directory / 'nfet_li1_exported.gds.gz').hardlink_to(first.result_path)
-        run = extract(out, NFET, '--mode', 'CC', '--gds', str(source), '--cell', 'nfet_li1')
+        run = extract(out, NFET, '--mode', 'CC', '--layout', str(source), '--cell', 'nfet_li1')
     elif case == 'cache-hit':
         options = ('--mode', 'CC', '--cache-lvs', 'y', '--cache-dir', str(tmp_path / 'cache'))
         seed = extract_with_its_lvs(tmp_path / 'seed', *options)
@@ -1389,7 +1389,7 @@ def rejected(tmp_path: Path, result_path: Path, *arguments: str, design: Design 
       '--scale: the result was extracted with y, this run has n']),
     (('--mode', 'RC', '--diel', 'none'), ['--diel: the result was extracted with all, this run has none']),
     (('--mode', 'RC', '--exclude-net', 'D'), ['--exclude-net: the result was extracted with none, this run has D']),
-    (('--mode', 'RC', '--gds', NFET.gds_path), [f'--gds {NFET.gds_path}: the result was extracted without --gds']),
+    (('--mode', 'RC', '--layout', NFET.gds_path), [f'--layout {NFET.gds_path}: the result was extracted without --layout']),
     (('--mode', 'RC', '--schematic', A21O_SCHEMATIC),
      [f'--schematic {A21O_SCHEMATIC}: the result was extracted without --schematic']),
 ])
@@ -1446,7 +1446,7 @@ def test_lvs_database_left_out_is_rejected(tmp_path: Path, nfet_result: Path):
     with mock.patch.object(RCX25Extractor, '__init__', side_effect=AssertionError('extracts')), \
             mock.patch.object(KpexCLI, 'create_lvsdb', side_effect=AssertionError('runs LVS')):
         code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'RC',
-                                                '--gds', NFET.gds_path, '--out-dir', str(tmp_path / 'again'),
+                                                '--layout', NFET.gds_path, '--out-dir', str(tmp_path / 'again'),
                                                 '--from-result', str(nfet_result)])
     output = ' '.join(output.split())
     assert code == 1, output
@@ -1454,7 +1454,7 @@ def test_lvs_database_left_out_is_rejected(tmp_path: Path, nfet_result: Path):
         output
 
 
-@pytest.mark.parametrize('layout', [(), ('--gds', NFET.gds_path)], ids=['lvsdb', 'gds-and-lvsdb'])
+@pytest.mark.parametrize('layout', [(), ('--layout', NFET.gds_path)], ids=['lvsdb', 'gds-and-lvsdb'])
 def test_other_cell_is_rejected_before_the_layout_is_read(tmp_path: Path, nfet_result: Path, layout: Tuple[str, ...]):
     output = rejected(tmp_path, nfet_result, '--mode', 'RC', *layout, '--cell', 'other')
     assert '--cell other: the result is of the cell nfet_li1' in output, output
@@ -1585,7 +1585,7 @@ def test_replay_rejects_unknown_exclusion_net(tmp_path: Path, plain_extraction: 
                                                names: Callable[[ExclusionOutcome], MutableSequence[str]]):
     # Losing a cut-cell label can add a port. A missing floating net can change which nets are grounded.
     design = Design(PDKName.IHP_SG13G2, ('test_patterns', cell + '.gds.gz'))
-    args = ('--mode', mode, '--gds', design.gds_path, '--exclusion-markers', 'ignore', '--cut', 'block=X')
+    args = ('--mode', mode, '--layout', design.gds_path, '--exclusion-markers', 'ignore', '--cut', 'block=X')
     direct = plain_extraction(design, *args)
     assert_same_netlists(direct, extract_again(tmp_path / 'control', design, direct.result_path, *args))
 

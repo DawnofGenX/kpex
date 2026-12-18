@@ -56,7 +56,7 @@ from .pex25d.diagnostics import ExitCode
 from .util.peak_memory import peak_memory
 from .version import __version__
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 RESULT_FILE_NAME = 'kpex_result.json'
 
@@ -146,7 +146,7 @@ class RunResult:
     technology_selection: Optional[Dict[str, Any]] = None
     engines: List[ExtractionEngine] = field(default_factory=list)
     mode: Optional[str] = None  # --mode of the 2.5D engine
-    inputs: Dict[str, Optional[str]] = field(default_factory=dict)  # e.g. {'gds': …}, absolute paths
+    inputs: Dict[str, Optional[str]] = field(default_factory=dict)  # e.g. {'layout': …}, absolute paths
     run_dir: Optional[str] = None  # absolute
     write_default: bool = True  # the CLI enables this only after checking the destination
     out_result_path: Optional[str] = None  # --out-result

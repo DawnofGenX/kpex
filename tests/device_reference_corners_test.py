@@ -278,7 +278,7 @@ def test_real_ihp_mim_keeps_marker_observation_distinct_from_full_model_referenc
     cli = KpexCLI()
     code, output = run_cli(cli.main, [
         'kpex', 'extract', '--pdk', 'ihp-sg13g2', '--2.5D', '--mode', 'CC', '--blackbox', 'y',
-        '--gds', gds, '--lvsdb', lvsdb_fixture_path('ihp-sg13g2', gds),
+        '--layout', gds, '--lvsdb', lvsdb_fixture_path('ihp-sg13g2', gds),
         '--tech-catalog', str(catalog_path), '--corner', 'selected-mim', '--check-device-caps',
         '--out-dir', str(tmp_path / 'output')])
     assert code == 0, output

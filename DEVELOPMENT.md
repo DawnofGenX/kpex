@@ -251,7 +251,7 @@ to expose `nominal` as their only scenario until those independent data are qual
 ### Running KPEX
 
 `kpex` is organized into subcommands. `kpex extract` runs the extraction engines;
-`kpex pex25d` stops before them and writes the scene out as PEX25D.
+`kpex pex25d` stops before them and writes the scene out as PEX25D, also of a Gerber fabrication job.
 
 To quickly run a PEX example with the KPEX/2.5D and KPEX/FasterCap engines:
 ```bash
@@ -260,10 +260,10 @@ To quickly run a PEX example with the KPEX/2.5D and KPEX/FasterCap engines:
   --out-dir output_sky130A \
   --2.5D \
   --fastercap \
-  --gds testdata/sky130A/test_patterns/sideoverlap_complex_li1_m1.gds.gz
+  --layout testdata/sky130A/test_patterns/sideoverlap_complex_li1_m1.gds.gz
 ```
 
-> The older flat form without a subcommand (`./kpex.sh --pdk sky130A --gds …`) still
+> The older flat form without a subcommand (`./kpex.sh --pdk sky130A --layout …`) still
 > works and is treated as `kpex extract …`, but it warns and will be removed.
 
 The output options `--out-result`, `--out-netlist`, `--out-file` and `--out-scene` name files of
@@ -791,16 +791,17 @@ It is written:
 - when the run ends, also if it fails. Each copy is written only if its path has passed the checks
 - not for `--help`, nor for a command line with an unknown option or an invalid value (exit code 2)
 
-Keys (`format_version` 1, which goes up when a key is removed or changes its meaning, not for new keys):
+Keys (`format_version` 2, which goes up when a key is removed or changes its meaning, not for new keys):
 - `format_version`, `kpex_version`
 - `command`: `extract` or `pex25d`, `arguments`: the command line after `kpex`
-- `pdk`, `cell`, `run_dir`: `null` until known
+- `pdk`, `cell`, `run_dir`: `null` until known, `pdk` and `cell` also for a Gerber fabrication job
 - `technology_selection`: resolved scenario, catalog byte hash and path, component IDs, structured provenance
   and canonical content hashes, and `physical_stack_matches`; `null` before resolution
 - `technology_selection.resolved_technology_sha256`: hash of the selected input technology,
   before runtime overrides such as `--halo`; the effective halo is recorded separately
 - `engines`: e.g. `["KPEX/2.5D"]`, as the netlists name them, `mode`: the `--mode` of the 2.5D engine
-- `inputs`: `gds`, `lvsdb` and `schematic`, each a path or `null`, and
+- `inputs`: `layout`, `lvsdb` and `schematic`, each a path or `null`, `gerber_settings` for a Gerber
+  fabrication job and `board_stack` for its `--board-stack` file, and
   `device_capacitance_references` when `--check-device-caps` is requested,
   `pex_result` with `--from-result` and `pex_input` with `--from-pex-input`
 - `stage`: the stage the run was in when it ended or was killed: `arguments`, `magic`, `lvs`,
@@ -847,7 +848,7 @@ again. KPEX checks its exact bytes, technology selection, extraction settings, d
 connectivity against the result before writing the netlists. Neither run reads the original design
 files or catalog, and neither writes separate connectivity or geometry files.
 
-A layout-based result records the fingerprints of the supplied `--gds`, `--schematic`
+A layout-based result records the fingerprints of the supplied `--layout`, `--schematic`
 and `--lvsdb` files. When the run performed LVS it records the generated database as an artifact.
 It also records the connectivity snapshot and extraction geometry as artifacts beside the result.
 
@@ -879,7 +880,7 @@ still requires `KLayout` and runs only during extraction.
 For a layout-based result it checks the following before reading the layout.
 - the SHA256 of the resolved technology
 - each extraction setting, by its option
-- the SHA256 of `--lvsdb`, `--gds` and `--schematic`, and that the run has the same inputs as the result
+- the SHA256 of `--lvsdb`, `--layout` and `--schematic`, and that the run has the same inputs as the result
 - the cell, once the inputs name it
 
 It writes the netlists from the result's connectivity snapshot, without reading or preparing the
@@ -1095,7 +1096,7 @@ markers against nominal model values from the tech info's device mappings. Devic
 reference are named in warnings. A layout without any supported device is an error.
 `--check-device-caps references.json` instead selects only the file's device/terminal pairs,
 overriding the automatic selection with explicit references and optional ratio bounds. It needs `--2.5D`, `--blackbox y`,
-`--mode CC` or `--mode RC`, and the original `--gds`. Adding `--gds` to `--lvsdb` supplies the
+`--mode CC` or `--mode RC`, and the original `--layout`. Adding `--layout` to `--lvsdb` supplies the
 recognition markers without rerunning LVS. Device abstracts in an LVS database can contain only
 terminal pins, so their bounding boxes do not define the recognition markers.
 

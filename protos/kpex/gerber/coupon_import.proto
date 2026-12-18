@@ -27,7 +27,9 @@ import "kpex/pex25d/pex25d_ground.proto";
 
 // Protobuf JSON passed to pex25d import --from gerber --supporting settings=...
 message GerberCouponSettings {
-    // Omit when using --supporting stack=<TechnologyDataset protobuf JSON>.
+    // A packaged board stack by its ID, and one of its material scenarios (default is its only one).
+    // Omit stack_preset with --supporting stack=<TechnologyDataset protobuf JSON> of 'pex25d import',
+    // and both with --board-stack of 'kpex pex25d'.
     string stack_preset = 1;
     string material_scenario = 2;
 

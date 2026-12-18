@@ -234,13 +234,13 @@ class KpexCLILVSCacheTest(TempDirTestCase):
         write_file(schematic_path, f".subckt {CELL_NAME} VDD VSS\n.ends\n.end\n")
 
         self.args = argparse.Namespace(
-            input_mode=InputMode.GDS,
+            input_mode=InputMode.LAYOUT,
             output_dir_path=self.output_dir_path,
             cache_dir_path=os.path.join(self.tmp_dir, 'output', '.kpex_cache'),
             cache_lvs=True,
             pdk='ihp-sg13g2',
-            gds_path=self.gds_path,
-            effective_gds_path=self.gds_path,
+            layout_path=self.gds_path,
+            effective_layout_path=self.gds_path,
             effective_schematic_path=schematic_path,
             effective_cell_name=CELL_NAME,
             klayout_exe_path='klayout',

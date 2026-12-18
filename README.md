@@ -56,6 +56,17 @@ releases still require `klayout-pex` and belong in a separate environment.
 
 After that, you should be able to run `kpex --help`.
 
+## Layout input
+
+`kpex extract` and `kpex pex25d` read the layout of `--layout PATH`. They tell its kind by its content,
+not by its suffix:
+
+- a layout that KLayout reads, for LVS: GDS2, OASIS, CIF, DXF and LStream, LEF/DEF and MAG by suffix
+- a Gerber fabrication job, a ZIP archive or directory, which `kpex pex25d` reads
+  (see [PCB stackups and Gerber artwork](#pcb-stackups-and-gerber-artwork))
+
+`--gds` and `-g` are deprecated names of `--layout`.
+
 ## Capacitance calibration
 
 Start with the [calibration studies](calibration/README.md) and the
@@ -76,7 +87,7 @@ Otherwise, it retains ports from labels in child cells. `--port-labels top` alwa
 Both preserve existing ports named by top-level text labels without pin shapes, and the substrate port.
 Labels in child cells still name internal nets and ports of excluded device models.
 
-The default is `auto`. Supply `--gds` alongside `--lvsdb` to identify top-level labels: the LVS database has
+The default is `auto`. Supply `--layout` alongside `--lvsdb` to identify top-level labels: the LVS database has
 flattened them. With `--lvsdb` alone, `auto` retains hierarchical labels, and `top` reports an error.
 
 ## Devices without simulation mappings
@@ -85,7 +96,7 @@ Netlist export stops by default when a retained LVS device has no model mapping 
 data. To extract parasitics while keeping these devices for later model integration, opt in explicitly:
 
 ```sh
-kpex extract --pdk sky130A --gds design.gds --2.5D --mode CC --unmapped-devices keep
+kpex extract --pdk sky130A --layout design.gds --2.5D --mode CC --unmapped-devices keep
 ```
 
 `keep` uses KLayout's native LVS representation, including the class name as the model name,
@@ -225,11 +236,15 @@ It includes a plated via, a neighbouring trace and floating copper. These
 commands import the artwork, check the geometry and write a solver deck.
 
 ```sh
-pex25d import examples/pcb/board/artwork --from gerber \
-  --supporting settings=examples/pcb/board/settings.pb.json -o board.pex25d
-pex25d resolve board.pex25d --strict -o board.pex25d.scene.pb
+kpex pex25d --layout examples/pcb/board/artwork --gerber-settings examples/pcb/board/settings.pb.json \
+  --strict --out-file board.pex25d --out-scene board.pex25d.scene.pb
 pex25d export board.pex25d.scene.pb --to fastercap --out-dir board-deck --prefix board
 ```
+
+`kpex pex25d` reads no PDK, LVS or IC extraction options for a Gerber fabrication job. It selects the
+board stack either by the `stack_preset` and `material_scenario` of the settings, or by
+`--board-stack ID|PATH`, with `--board-material-scenario ID` if the stack has more than one.
+`pex25d import --from gerber` imports a job without the run directory and result file of `kpex`.
 
 For your own two- or four-layer rigid board, pass the fabrication directory
 or ZIP instead of the example directory. Include copper, an unplated outline
@@ -414,7 +429,7 @@ extraction settings in one `PEXInput` file. For example, either prepare a layout
 save the input while extracting from an existing LVS database.
 
 ```bash
-kpex extract --pdk sky130A --2.5D --mode CC --gds inv.gds --prepare-only --out-pex-input inv.pb
+kpex extract --pdk sky130A --2.5D --mode CC --layout inv.gds --prepare-only --out-pex-input inv.pb
 kpex extract --pdk sky130A --2.5D --mode C --lvsdb inv.lvsdb.gz --out-pex-input inv_c.pb
 ```
 
@@ -455,11 +470,11 @@ For a result extracted from a layout or LVS database, give the original inputs a
 For example, to write the netlists again in a different format, run
 
 ```bash
-kpex extract --pdk sky130A --2.5D --mode RC --gds inv.gds --schematic inv.spice \
+kpex extract --pdk sky130A --2.5D --mode RC --layout inv.gds --schematic inv.spice \
     --from-result output/inv__inv/inv_k25d_pex_result.pb --netlist-format dspf
 ```
 
-- Give the inputs, technology and extraction options of the extraction: `--gds`, `--lvsdb`, `--schematic`,
+- Give the inputs, technology and extraction options of the extraction: `--layout`, `--lvsdb`, `--schematic`,
   `--corner`, `--tech-catalog`, `--mode`, `--blackbox`, `--halo`, `--scale`, `--port-labels`, `--diel`
   and the exclusion options. A difference is an error that lists each saved and given value,
   before the layout is read

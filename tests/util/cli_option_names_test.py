@@ -84,9 +84,14 @@ def test_kpex_reads_former_option_names():
     args = KpexCLI.parse_args(['extract', '--pdk', 'sky130A', '--gds', 'x.gds', '--out_dir', 'out',
                                '--netlist_format', 'vacask', '--magic_pre_flatten', '--log_level', 'debug'],
                               env=Env.from_os_environ())
-    assert (args.output_dir_base_path, args.netlist_format, args.magic_pre_flatten) == ('out', 'vacask', True)
+    assert (args.layout_path, args.output_dir_base_path, args.netlist_format, args.magic_pre_flatten) == \
+           ('x.gds', 'out', 'vacask', True)
     assert [former for former, _ in args.deprecated_options] == \
-           ['--out_dir', '--netlist_format', '--magic_pre_flatten', '--log_level']
+           ['--gds', '--out_dir', '--netlist_format', '--magic_pre_flatten', '--log_level']
+    # NOTE: -g was the short name of --gds, which --layout has none of
+    args = KpexCLI.parse_args(['pex25d', '--pdk', 'sky130A', '-g', 'x.gds', '--out-file', 'x.pex25d'],
+                              env=Env.from_os_environ())
+    assert (args.layout_path, args.deprecated_options) == ('x.gds', [('-g', 'use --layout')])
 
 
 @allure.parent_suite("Unit Tests")
@@ -115,7 +120,7 @@ def test_magic_log_analyzer_reads_former_option_names(tmp_path):
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI")
 @pytest.mark.parametrize('parse', [
-    lambda *a: KpexCLI.parse_args(['extract', '--pdk', 'sky130A', '--gds', 'x.gds', *a], env=Env.from_os_environ()),
+    lambda *a: KpexCLI.parse_args(['extract', '--pdk', 'sky130A', '--layout', 'x.gds', *a], env=Env.from_os_environ()),
     lambda *a: Pex25DCLI().parse_args([*a, 'plugins']),
     lambda *a: NetlistCLI().parse_args([*a, 'convert', 'x.spice', '--to', 'vacask']),
 ], ids=['kpex', 'pex25d', 'netlist'])

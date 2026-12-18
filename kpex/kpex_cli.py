@@ -75,6 +75,7 @@ from .common.path_validation import (
 from .env import EnvVar, Env
 from ._pex_input_replay import PEXInputReplay, PreparationOption
 from .extraction_engine import ExtractionEngine
+from .layout_format import LayoutFormat, SUPPORTED_LAYOUT_FORMATS, layout_format
 from .fastercap.fastercap_input_builder import FasterCapInputBuilder
 from .fastercap.fastercap_error import FasterCapError
 from .fastcap.fastcap_runner import run_fastcap, fastcap_parse_capacitance_matrix
@@ -229,6 +230,9 @@ _MAGIC_DIRECTORY_PREFIX: Final[str] = 'magic_'
 _SOLVER_INPUT_DIRECTORY: Final[str] = 'FasterCap_Input_Files'
 _GEOMETRY_DIRECTORY: Final[str] = 'Geometries'
 
+# A --board-stack that ends in it names a TechnologyDataset protobuf JSON file, else a packaged board stack
+BOARD_STACK_FILE_SUFFIX: Final[str] = '.json'
+
 # The options of 'kpex pex25d' that name the files of its artifacts, '-' for standard output, and their attributes
 PEX25D_OUTPUT_OPTIONS: Final[Tuple[Tuple[str, str], ...]] = (('--out-file', 'pex25d_file_path'),
                                                              ('--out-scene', 'pex25d_scene_path'))
@@ -240,7 +244,8 @@ class ArgumentValidationError(Exception):
 
 class InputMode(StrEnum):
     LVSDB = "lvsdb"
-    GDS = "gds"
+    LAYOUT = "layout"  # a layout that KLayout reads, for LVS
+    GERBER_JOB = "gerber_job"  # a fabrication job of a PCB, for 'kpex pex25d'
     PEX_INPUT = "pex_input"
 
 
@@ -397,8 +402,8 @@ class KpexCLI:
         if default_pdk:
             pdk_help += f" (default is '{default_pdk}')"
 
+        # NOTE: required, but not for a Gerber fabrication job or a saved PEX input (see parse_args)
         group_pex.add_argument("--pdk", dest="pdk", action=PreparationOption,
-                               required=default_pdk is None and not include_spice_output,
                                type=PDK.from_string, choices=all_pdk_choices,
                                help=pdk_help, default=default_pdk)
 
@@ -463,8 +468,12 @@ class KpexCLI:
                                  include_schematic: bool = True):
         group_pex_input = parser.add_argument_group("Parasitic Extraction Input",
                                                          description="Either LVS is run, or an existing LVSDB is used")
-        group_pex_input.add_argument("--gds", "-g", dest="gds_path", default=None,
-                                     help="GDS path (for LVS)")
+        add_argument_with_former_name(group_pex_input, "--layout", "--gds", former_short_names=('-g',),
+                                      dest="layout_path", default=None, metavar='PATH',
+                                      help="Layout, told apart by its content: a file that KLayout reads (GDS2, "
+                                           "OASIS, CIF, DXF, LStream; LEF/DEF and MAG by suffix), for LVS, "
+                                           "or with 'kpex pex25d' a Gerber fabrication job of a PCB "
+                                           "(a ZIP or directory of Gerber X2/RS-274X and Excellon files)")
         if include_schematic:
             group_pex_input.add_argument("--schematic", "-s", dest="schematic_path",
                                          help="Schematic SPICE netlist path. Unambiguously matched nets without "
@@ -484,7 +493,7 @@ class KpexCLI:
         # one, should be writing PEX25D, not passing LVSDBs around.
         group_pex_input.add_argument("--lvsdb", "-l", dest="lvsdb_path", default=None,
                                      help="KLayout PEX-LVSDB path from a previous run "
-                                          "(bypass PEX-LVS, also with --gds, which then gives what the LVSDB "
+                                          "(bypass PEX-LVS, also with --layout, which then gives what the LVSDB "
                                           "lacks, e.g. the shapes of --exclusion-markers). Developer shortcut for "
                                           "re-running without repeating LVS; not an "
                                           "interchange format — use PEX25D for that")
@@ -493,7 +502,7 @@ class KpexCLI:
         group_pex_input.add_argument("--port-labels", choices=PORT_LABEL_MODES, action=PreparationOption, default='auto',
                                      help="Port labels: auto uses top-level labels when the top has a pin label, "
                                           "otherwise labels of the whole hierarchy; top always uses top-level "
-                                          "labels. Needs --gds to identify top-level labels; with --lvsdb alone, "
+                                          "labels. Needs --layout to identify top-level labels; with --lvsdb alone, "
                                           "auto keeps hierarchical labels (default is %(default)s)")
 
         group_pex_input.add_argument("--cache-lvs", dest="cache_lvs",
@@ -692,7 +701,7 @@ class KpexCLI:
                                nargs='?', const='',
                                help='Compare marker-internal capacitor-plate coupling with nominal tech-info '
                                     'model references. An optional JSON file replaces the selection with explicit '
-                                    'references and ratio bounds. Needs --gds, --2.5D, --blackbox y and --mode C, CC or RC. '
+                                    'references and ratio bounds. Needs --layout, --2.5D, --blackbox y and --mode C, CC or RC. '
                                     'Reports only referenced device/terminal pairs, without default ratio bounds')
         group_25d.add_argument("--reduce", dest="reduce_mode",
                                default=ReductionMode.DEFAULT.value, choices=[m.value for m in ReductionMode],
@@ -744,7 +753,7 @@ class KpexCLI:
                                 "across them, 'ports' does the same, but each cut of a net at a marker and each "
                                 "device terminal within it is a port of the netlist, for a model to connect, "
                                 "named after the pin of the net within the marker nearest to it, otherwise "
-                                "<net>__m<marker>_<number>. Needs --gds, which has the markers. "
+                                "<net>__m<marker>_<number>. Needs --layout, which has the markers. "
                                 + render_enum_help(topic='exclusion_markers', enum_cls=ExclusionMarkerMode))
         group.add_argument("--exclusion-marker-layer", dest='exclusion_marker_layers', action='append',
                            default=None, metavar='LAYER',
@@ -760,7 +769,7 @@ class KpexCLI:
                                 "routing over it stays extracted, and leave out its devices. Where a net enters "
                                 "it is a port of the netlist: PREFIX__PIN by a label of the cell on the net, "
                                 "by the terminal of a removed device, otherwise PREFIX__NET_NUMBER, the prefix "
-                                "by default the name of the cell and a number. Needs --gds. Repeatable")
+                                "by default the name of the cell and a number. Needs --layout. Repeatable")
         group.add_argument("--cut-keep-net", dest='cut_kept_net_patterns', action='append', default=None,
                            metavar='NET',
                            help="Extract the shapes of the net (a name, or a glob pattern) within the cells "
@@ -837,6 +846,24 @@ class KpexCLI:
                                            "mainly when diffing generated output against a "
                                            "hand-written file.")
 
+    @staticmethod
+    def _add_board_input_arguments(parser: argparse.ArgumentParser):
+        group_board = parser.add_argument_group(
+            "Board Input",
+            description="For a Gerber fabrication job as --layout. Either --board-stack or the stack_preset of "
+                        "--gerber-settings selects the board stack, not both")
+        group_board.add_argument("--gerber-settings", dest="gerber_settings_path", default=None, metavar='PATH',
+                                 help="Settings of the import: GerberCouponSettings protobuf JSON with the "
+                                      "electrical reference, the air above and below, plating, net seeds, roles "
+                                      "of files and solder masks, and optionally the board stack "
+                                      "(stack_preset and material_scenario). Required for a Gerber fabrication job")
+        group_board.add_argument("--board-stack", dest="board_stack", default=None, metavar='ID|PATH',
+                                 help="Board stack: a packaged one by its ID, e.g. JLC04161H-7628, or a "
+                                      "TechnologyDataset protobuf JSON file (a name ending in .json)")
+        group_board.add_argument("--board-material-scenario", dest="board_material_scenario", default=None,
+                                 metavar='ID',
+                                 help="Material scenario of --board-stack (default is its only one)")
+
     # ------------------------------------------------------------------ parsing
 
     @staticmethod
@@ -887,8 +914,8 @@ class KpexCLI:
         parser_pex25d = subparsers.add_parser(
             "pex25d",
             help="Generate PEX25D solver input from a layout, without running a solver",
-            description="Run LVS for connectivity and write the scene as PEX25D, stopping "
-                        "before any engine is started. This is the cut point in the "
+            description="Run LVS for connectivity, or import a Gerber fabrication job, and write "
+                        "the scene as PEX25D, stopping before any engine is started. This is the cut point in the "
                         "pipeline that lets the geometry be inspected, archived, diffed, "
                         "or handed to somebody else's solver. Format-only work on the "
                         "result — validating, re-encoding, exporting to an engine's "
@@ -897,6 +924,7 @@ class KpexCLI:
         KpexCLI._add_special_options(parser_pex25d)
         KpexCLI._add_pex_setup_arguments(parser_pex25d, env, include_spice_output=False)
         KpexCLI._add_pex_input_arguments(parser_pex25d, include_schematic=False)
+        KpexCLI._add_board_input_arguments(parser_pex25d)
         KpexCLI._add_extraction_options(parser_pex25d)
         KpexCLI._add_tech_arguments(parser_pex25d)
         KpexCLI._add_pex25d_output_arguments(parser_pex25d)
@@ -916,13 +944,15 @@ class KpexCLI:
         if args.command == 'calibrate':
             return args
         args.device_capacitance_references = None
+        args.layout_format = KpexCLI._check_layout_input(args, parser_extract if args.command == 'extract'
+                                                         else parser_pex25d)
         if args.command == 'extract':
             if args.from_pex_input_path is not None or args.prepare_only or args.out_pex_input_path is not None:
                 KpexCLI._check_pex_input_options(args, parser_extract)
             if (args.from_result_path is not None and args.run_2_5D and args.from_pex_input_path is None
-                    and args.gds_path is None and args.lvsdb_path is None):
+                    and args.layout_path is None and args.lvsdb_path is None):
                 parser_extract.error('--from-result needs --from-pex-input for a saved PEX input, '
-                                     'or the original --gds or --lvsdb for a layout extraction')
+                                     'or the original --layout or --lvsdb for a layout extraction')
             if args.from_pex_input_path is None and args.pdk is None:
                 parser_extract.error('the following arguments are required: --pdk')
             if args.run_magic and args.magicrc_path is None:
@@ -957,17 +987,17 @@ class KpexCLI:
                 except ArtifactError as exc:
                     parser_extract.error(f'--from-result: {exc}')
             if args.device_capacitance_reference_path is not None:
-                if not args.run_2_5D or not args.blackbox_devices or not args.pex_mode.need_capacitance() or not args.gds_path:
-                    parser_extract.error('--check-device-caps needs --gds, --2.5D, --blackbox y and --mode C, CC or RC')
+                if not args.run_2_5D or not args.blackbox_devices or not args.pex_mode.need_capacitance() or not args.layout_path:
+                    parser_extract.error('--check-device-caps needs --layout, --2.5D, --blackbox y and --mode C, CC or RC')
                 try:
                     if args.device_capacitance_reference_path:
                         args.device_capacitance_references = read_device_capacitance_references(
                             args.device_capacitance_reference_path)
                 except DeviceCapacitanceCheckError as exc:
                     parser_extract.error(str(exc))
-        if args.port_labels == 'top' and args.gds_path is None and getattr(args, 'from_pex_input_path', None) is None:
+        if args.port_labels == 'top' and args.layout_path is None and getattr(args, 'from_pex_input_path', None) is None:
             parser = parser_extract if args.command == 'extract' else parser_pex25d
-            parser.error("--port-labels top needs --gds, also with --lvsdb, "
+            parser.error("--port-labels top needs --layout, also with --lvsdb, "
                          "as the LVS database has flattened its labels")
         # NOTE: before the first write, to --out-result, also of a run that fails (see main);
         #       the files of the run are checked once validate_args knows them (#804)
@@ -1004,6 +1034,56 @@ class KpexCLI:
         return args
 
     @staticmethod
+    def _check_layout_input(args: argparse.Namespace, parser: argparse.ArgumentParser) -> Optional[LayoutFormat]:
+        """
+        Checks the options that depend on the kind of --layout, before the layout or a PDK is read
+
+        :return: the kind of --layout, or None without one, or if it can't be read, which validate_args reports
+        """
+        found = None
+        if args.layout_path is not None:
+            try:
+                found = layout_format(Path(args.layout_path))
+            except OSError:
+                return None  # NOTE: validate_args reports it, also without a PDK
+        if found != LayoutFormat.GERBER_JOB:
+            board_options = [name for name, given in (
+                ('--gerber-settings', getattr(args, 'gerber_settings_path', None) is not None),
+                ('--board-stack', getattr(args, 'board_stack', None) is not None),
+                ('--board-material-scenario', getattr(args, 'board_material_scenario', None) is not None))
+                             if given]
+            if board_options:
+                parser.error(f"{', '.join(board_options)}: only for a Gerber fabrication job as --layout"
+                             + (f", not for --layout {args.layout_path}" if args.layout_path else ""))
+            if args.command == 'pex25d' and args.pdk is None:
+                parser.error('the following arguments are required: --pdk')
+            return found
+        if args.command != 'pex25d':
+            parser.error(f"--layout {args.layout_path} is a Gerber fabrication job, which 'kpex pex25d' reads, "
+                         f"'kpex {args.command}' needs a layout for LVS")
+        # NOTE: the board stack and the artwork replace what these options select. --pdk only if given,
+        #       not by its default of the environment, e.g. in IIC-OSIC-TOOLS
+        explicit = getattr(args, 'preparation_options', set())
+        ic_options = [name for name, given in (
+            ('--pdk', '--pdk' in explicit), ('--corner', args.corner is not None),
+            ('--tech-catalog', args.tech_catalog_path is not None), ('--lvsdb', args.lvsdb_path is not None),
+            ('--cell', args.cell_name is not None), ('--port-labels', '--port-labels' in explicit),
+            ('--cache-lvs', not args.cache_lvs), ('--cache-dir', args.cache_dir_path is not None),
+            ('--lvs-verbose', args.klayout_lvs_verbose), ('--blackbox', '--blackbox' in explicit),
+            ('--diel', '--diel' in explicit), ('--grid', args.pex25d_grid != DEFAULT_GRID_UM),
+            ('--domain-margin', args.pex25d_domain_margin is not None),
+            ('--with-source-refs', args.pex25d_with_source_refs)) if given]
+        if ic_options:
+            parser.error(f"--layout {args.layout_path} is a Gerber fabrication job, not for the options of "
+                         f"layouts for LVS: {', '.join(ic_options)}")
+        if args.gerber_settings_path is None:
+            parser.error(f"--layout {args.layout_path} is a Gerber fabrication job, which needs --gerber-settings")
+        if args.board_material_scenario is not None and args.board_stack is None:
+            parser.error("--board-material-scenario is a material scenario of --board-stack, which is not given")
+        args.pdk = None
+        return found
+
+    @staticmethod
     def _check_pex_input_options(args: argparse.Namespace, parser: argparse.ArgumentParser):
         replay = args.from_pex_input_path is not None
         option = '--from-pex-input' if replay else '--prepare-only' if args.prepare_only else '--out-pex-input'
@@ -1020,7 +1100,7 @@ class KpexCLI:
         ) if given]
         if replay:
             unsupported.extend(name for name, given in (
-                ('--gds', args.gds_path is not None), ('--lvsdb', args.lvsdb_path is not None),
+                ('--layout', args.layout_path is not None), ('--lvsdb', args.lvsdb_path is not None),
                 ('--tech-catalog', args.tech_catalog_path is not None), ('--prepare-only', args.prepare_only),
                 ('--out-pex-input', args.out_pex_input_path is not None),
             ) if given)
@@ -1074,6 +1154,55 @@ class KpexCLI:
                     parser.error(', '.join(conflicts))
             except (OSError, ArtifactError) as exc:
                 parser.error(f"--out-pex-input: {exc}")
+
+    @staticmethod
+    def unreadable_layout_message(path: str) -> str:
+        """
+        :return: the error of a --layout that can't be read, of a kind that is unknown: a layout for LVS or a board
+        """
+        return f"Can't read layout file at path {path}"
+
+    @staticmethod
+    def _select_board_stack(args: argparse.Namespace) -> bool:
+        """
+        Reads --gerber-settings and selects the board stack of the Gerber fabrication job, before its artwork is read
+
+        :return: whether it found errors, which it logged
+        """
+        from .gerber.pex25d_importer import read_coupon_settings
+        from .pcb_stackup import available_board_stackups, load_board_stackup
+        from .plugin_api.v1 import ImporterError
+
+        settings_path = args.gerber_settings_path
+        try:
+            args.gerber_settings, args.gerber_settings_data = read_coupon_settings(Path(settings_path))
+        except ImporterError as exc:
+            error(f"--gerber-settings {settings_path}: {exc}")
+            return True
+        settings = args.gerber_settings
+        stack: Union[str, Path]
+        if args.board_stack is not None:
+            selected_by_settings = [name for name in ('stack_preset', 'material_scenario') if getattr(settings, name)]
+            if selected_by_settings:
+                error(f"--board-stack {args.board_stack} and the {' and '.join(selected_by_settings)} of "
+                      f"--gerber-settings {settings_path} both select the board stack, give one of them")
+                return True
+            source = f"--board-stack {args.board_stack}"
+            stack = Path(args.board_stack) if KpexCLI.board_stack_file(args) else args.board_stack
+            scenario = args.board_material_scenario
+        elif settings.stack_preset:
+            source = f"--gerber-settings {settings_path}"
+            stack, scenario = settings.stack_preset, settings.material_scenario
+        else:
+            error(f"Select the board stack with --board-stack, or with the stack_preset of --gerber-settings "
+                  f"{settings_path}, packaged: {', '.join(available_board_stackups())}")
+            return True
+        try:
+            args.board_stack_selection = load_board_stackup(stack, scenario)
+        except TechDefError as exc:
+            error(f"{source}: {exc}")
+            return True
+        return False
 
     @staticmethod
     def _validate_live_technology(args: argparse.Namespace) -> bool:
@@ -1150,7 +1279,15 @@ class KpexCLI:
                 raise ArgumentValidationError(str(exc)) from exc
             args.output_dir_path = directory
 
-        if replay_path is None:
+        gerber_job = getattr(args, 'layout_format', None) == LayoutFormat.GERBER_JOB
+        if args.pdk is None and args.layout_path is not None and getattr(args, 'layout_format', None) is None:
+            # NOTE: of a layout that can't be read, the kind is unknown, and so whether the run needs a PDK,
+            #       without which it has no technology to resolve
+            error(KpexCLI.unreadable_layout_message(args.layout_path))
+            raise ArgumentValidationError(f"Can't read {args.layout_path}")
+        if gerber_job:
+            args.tech_info = None  # NOTE: a board has its board stack
+        elif replay_path is None:
             found_errors = KpexCLI._validate_live_technology(args)
 
         rule('Input Layout')
@@ -1160,9 +1297,9 @@ class KpexCLI:
         if args.command == 'extract':
             # check engines VS input possiblities
             match (args.run_magic, args.run_fastcap, args.run_fastercap, args.run_2_5D,
-                   args.gds_path, args.lvsdb_path):
+                   args.layout_path, args.lvsdb_path):
                 case (True, _, _, _, None, _):
-                    error(f"Running PEX engine MAGIC requires --gds (--lvsdb not possible)")
+                    error(f"Running PEX engine MAGIC requires --layout (--lvsdb not possible)")
                     found_errors = True
                 case (False, False, False, False, _, _): # at least one engine must be activated
                     error("No PEX engines activated")
@@ -1178,7 +1315,7 @@ class KpexCLI:
                     rich.print(rich.markdown.Markdown(engine_help, style='argparse.text'))
                     found_errors = True
                 case (_, _, _, _, None, None) if replay_path is None:
-                    error(f"Neither GDS nor LVSDB was provided")
+                    error(f"Neither --layout nor --lvsdb was given")
                     found_errors = True
 
             args.reduce_mode = ReductionMode(args.reduce_mode)
@@ -1218,8 +1355,8 @@ class KpexCLI:
                     found_errors = True
             for exclusion_option in filter(None, layout_options):
                 # NOTE: the LVS database only has the shapes of nets
-                if args.gds_path is None:
-                    error(f"{exclusion_option} reads its shapes from the layout, so it needs --gds, also with --lvsdb")
+                if args.layout_path is None:
+                    error(f"{exclusion_option} reads its shapes from the layout, so it needs --layout, also with --lvsdb")
                     found_errors = True
 
             # NOTE: in the order they run
@@ -1316,7 +1453,7 @@ class KpexCLI:
             try:
                 args.rcx25_inputs = extraction_input_provenance(
                     technology=args.tech_info.selection.to_proto(),
-                    layout_path=args.gds_path or None,
+                    layout_path=args.layout_path or None,
                     lvs_database_path=args.lvsdb_path or None,
                     schematic_path=args.schematic_path or None)
             except OSError as exc:
@@ -1325,19 +1462,32 @@ class KpexCLI:
 
         # input mode: LVS or existing LVSDB?
         export_gds = False
-        if args.gds_path:
+        if gerber_job:
+            info(f"Gerber fabrication job passed, importing its artwork with the board stack")
+            args.input_mode = InputMode.GERBER_JOB
+            found_errors = KpexCLI._select_board_stack(args) or found_errors
+            create_run_directory(input_file_stem(os.path.abspath(args.layout_path)))
+        elif args.layout_path:
             if args.lvsdb_path is None:
                 if args.saved_result is not None:
-                    info(f"GDS input file passed, with the connectivity snapshot of the saved result")
+                    info(f"Layout input file passed, with the connectivity snapshot of the saved result")
                 else:
-                    info(f"GDS input file passed, running in LVS mode")
-            args.input_mode = InputMode.GDS
-            if not os.path.isfile(args.gds_path):
-                error(f"Can't read GDS file (LVS input) at path {args.gds_path}")
+                    info(f"Layout input file passed, running in LVS mode")
+            args.input_mode = InputMode.LAYOUT
+            if not os.path.isfile(args.layout_path):
+                error(KpexCLI.unreadable_layout_message(args.layout_path))
                 found_errors = True
             else:
                 args.layout = kdb.Layout()
-                args.layout.read(args.gds_path)
+                try:
+                    args.layout.read(args.layout_path)
+                except RuntimeError as exc:
+                    # NOTE: KLayout tells the stream formats apart by their content, e.g. not a Gerber file
+                    if 'unknown format' in str(exc):
+                        error(f"--layout {args.layout_path}: unknown layout format. {SUPPORTED_LAYOUT_FORMATS}")
+                    else:
+                        error(f"--layout {args.layout_path}: KLayout can't read it: {exc}")
+                    raise ArgumentValidationError(str(exc)) from exc
 
                 top_cells = args.layout.top_cells()
 
@@ -1350,12 +1500,12 @@ class KpexCLI:
                             found_cell = cell
                             break
                     if not found_cell:
-                        error(f"Could not find cell {args.cell_name} in GDS {args.gds_path}")
+                        error(f"Could not find cell {args.cell_name} in layout {args.layout_path}")
                         found_errors = True
 
                     export_gds = len(top_cells) != 1 or top_cells[0].name != args.cell_name
                     if not export_gds:
-                        info(f"Found cell {args.cell_name} in GDS {args.gds_path} (only top cell)")
+                        info(f"Found cell {args.cell_name} in layout {args.layout_path} (only top cell)")
 
                 else:  # find top cell
                     if len(top_cells) == 1:
@@ -1363,16 +1513,16 @@ class KpexCLI:
                         info(f"No explicit top cell specified, using top cell '{args.effective_cell_name}'")
                     else:
                         args.effective_cell_name = 'TOP'
-                        error(f"Could not determine the default top cell in GDS {args.gds_path}, "
+                        error(f"Could not determine the default top cell in layout {args.layout_path}, "
                               f"there are multiple: {', '.join([c.name for c in top_cells])}. "
                               f"Use --cell to specify the cell")
                         found_errors = True
 
                 # MAGIC reads GDS2 only. Export the selected hierarchy just as for --cell.
                 # Explicit pre-flattening already writes its own GDS2 copy.
-                args.effective_gds_path = args.gds_path
+                args.effective_layout_path = args.layout_path
                 if args.run_magic and not args.magic_pre_flatten and not export_gds:
-                    export_gds = not KpexCLI._is_gds2(args.gds_path)
+                    export_gds = not KpexCLI._is_gds2(args.layout_path)
         if args.lvsdb_path is not None:
             info(f"LVSDB input file passed, bypassing LVS")
             args.input_mode = InputMode.LVSDB
@@ -1391,9 +1541,9 @@ class KpexCLI:
                     #       (the snapshot is compared with the cell of the result, see stale_result_problems)
                     top_cell_name = args.saved_result.top_cell_extraction_result.cell_name
                 if top_cell_name is not None:
-                    if args.gds_path and not found_errors and args.effective_cell_name != top_cell_name:
+                    if args.layout_path and not found_errors and args.effective_cell_name != top_cell_name:
                         error(f"The LVS database {args.lvsdb_path} is of the cell {top_cell_name}, "
-                              f"not of the cell {args.effective_cell_name} of the GDS {args.gds_path}")
+                              f"not of the cell {args.effective_cell_name} of the layout {args.layout_path}")
                         found_errors = True
                     args.effective_cell_name = top_cell_name
 
@@ -1422,8 +1572,8 @@ class KpexCLI:
         if hasattr(args, 'effective_cell_name'):
             run_dir_id: str
             match args.input_mode:
-                case InputMode.GDS:
-                    run_dir_id = f"{input_file_stem(args.gds_path)}__{args.effective_cell_name}"
+                case InputMode.LAYOUT:
+                    run_dir_id = f"{input_file_stem(args.layout_path)}__{args.effective_cell_name}"
                 case InputMode.LVSDB:
                     run_dir_id = f"{input_file_stem(args.lvsdb_path)}__{args.effective_cell_name}"
                 case InputMode.PEX_INPUT:
@@ -1433,10 +1583,10 @@ class KpexCLI:
 
             create_run_directory(run_dir_id)
             if export_gds:
-                args.effective_gds_path = _LayoutPreparationPaths.of(args).exported_gds
+                args.effective_layout_path = _LayoutPreparationPaths.of(args).exported_gds
             if getattr(args, 'prepare_only', False) and args.out_pex_input_path is None:
                 args.out_pex_input_path = KpexCLI.kpex_2_5d_output_path(args, 'input.pb')
-            if args.input_mode == InputMode.GDS:
+            if args.input_mode == InputMode.LAYOUT:
                 args.effective_schematic_path = _LayoutPreparationPaths.of(args).dummy_schematic
 
         if args.cache_dir_path is None:
@@ -1482,7 +1632,7 @@ class KpexCLI:
         # KLayout runs the LVS script, which the MAGIC wrapper does not need
         # ("no need to run LVS etc if only running magic engine"), which an
         # LVSDB input has already been through, and whose LVS database --from-result reads.
-        needs_lvs = getattr(args, 'input_mode', None) == InputMode.GDS and \
+        needs_lvs = getattr(args, 'input_mode', None) == InputMode.LAYOUT and \
                     (args.command != 'extract' or
                      (args.run_fastcap or args.run_fastercap or args.run_2_5D) and args.from_result_path is None)
 
@@ -1561,7 +1711,7 @@ class KpexCLI:
             reserved = protected + directories if replay_path is not None else result_files
             problems.extend(output_alias_problems(outputs, reserved))
             if args.run_magic and export_gds:
-                export = Path(args.effective_gds_path)
+                export = Path(args.effective_layout_path)
                 problems.extend(output_alias_problems([(f'GDS2 export {export}', export)], inputs + outputs))
                 problems.extend(KpexCLI.unsafe_preparation_files([export]))
             if pex_input:
@@ -1572,7 +1722,7 @@ class KpexCLI:
                 problems.extend(output_alias_problems(KpexCLI.required_directories(pex_input),
                                                       inputs + protected + outputs))
             if args.saved_result is None:
-                problems.extend(KpexCLI.unsafe_preparation_files(KpexCLI.gds_preparation_files(args)))
+                problems.extend(KpexCLI.unsafe_preparation_files(KpexCLI.layout_preparation_files(args)))
                 if needs_lvs:
                     database = Path(KpexCLI.run_lvs_database_path(args))
                     # Check before looking up the cache. On a miss KLayout can write the
@@ -1621,14 +1771,14 @@ class KpexCLI:
         # Validate paths before writing scratch files, even when the executable check below fails.
         if not found_errors and args.saved_result is None:
             if export_gds:
-                info(f"Exporting cell {args.effective_cell_name} and its hierarchy to {args.effective_gds_path}")
+                info(f"Exporting cell {args.effective_cell_name} and its hierarchy to {args.effective_layout_path}")
                 try:
-                    write_output_file(args.layout.cell(args.effective_cell_name).write, args.effective_gds_path)
+                    write_output_file(args.layout.cell(args.effective_cell_name).write, args.effective_layout_path)
                 except (OSError, RuntimeError) as exc:
-                    message = f"Cannot export {args.gds_path} to GDS2 at {args.effective_gds_path}: {exc}"
+                    message = f"Cannot export {args.layout_path} to GDS2 at {args.effective_layout_path}: {exc}"
                     error(message)
                     raise ArgumentValidationError(message) from exc
-            if args.input_mode == InputMode.GDS:
+            if args.input_mode == InputMode.LAYOUT:
                 LVSRunner.write_dummy_schematic(args.effective_schematic_path, args.effective_cell_name)
 
         exe_path_by_tool: Dict[Tool, str] = {}
@@ -1861,8 +2011,8 @@ class KpexCLI:
 
     def run_magic_extraction(self,
                              args: argparse.Namespace):
-        if args.input_mode != InputMode.GDS:
-            error(f"MAGIC engine only works with GDS input mode"
+        if args.input_mode != InputMode.LAYOUT:
+            error(f"MAGIC engine only works with --layout input"
                   f" (currently {args.input_mode})")
             return
 
@@ -1873,7 +2023,7 @@ class KpexCLI:
         self.require_safe_outputs(self.unsafe_magic_outputs(args))
 
         layout = kdb.Layout()
-        layout.read(args.effective_gds_path)
+        layout.read(args.effective_layout_path)
 
         if paths.flattened_gds is not None:
             tops = list(layout.top_cells())
@@ -1884,7 +2034,7 @@ class KpexCLI:
             gds_path = paths.flattened_gds
             layout.write(gds_path)
         else:
-            gds_path = args.effective_gds_path
+            gds_path = args.effective_layout_path
 
         prepare_magic_script(gds_path=gds_path,
                              cell_name=args.effective_cell_name,
@@ -2362,13 +2512,23 @@ class KpexCLI:
         """
         :return: the files that options name for the run to read, each described by its option
         """
-        inputs = (('--gds', args.gds_path), ('--lvsdb', args.lvsdb_path), ('--schematic', args.schematic_path),
+        inputs = (('--layout', args.layout_path), ('--lvsdb', args.lvsdb_path), ('--schematic', args.schematic_path),
                   ('--tech-catalog', args.tech_catalog_path),
                   ('--check-device-caps', getattr(args, 'device_capacitance_reference_path', None)),
                   ('--magicrc', getattr(args, 'magicrc_path', None)),
                   ('--from-result', getattr(args, 'from_result_path', None)),
-                  ('--from-pex-input', getattr(args, 'from_pex_input_path', None)))
+                  ('--from-pex-input', getattr(args, 'from_pex_input_path', None)),
+                  ('--gerber-settings', getattr(args, 'gerber_settings_path', None)),
+                  ('--board-stack', KpexCLI.board_stack_file(args)))
         return [(f'{option} {path}', Path(path)) for option, path in inputs if path]
+
+    @staticmethod
+    def board_stack_file(args: argparse.Namespace) -> Optional[str]:
+        """
+        :return: the path of the board stack that --board-stack names, if it names a file rather than a packaged one
+        """
+        value = getattr(args, 'board_stack', None)
+        return value if value is not None and value.endswith(BOARD_STACK_FILE_SUFFIX) else None
 
     @staticmethod
     def out_result_problems(args: argparse.Namespace, files: Iterable[Path], *, directories_only: bool = False
@@ -2437,7 +2597,8 @@ class KpexCLI:
             return True
         out_dir = Path(args.output_dir_base_path)
         cache = None
-        if args.cache_lvs and args.gds_path and not args.lvsdb_path:
+        # NOTE: the LVS cache is one of a PDK, which neither a board nor a layout that can't be read has without --pdk
+        if args.cache_lvs and args.layout_path and not args.lvsdb_path and args.pdk is not None:
             if args.cache_dir_path is not None:
                 cache = Path(args.cache_dir_path) / args.pdk
             elif failed_early:  # Even a catalog error can precede setup of the default cache.
@@ -2554,12 +2715,12 @@ class KpexCLI:
         yield directory / f'{args.effective_cell_name}_extracted.cir'
 
     @staticmethod
-    def gds_preparation_files(args: argparse.Namespace) -> Iterator[Path]:
+    def layout_preparation_files(args: argparse.Namespace) -> Iterator[Path]:
         """The temporary layout export and schematic written while preparing a layout."""
-        if args.input_mode == InputMode.GDS:
+        if args.input_mode == InputMode.LAYOUT:
             yield Path(args.effective_schematic_path)
-        if args.gds_path and getattr(args, 'effective_gds_path', args.gds_path) != args.gds_path:
-            yield Path(args.effective_gds_path)
+        if args.layout_path and getattr(args, 'effective_layout_path', args.layout_path) != args.layout_path:
+            yield Path(args.effective_layout_path)
 
     @classmethod
     def in_place_2_5d_outputs(cls, args: argparse.Namespace) -> Iterator[Path]:
@@ -2590,6 +2751,8 @@ class KpexCLI:
     @classmethod
     def named_engine_files(cls, args: argparse.Namespace) -> Iterator[Path]:
         """Names known from the cell alone, including files a later run can write."""
+        if args.input_mode == InputMode.GERBER_JOB:
+            return  # NOTE: a board has no cell, and only 'kpex pex25d' writes into its run directory
         yield from (Path(path) for path in _LayoutPreparationPaths.of(args))
         yield Path(cls.run_lvs_database_path(args))
         yield from cls.lvs_run_files(args)
@@ -2630,7 +2793,7 @@ class KpexCLI:
         for name in CLI_LOG_NAMES:
             yield directory / name
         if args.saved_result is None:
-            yield from cls.gds_preparation_files(args)
+            yield from cls.layout_preparation_files(args)
         if args.run_magic:
             yield from (Path(path) for path in _MagicOutputPaths.of(args) if path is not None)
         if args.run_fastercap or args.run_fastcap:
@@ -2882,7 +3045,7 @@ class KpexCLI:
         elif not inputs.HasField('lvs_database_artifact'):
             problems.append(f"--from-result {path}: the result was extracted from the LVS database "
                             f"{inputs.lvs_database_input.path}, give it with --lvsdb")
-        for option, given_path, field in (('--gds', args.gds_path, 'layout'),
+        for option, given_path, field in (('--layout', args.layout_path, 'layout'),
                                           ('--schematic', args.schematic_path, 'schematic')):
             saved_file = getattr(inputs, field) if inputs.HasField(field) else None
             if given_path and saved_file is None:
@@ -2900,14 +3063,14 @@ class KpexCLI:
     @classmethod
     def run_lvs_database_path(cls, args: argparse.Namespace) -> str:
         """
-        :return: of the LVS database that the LVS of the run writes (input mode GDS)
+        :return: of the LVS database that the LVS of the run writes (input mode layout)
         """
         return str(cls.run_directory(args) / f"{args.effective_cell_name}.lvsdb.gz")
 
     @staticmethod
     def verify_live_sources(args: argparse.Namespace, inputs: ExtractionInputProvenance, artifact_dir: Path):
         """Recheck source fingerprints before publishing prepared data or extraction results."""
-        for path, fingerprint in ((args.gds_path, inputs.layout), (args.schematic_path, inputs.schematic),
+        for path, fingerprint in ((args.layout_path, inputs.layout), (args.schematic_path, inputs.schematic),
                                   (args.lvsdb_path, inputs.lvs_database_input)):
             if path and sha256_file(Path(path)) != fingerprint.sha256:
                 raise ArtifactError(f"Extraction input '{path}' changed during the run (SHA256 mismatch)")
@@ -3297,7 +3460,7 @@ class KpexCLI:
     @staticmethod
     def lvs_cache_entry(args: argparse.Namespace) -> LVSCacheEntry:
         return LVSCacheEntry(dir_path=os.path.join(args.cache_dir_path, args.pdk,
-                                                   os.path.splitroot(os.path.abspath(args.gds_path))[-1]),
+                                                   os.path.splitroot(os.path.abspath(args.layout_path))[-1]),
                              cell_name=args.effective_cell_name)
 
     @staticmethod
@@ -3307,7 +3470,7 @@ class KpexCLI:
                                      klayout_version='' if klayout_version is None else str(klayout_version),
                                      lvs_script_path=args.lvs_script_path,
                                      script_parameters=LVSRunner.result_script_parameters(),
-                                     gds_path=args.gds_path,
+                                     gds_path=args.layout_path,
                                      cell_name=args.effective_cell_name,
                                      schematic_path=args.effective_schematic_path)
 
@@ -3317,7 +3480,7 @@ class KpexCLI:
         match args.input_mode:
             case InputMode.LVSDB:
                 lvsdb.read(args.lvsdb_path)
-            case InputMode.GDS:
+            case InputMode.LAYOUT:
                 lvs_log_path = os.path.join(args.output_dir_path, f"{args.effective_cell_name}_lvs.log")
                 lvsdb_path = self.run_lvs_database_path(args)
                 lvs_netlist_path = os.path.join(args.output_dir_path, f"{args.effective_cell_name}_extracted.cir")
@@ -3343,7 +3506,7 @@ class KpexCLI:
                     try:
                         lvs_runner.run_klayout_lvs(exe_path=args.klayout_exe_path,
                                                    lvs_script=args.lvs_script_path,
-                                                   gds_path=args.effective_gds_path,
+                                                   gds_path=args.effective_layout_path,
                                                    schematic_path=args.effective_schematic_path,
                                                    log_path=lvs_log_path,
                                                    lvsdb_path=lvsdb_path,
@@ -3432,7 +3595,7 @@ class KpexCLI:
         result = self.run_result
         result.command = args.command
         result.arguments = argv[1:]
-        result.pdk = str(args.pdk)
+        result.pdk = str(args.pdk) if args.pdk is not None else None
         result.cell = getattr(args, 'effective_cell_name', None)
         result.engines = [engine for engine, is_run in ((ExtractionEngine.MAGIC, args.run_magic),
                                                         (ExtractionEngine.FASTERCAP, args.run_fastercap),
@@ -3440,8 +3603,13 @@ class KpexCLI:
                                                         (ExtractionEngine.K25D, args.run_2_5D)) if is_run]
         result.mode = str(args.pex_mode) if args.run_2_5D else None
         result.inputs = {name: os.path.abspath(path) if path is not None else None
-                         for name, path in (('gds', args.gds_path), ('lvsdb', args.lvsdb_path),
+                         for name, path in (('layout', args.layout_path), ('lvsdb', args.lvsdb_path),
                                             ('schematic', args.schematic_path))}
+        if getattr(args, 'layout_format', None) == LayoutFormat.GERBER_JOB:
+            result.inputs['gerber_settings'] = os.path.abspath(args.gerber_settings_path)
+            board_stack_file = KpexCLI.board_stack_file(args)
+            if board_stack_file is not None:
+                result.inputs['board_stack'] = os.path.abspath(board_stack_file)
         if getattr(args, 'from_result_path', None) is not None:
             result.inputs['pex_result'] = os.path.abspath(args.from_result_path)
         if getattr(args, 'from_pex_input_path', None) is not None:
@@ -3529,7 +3697,7 @@ class KpexCLI:
             if not written_early and not self.run_result.write(announce=False):
                 sys.exit(ExitCode.USAGE)
             warn_deprecated_options(args)
-            tech_info: TechInfo = args.tech_info  # NOTE: loaded by validate_args
+            tech_info: Optional[TechInfo] = args.tech_info  # NOTE: loaded by validate_args, None for a board
 
             try:
                 match args.command:
@@ -3558,52 +3726,62 @@ class KpexCLI:
 
     def run_pex25d_generation(self,
                               args: argparse.Namespace,
-                              tech_info: TechInfo):
+                              tech_info: Optional[TechInfo]):
         """
-        The dump path: LVS for connectivity, then PEX25D out, and stop.
+        The dump path: LVS for connectivity, or the import of a Gerber fabrication job, then PEX25D out, and stop.
 
         Deliberately does not touch any engine. Everything downstream of the
         artifacts written here — validating them, re-encoding them, exporting
         them to a solver's native input — is the standalone ``pex25d`` tool's
         job, and needs neither a layout nor KLayout to do it.
+
+        :param tech_info: of the PDK, None for a Gerber fabrication job, which has its board stack
         """
+        from .gerber.pex25d_importer import import_coupon
         from .klayout.pex25d_builder import BuildError, BuilderOptions, build_pex25d_file
         from .pex25d.codec import save_artifact
         from .pex25d.resolver import ResolveError, resolve
         from .pex25d.validator import validate
+        from .plugin_api.v1 import ImporterError
 
         report = DiagnosticsReport(warnings_are_errors=args.warnings_are_errors)
 
-        rule('Prepare LVSDB')
-        self.run_result.enter(Stage.LVS)
-        lvsdb = self.create_lvsdb(args)
+        gerber_job = args.input_mode == InputMode.GERBER_JOB
+        if not gerber_job:
+            rule('Prepare LVSDB')
+            self.run_result.enter(Stage.LVS)
+            lvsdb = self.create_lvsdb(args)
 
-        pex_context = KLayoutExtractionContext.prepare_extraction(
-            top_cell=args.effective_cell_name,
-            lvsdb=lvsdb,
-            tech=tech_info,
-            blackbox_devices=args.blackbox_devices,
-            source_top_cell=args.layout.cell(args.effective_cell_name) if args.gds_path else None,
-            port_labels=args.port_labels)
+            pex_context = KLayoutExtractionContext.prepare_extraction(
+                top_cell=args.effective_cell_name,
+                lvsdb=lvsdb,
+                tech=tech_info,
+                blackbox_devices=args.blackbox_devices,
+                source_top_cell=args.layout.cell(args.effective_cell_name) if args.layout_path else None,
+                port_labels=args.port_labels)
 
-        rule('Non-empty layers in LVS database')
-        for gds_pair, layer_info in pex_context.extracted_layers.items():
-            names = [l.lvs_layer_name for l in layer_info.source_layers]
-            info(f"{gds_pair} -> ({' '.join(names)})")
+            rule('Non-empty layers in LVS database')
+            for gds_pair, layer_info in pex_context.extracted_layers.items():
+                names = [l.lvs_layer_name for l in layer_info.source_layers]
+                info(f"{gds_pair} -> ({' '.join(names)})")
 
         rule('PEX25D Generation')
         self.run_result.enter(Stage.PEX25D)
         try:
-            pex25d_file = build_pex25d_file(
-                pex_context=pex_context,
-                tech_info=tech_info,
-                cell_name=args.effective_cell_name,
-                options=BuilderOptions(
-                    grid_um=args.pex25d_grid,
-                    process_corner=tech_info.selection.scenario_id if tech_info.selection else None,
-                    with_source_refs=args.pex25d_with_source_refs,
-                    dielectric_filter=args.dielectric_filter,
-                    domain_margin_um=args.pex25d_domain_margin))
+            if gerber_job:
+                pex25d_file = import_coupon(Path(args.layout_path), args.gerber_settings, args.gerber_settings_data,
+                                            args.board_stack_selection)
+            else:
+                pex25d_file = build_pex25d_file(
+                    pex_context=pex_context,
+                    tech_info=tech_info,
+                    cell_name=args.effective_cell_name,
+                    options=BuilderOptions(
+                        grid_um=args.pex25d_grid,
+                        process_corner=tech_info.selection.scenario_id if tech_info.selection else None,
+                        with_source_refs=args.pex25d_with_source_refs,
+                        dielectric_filter=args.dielectric_filter,
+                        domain_margin_um=args.pex25d_domain_margin))
 
             # LVS may have exposed links since validation. Check both destinations before writing either.
             self.require_safe_outputs(self.unsafe_requested_outputs(self.other_output_files(args)))
@@ -3632,6 +3810,9 @@ class KpexCLI:
 
         except BuildError as e:
             error(f"Could not generate PEX25D: {e}")
+            sys.exit(ExitCode.DIAGNOSTIC_ERRORS)
+        except ImporterError as e:
+            error(f"Could not import the Gerber fabrication job: {e}")
             sys.exit(ExitCode.DIAGNOSTIC_ERRORS)
         except ResolveError as e:
             # The scene is not written: the diagnostics say why, and half a
@@ -3704,7 +3885,7 @@ class KpexCLI:
                                                                   tech=tech_info,
                                                                   blackbox_devices=args.blackbox_devices,
                                                                   source_top_cell=args.layout.cell(args.effective_cell_name)
-                                                                      if args.gds_path else None,
+                                                                      if args.layout_path else None,
                                                                   port_labels=args.port_labels,
                                                                   schematic=schematic)
         log_peak_memory('preparing the LVSDB')

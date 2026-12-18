@@ -174,13 +174,13 @@ class LVSRunnerFailureTest(unittest.TestCase):
             with open(path, 'w', encoding='utf-8') as f:
                 f.write(os.path.basename(path))
         args = argparse.Namespace(
-            input_mode=InputMode.GDS,
+            input_mode=InputMode.LAYOUT,
             output_dir_path=self.tmp_dir,
             cache_dir_path=os.path.join(self.tmp_dir, '.kpex_cache'),
             cache_lvs=True,
             pdk='ihp-sg13cmos5l',
-            gds_path=os.path.join(self.tmp_dir, 'cell.gds'),
-            effective_gds_path=os.path.join(self.tmp_dir, 'cell.gds'),
+            layout_path=os.path.join(self.tmp_dir, 'cell.gds'),
+            effective_layout_path=os.path.join(self.tmp_dir, 'cell.gds'),
             effective_schematic_path=os.path.join(self.tmp_dir, 'cell.spice'),
             effective_cell_name='cell',
             klayout_exe_path='klayout',

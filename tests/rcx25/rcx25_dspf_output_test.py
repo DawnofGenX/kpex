@@ -369,7 +369,7 @@ def test_dspf_of_ports_at_exclusion_markers_ihp_sg13g2():
     extraction = RCX25Extraction(pdk=IHP_SG13G2, pex_mode=PEXMode.R, blackbox=False)
     path_components = ('test_patterns', 'exclusion_via_across.gds.gz')
     dspf, _, _ = assert_dspf_is_consistent(extraction, *path_components,
-                                           extra_args=['--gds', IHP_SG13G2.gds_path(*path_components),
+                                           extra_args=['--layout', IHP_SG13G2.gds_path(*path_components),
                                                        '--exclusion-markers', ExclusionMarkerMode.PORTS])
     assert sorted(dspf.nets['A|B'].pins) == ['A', 'A_B__m0_0', 'B']
     assert dspf.capacitors == []

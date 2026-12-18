@@ -154,6 +154,17 @@ class FormerOptionNameTest(unittest.TestCase):
         self.assertIsNone(args)
         self.assertIn('Boolean value expected', stderr)
 
+    def test_former_short_name_is_deprecated_with_its_option(self):
+        # A renamed option can't keep the short name of its former name, e.g. -g of --gds for --layout
+        parser = argparse.ArgumentParser(prog='tool')
+        add_argument_with_former_name(parser, '--layout', '--gds', former_short_names=('-g',), dest='layout_path')
+        args, _ = parse(parser, '-g', 'x')
+        self.assertEqual(('x', [('-g', 'use --layout')]), (args.layout_path, args.deprecated_options))
+        self.assertNotIn('-g', parser.format_help())
+        args, stderr = parse(parser, '-g', 'x', '--layout', 'y')
+        self.assertIsNone(args)
+        self.assertIn('not allowed with argument', stderr)
+
     def test_warnings_name_the_new_option(self):
         args, _ = parse(parser_with_former_names(), '--output', 'x', '--pre_flatten')
         with mock.patch('kpex.util.argparse_helpers.warning') as warning_mock:

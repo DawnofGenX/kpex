@@ -68,7 +68,7 @@ def test_cli_modes_and_coupling_defaults(mode: str, policy: Optional[str], expec
 ])
 def test_invalid_combinations_fail_before_reading_layout(arguments: Sequence[str], reason: str):
     code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A',
-                                            '--gds', '/nonexistent/layout.gds', *arguments])
+                                            '--layout', '/nonexistent/layout.gds', *arguments])
     assert code == 2, output
     assert reason in ' '.join(output.split()), output
     assert 'Cannot read GDS' not in output

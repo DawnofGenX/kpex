@@ -72,7 +72,7 @@ def test_kpex_extract(pdk: PDK, installed_wheel: InstalledWheel, tmp_path: Path)
     out_dir = tmp_path / 'out'
     proc = installed_wheel.run('kpex', 'extract',
                                '--pdk', pdk,
-                               '--gds', gds_path,
+                               '--layout', gds_path,
                                '--2.5D',
                                '--out-dir', out_dir,
                                cwd=tmp_path)

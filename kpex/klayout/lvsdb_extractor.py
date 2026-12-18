@@ -330,7 +330,7 @@ class KLayoutExtractionContext:
         if port_labels not in PORT_LABEL_MODES:
             raise LVSDBError(f"Unknown port-label policy {port_labels!r}, choose from: {', '.join(PORT_LABEL_MODES)}")
         if port_labels == 'top' and source_top_cell is None:
-            raise LVSDBError("The top port-label policy needs the original layout (--gds), "
+            raise LVSDBError("The top port-label policy needs the original layout (--layout), "
                             "as the LVS database has flattened its labels")
         # NOTE: e.g. the abstract of a device the LVS script removed from the netlist is left as a top cell
         internal_top_cell = lvsdb.internal_top_cell()

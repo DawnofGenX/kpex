@@ -60,7 +60,7 @@ def capacitances(cell_name: str, *arguments: str) -> Dict[FrozenSet[str], float]
     cli = KpexCLI()
     cli.main(['main', 'extract',
               '--pdk', pdk.name,
-              '--gds', gds_path,
+              '--layout', gds_path,
               '--lvsdb', lvsdb_fixture_path(pdk.name, gds_path),
               '--out-dir', pdk.output_dir,
               '--fastercap',

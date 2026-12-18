@@ -50,7 +50,7 @@ def ports_of(pdk_name: PDKName, gds_name: str, mode: PEXMode,
     pdk = PDKTestConfig(pdk_name)
     cli = RCX25Extraction(pdk=pdk, pex_mode=mode, blackbox=False) \
         .run_kpex('test_patterns', gds_name,
-                  extra_args=['--gds', pdk.gds_path('test_patterns', gds_name), *extra_args])
+                  extra_args=['--layout', pdk.gds_path('test_patterns', gds_name), *extra_args])
     assert cli.rcx25_netlist_problems == []
     return netlist_ports(cli)
 
