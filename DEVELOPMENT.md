@@ -831,6 +831,14 @@ A rerun removes the result of an earlier run in either encoding.
 Two extractions of the same inputs save the same connectivity snapshot, extraction geometry and result,
 with the same node IDs, but for resistances, which can differ in the last place.
 
+For `R` and `RC`, the result supplies node labels and marker boxes without loading `KLayout`.
+A point marker extends five database units in each direction. A box location keeps its bounds.
+The report writer resolves resistor endpoints by node ID within each network and uses `KLayout`
+to draw a path five database units wide between the integer box centers. Labels below 1 mΩ
+use milliohms rounded to six decimal places. Other labels use ohms rounded to three decimal
+places. This display rounding leaves the stored resistance unchanged. Writing the report
+still requires `KLayout` and runs only during extraction.
+
 `kpex extract --2.5D --from-result PATH` writes the netlists of a result again (see the README).
 For a layout-based result it checks the following before reading the layout.
 - the SHA256 of the resolved technology
