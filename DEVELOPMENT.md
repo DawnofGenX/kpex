@@ -1109,6 +1109,35 @@ The request holds everything the extraction reads of the layout, so it runs with
 - Per net, its labels that can be ports, and those in subcells that only name the ports of the models
   within exclusion markers
 
+By default, `R` and `RC` choose the wire algorithm separately for each net and conductor layer.
+They use tessellation for sloping edges. Separate islands of that net on the layer share
+the choice. An explicit `wire_algorithm` overrides it.
+
+Rectilinear wires retain square counting. It can project different contacts onto the same
+cross-section and short them (#922) or overestimate the resistance of bends (#927).
+If KLayout fails during extraction, KPEX stops and reports the net and the layers selected
+for automatic tessellation. KLayout may not identify which layer failed.
+
+Automatic tessellation keeps the center contact used for device terminals by square counting.
+If the center falls outside the overlap with metal, each separate overlap retains a contact.
+A shared edge also conducts, but touching at one corner does not. Extraction fails if a terminal
+has no unambiguous contact on the grid. The original terminal still owns all its connections.
+
+Point-contact resistances depend on mesh resolution. With no requested area limit, automatic
+tessellation of nonconvex metal estimates wire width as twice the metal area divided by its
+perimeter. The maximum triangle area is the larger of one tenth of the squared width and
+one 4096th of the layer's metal area on that net.
+
+The area term limits refinement time on long wires at the cost of accuracy. On 150 nm wide
+meanders with 45° segments spanning 2 µm along each axis and pins at both ends, the default
+mesh underestimated resistance by 0.7% for 50 segments and 4.0% for 500 segments with
+KLayout 0.30.14. The reference counts centerline length divided by width, subtracting
+0.44 squares for each [right-angle corner](https://courses.washington.edu/mengr487/the_labs/Lab3.pdf#page=5).
+These examples do not bound the error for other layouts. To check mesh sensitivity, pass a
+smaller positive `delaunay_amax` in µm² to `RExtractor`. For the 50-segment example, a limit of
+0.002 µm² reduced the error to 0.34% and increased extraction time from 0.06 s to 0.48 s
+in one local run.
+
 ### Device capacitance comparisons
 
 `kpex extract --check-device-caps` compares the coupling within metal capacitor recognition

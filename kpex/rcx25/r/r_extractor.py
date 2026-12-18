@@ -304,7 +304,7 @@ def port_of_cut(strip: kdb.PolygonWithProperties,
 class RExtractor:
     def __init__(self,
                  substrate_algorithm: pb_RExtractorTech.Algorithm = pb_RExtractorTech.ALGORITHM_SQUARE_COUNTING,
-                 wire_algorithm: pb_RExtractorTech.Algorithm = pb_RExtractorTech.ALGORITHM_SQUARE_COUNTING,
+                 wire_algorithm: Optional[pb_RExtractorTech.Algorithm] = None,
                  delaunay_b: float = 0.5,
                  delaunay_amax: float = 0.0,
                  via_merge_distance: float = 0.0,
@@ -313,8 +313,8 @@ class RExtractor:
         """
         :param substrate_algorithm: The KLayout PEXCore Algorithm for decomposing polygons.
                                     Square counting by default (https://github.com/KLayout/klayout/issues/2100)
-        :param wire_algorithm: The KLayout PEXCore Algorithm for decomposing polygons.
-                               Either SquareCounting (recommended) or Tesselation
+        :param wire_algorithm: Override the geometry-dependent choice of square counting or tessellation
+                               for every wire layer of every net
         :param delaunay_b: The "b" parameter for the Delaunay triangulation,
                            a ratio of shortest triangle edge to circle radius
         :param delaunay_amax: The "max_area" specifies the maximum area of the triangles
