@@ -44,6 +44,7 @@ from kpex_protobuf.kpex.pex25d.pex25d_scene_pb2 import PEX25DScene, ResolvedDoma
 from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverExecution
 
 if TYPE_CHECKING:
+    from ..plugin_api.v1.calibration import CalibrationBackend
     from kpex_protobuf.kpex.calibration.preparation_pb2 import CalibrationCase, CalibrationManifest
 
 
@@ -82,6 +83,14 @@ class QualificationMeasurement:
             raise CalibrationError(f"Case '{self.pattern.id}': {exc}") from exc
 
 
+def _qualification_backend(manifest: CalibrationRunManifest) -> 'CalibrationBackend':
+    # Keep plugins out of the portable evidence. Each fresh backend must
+    # validate the manifest before interpreting a case with its controls.
+    backend = calibration_backend(manifest.solver.name)
+    backend.validate_run(manifest, qualification=True)
+    return backend
+
+
 def read_collection(path: Path, expected_hash: str) -> QualificationRun:
     root = path.parent
     collection = read_message(path, CalibrationCollection())
@@ -97,7 +106,7 @@ def read_collection(path: Path, expected_hash: str) -> QualificationRun:
             or not run.solver.version or not run.solver.executable_sha256
             or not run.solver.operating_system or not run.solver.architecture):
         raise CalibrationError('Unsupported calibration run schema or solver identity')
-    calibration_backend(run.solver.name).validate_run(run, qualification=True)
+    _qualification_backend(run)
 
     prepared_path = artifact_path(run_path.parent, run.preparation.path)
     if hashes.get(prepared_path.relative_to(root).as_posix()) != run.preparation.sha256:
@@ -168,7 +177,7 @@ def read_measurement(run: QualificationRun, case_id: str) -> QualificationMeasur
                 saved = run.artifact(artifact_path(run_root, item.path))
                 if run.artifacts.get(saved.relative_to(run.root).as_posix()) != item.sha256:
                     raise CalibrationError(f"Evaluation source for '{case_id}' has inconsistent hashes")
-        calibration_backend(run.manifest.solver.name).verify_result(
+        _qualification_backend(run.manifest).verify_result(
             case, checkpoint, pattern, run_root, record, run.manifest.solver.version)
     elif record.status not in (CalibrationCaseResult.INCOMPLETE, CalibrationCaseResult.EXECUTION_FAILED,
                                CalibrationCaseResult.INVALID_RESULT):

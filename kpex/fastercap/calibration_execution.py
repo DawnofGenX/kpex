@@ -170,13 +170,18 @@ def export_inputs(scene: Any, directory: Path, options: FasterCapSolveOptions) -
 
 def execution_arguments(case: CalibrationRunCase, solver: SolverIdentity, root: Path,
                         options: FasterCapSolveOptions) -> Tuple[str, ...]:
-    from .fastercap_runner import fastercap_arguments
+    from .fastercap_runner import _launch_report_path
 
     primary = artifact_path(root, case.primary_input_path)
     specification = output_for_role(case, Role.NUMERICAL_REPORT)
     report = str(root / specification.path) if specification is not None else None
-    return tuple(fastercap_arguments(
-        solver.executable_path, str(primary), str(root / case.log_path), options.automatic_tolerance,
-        options.interaction_ratio, 0, True, False, False, cwd=str(primary.parent),
-        mesh_refinement=options.mesh_refinement, gmres_tolerance=options.gmres_tolerance,
-        report_path=report))
+    target = _launch_report_path(report, str(root / case.log_path), str(primary.parent))
+    return _calibration_command(solver, str(primary), target, options)
+
+
+def _calibration_command(solver: SolverIdentity, primary: str, report: Optional[str],
+                         options: FasterCapSolveOptions) -> Tuple[str, ...]:
+    from .fastercap_runner import _fastercap_command
+    return tuple(_fastercap_command(
+        solver.executable_path, primary, options.automatic_tolerance, options.interaction_ratio, 0, True, False, False,
+        mesh_refinement=options.mesh_refinement, gmres_tolerance=options.gmres_tolerance, report_path=report))

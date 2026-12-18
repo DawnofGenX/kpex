@@ -162,26 +162,57 @@ def test_collect_layout_without_executable(tmp_path: Path, case: str):
             assert [item.path for item in field.source_artifacts] == ([log.name, report.name] if version else [log.name])
 
 
-def test_layout_collection_with_relative_quoted_input(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize('system', ['Windows', 'Linux'])
+def test_layout_recollection_uses_original_path_rules(tmp_path: Path, system: str):
+    from pathlib import PurePosixPath, PureWindowsPath
+    from kpex.fastercap.extraction_result import _collect_layout_matrix
+
+    saved = save_fastercap_result(tmp_path / 'moved', ROWS)
+    field = read_pex_result(saved.path).top_cell_extraction_result.c_result.field_solver_result
+    # The source directories do not exist on this machine. A backslash is
+    # part of a POSIX directory name but separates components on Windows.
+    original = PureWindowsPath(r'C:\runs\first run') if system == 'Windows' else PurePosixPath(r'/runs\first run')
+    primary = str(original / field.inputs[0].path)
+    output = field.outputs[0].artifact
+    field.solver.operating_system = system
+    field.execution.arguments[-2:] = [f'--report={original / output.path}', f'"{primary}"']
+    write_fastercap_outputs(saved.log, saved.report, primary, field.native_matrix.native_labels, ROWS)
+    output.sha256 = field.source_artifacts[1].sha256 = sha256_file(saved.report)
+    assert _collect_layout_matrix(saved.path.parent, field, saved.conductor_ids) == field.native_matrix
+
+
+@pytest.mark.parametrize('inside', [True, False])
+def test_layout_collection_with_relative_quoted_input(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inside: bool):
     from packaging.version import Version
+    from kpex.common.pex_result import write_pex_result
+    from kpex.fastercap.extraction_result import _collect_layout_matrix
     from kpex.tool_version_constraints import Tool
     from tests.common.fastercap_report import numerical_report
 
-    # The solver cwd can be below the artifact root. Its quoted relative input
-    # survives relocation even though the saved run does not store that cwd.
-    files = write_fastercap_deck(tmp_path / 'nested' / 'with spaces')
-    monkeypatch.chdir(tmp_path / 'nested')
-    paths = [str(path.relative_to(tmp_path / 'nested')) for path in files.inputs]
+    # From inside the run only the tail is known. From above it the
+    # original run name is also part of the quoted input, even after moving.
+    root = tmp_path / 'first run'
+    files = write_fastercap_deck(root / 'nested' / 'with spaces')
+    cwd = root / 'nested' if inside else tmp_path
+    monkeypatch.chdir(cwd)
+    paths = [str(path.relative_to(cwd)) for path in files.inputs]
     deck = FasterCapDeck(paths=paths, conductor_ids=['A'])
     with mock.patch.object(Tool, 'detect_version', return_value=Version(FASTERCAP_VERSION)):
-        prepared = _prepare(tmp_path, deck, files.scene, sys.executable, tmp_path / 'output.log')
+        prepared = _prepare(root, deck, files.scene, sys.executable, root / 'output.log')
     assert prepared.arguments[-1] == f'"{deck.list_file}"'
     data = numerical_report(['g1_A'], [[7e-9]], deck.list_file)
     with fastercap_process('', json.dumps(data)):
         completed = prepared.launch()
     monkeypatch.chdir(tmp_path)
-    result = completed.collect().top_cell_extraction_result.c_result.field_solver_result
-    assert result.native_matrix.rows[0].values[0] == approx(7e-15)
+    path = root / 'result.pb'
+    write_pex_result(path, completed.collect())
+    moved = root.rename(tmp_path / 'moved')
+    field = read_pex_result(moved / path.name).top_cell_extraction_result.c_result.field_solver_result
+    assert _collect_layout_matrix(moved, field, ['A']).rows[0].values[0] == approx(7e-15)
+    if not inside:
+        field.execution.arguments[-2] = '--report=' + str(tmp_path / 'second run' / 'report.json')
+        with pytest.raises(FasterCapError, match='report'):
+            _collect_layout_matrix(moved, field, ['A'])
 
 
 @pytest.mark.parametrize('change', ['solver', 'panel', 'scene', 'report'])

@@ -25,8 +25,7 @@
 """Collect FasterCap electrical data without KLayout or solver execution."""
 
 from dataclasses import dataclass
-import ntpath
-from pathlib import Path, PureWindowsPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import re
 from typing import Collection, Final, List, Optional, Pattern, Tuple, TYPE_CHECKING
 
@@ -43,7 +42,7 @@ from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import (
 
 if TYPE_CHECKING:
     from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
-    from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverExecution
+    from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverExecution, SolverIdentity
 
 # FasterCap labels each conductor of its input g<group>_<name>, the name as the input file gives it
 NATIVE_LABEL: Final[Pattern[str]] = re.compile(r'g[0-9]+_(.+)')
@@ -70,7 +69,7 @@ class _FasterCapSources:
     def matrix_sha256(self) -> str:
         return (self.report if self.report is not None else self.log).sha256
 
-    def collect(self, root: Path, execution: 'SolverExecution', version: str,
+    def collect(self, root: Path, execution: 'SolverExecution', solver: 'SolverIdentity',
                 primary_input: str, conductor_ids: Collection[str]) -> Matrix:
         """Collect from one successful execution, without looking up its executable or original directory."""
         from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverExecution
@@ -79,23 +78,17 @@ class _FasterCapSources:
         if (execution.status != SolverExecution.SUCCEEDED or not execution.HasField('return_code')
                 or execution.return_code != 0 or len(arguments) < 2):
             raise FasterCapError('Expected a successful FasterCap execution with recorded arguments')
+        version = solver.version
         try:
             supports_report = _supports_numerical_report(Version(version) if version else None)
         except InvalidVersion as exc:
             raise FasterCapError(f"Invalid recorded FasterCap version '{version}'") from exc
-        # Only the recorded input may be relative. FasterCap needs literal
-        # quotes around that argument if the path contains whitespace.
-        expected_input = arguments[-1]
-        if expected_input.startswith('"') and expected_input.endswith('"'):
-            expected_input = expected_input[1:-1]
-        input_root = _recorded_root(expected_input, primary_input)
         requested = [arg.removeprefix('--report=') for arg in arguments[1:-1] if arg.startswith('--report=')]
         if supports_report != (self.report is not None) or len(requested) != int(supports_report):
             raise FasterCapError('Numerical report does not match the recorded FasterCap command and version')
-        if self.report is not None:
-            report_root = _recorded_root(requested[0], self.report.path)
-            if report_root is None or (input_root is not None and input_root != report_root):
-                raise FasterCapError('Numerical report and solver input disagree on the original run directory')
+        expected_input = _input_path(arguments[-1])
+        _check_recorded_paths(solver.operating_system, expected_input, primary_input,
+                              requested[0] if requested else '', self.report)
 
         paths = verify_artifacts(root, self.artifacts)
         native = collect_native_fastercap_matrix(
@@ -105,22 +98,44 @@ class _FasterCapSources:
         return native
 
 
-def _recorded_root(argument: str, relative: str) -> Optional[Tuple[str, ...]]:
-    """Compare original command paths lexically. Never open them on the collecting machine."""
-    # Split either platform's separators. Tuple comparison preserves case.
-    path = PureWindowsPath(ntpath.normpath(argument))
-    expected = PureWindowsPath(relative).parts
-    if path.root:
-        if expected and path.parts[-len(expected):] == expected:
-            return path.parts[:-len(expected)]
+def _input_path(argument: str) -> str:
+    # FasterCap needs literal quotes within argv for an input containing whitespace.
+    return argument[1:-1] if argument.startswith('"') and argument.endswith('"') else argument
+
+
+def _check_recorded_paths(system: str, argument: str, primary: str, requested: str,
+                          report: Optional['ArtifactReference']):
+    """Interpret the command on its original platform, without accessing the original filesystem."""
+    path_type = PureWindowsPath if system == 'Windows' else PurePosixPath
+    source = path_type(argument)
+    expected = PurePosixPath(primary).parts
+    if not expected:
+        raise FasterCapError('Missing primary FasterCap input')
+    if report is not None:
+        # The runner always emits an absolute report path. Normalizing a
+        # symlink followed by .., or a trailing slash, could change its meaning.
+        target = path_type(requested)
+        suffix = PurePosixPath(report.path).parts
+        if (not target.is_absolute() or str(target) != requested or '..' in target.parts
+                or '"' in requested or '\x00' in requested
+                or not suffix or target.parts[-len(suffix):] != suffix):
+            raise FasterCapError(f"Recorded FasterCap report '{requested}' does not name '{report.path}'")
+        expected = target.parts[:-len(suffix)] + expected
+
+    # For a relative input the original cwd may be inside or above the
+    # run. Compare every known component, including any named run directory.
+    parts = source.parts
+    if source.is_absolute():
+        matches = parts == expected if report is not None else parts[-len(expected):] == expected
     else:
-        # The command's cwd is not recorded. It can be inside or above the
-        # artifact root, so only the common suffix can be checked.
-        parts = tuple(part for part in path.parts if part != '..')
-        count = min(len(parts), len(expected))
-        if count and parts[-count:] == expected[-count:]:
-            return None
-    raise FasterCapError(f"Recorded FasterCap input or report '{argument}' does not name '{relative}'")
+        start = 0
+        while start < len(parts) and parts[start] == '..':
+            start += 1
+        parts = parts[start:]
+        count = len(parts) if report is not None else min(len(parts), len(expected))
+        matches = count > 0 and parts[-count:] == expected[-count:]
+    if not matches:
+        raise FasterCapError('Recorded FasterCap input disagrees with the primary input or numerical report')
 
 
 def native_fastercap_matrix(parsed: CapacitanceMatrix, conductor_ids: Collection[str]) -> Matrix:

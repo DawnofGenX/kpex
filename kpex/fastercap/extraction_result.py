@@ -278,7 +278,7 @@ def _collect_layout_matrix(root: Path, field: FieldSolverCapacitanceResult,
     sources = _FasterCapSources(field.log, field.outputs[0].artifact if field.outputs else None)
     if tuple(field.source_artifacts) != sources.artifacts:
         raise FasterCapError('The native matrix sources differ from the recorded FasterCap outputs')
-    native = sources.collect(root, field.execution, field.solver.version, field.inputs[0].path, conductor_ids)
+    native = sources.collect(root, field.execution, field.solver, field.inputs[0].path, conductor_ids)
     verify_artifacts(root, [field.scene, *field.inputs])
     if field.HasField('native_matrix') and field.native_matrix.SerializeToString() != native.SerializeToString():
         raise FasterCapError('Saved native matrix differs from the FasterCap output')

@@ -611,9 +611,14 @@ without launching a solver. The caller supplies the deck's conductor IDs
 independently of the matrix. Collection checks the recorded command and solver
 version, verifies the artifact hashes and compares the native labels, order
 and values with the saved matrix. After relocation, it opens only the referenced
-files under the result directory. Absolute input and report arguments must agree
-on the original run directory. For a relative input, only the shared path suffix
-can be checked because the original working directory is absent.
+files under the result directory. The report argument must be an absolute
+filename on the original platform. The input must agree with that run directory
+as far as its recorded path permits. A relative input can omit leading directories
+because the original working directory is absent.
+
+Calibration collection and qualification also compare the recorded command
+with the executable and numerical controls in the run manifest. A contradictory
+case cannot supply a matrix for refinement.
 
 The result is binary protobuf, compact and fast to read. `--pex-result-format json` saves it
 as protobuf JSON instead, `<cell>_FasterCap_Result.pb.json`, which suits small results kept

@@ -27,6 +27,7 @@
 import errno
 import json
 import math
+import platform
 from pathlib import Path
 import sys
 from unittest import mock
@@ -66,7 +67,8 @@ def preparation(tmp_path: Path, pattern_data: Dict[str, Any], tech_info: TechInf
 def fake_solver(monkeypatch: pytest.MonkeyPatch) -> Callable:
     executable = Path(sys.executable).resolve()
     identity = SolverIdentity(name='fastercap', version='6.2.1', executable_path=str(executable),
-                              executable_sha256=sha256_file(executable), operating_system='test', architecture='test')
+                              executable_sha256=sha256_file(executable), operating_system=platform.system(),
+                              architecture='test')
     monkeypatch.setattr('kpex.fastercap.calibration_execution.solver_identity', lambda _: identity)
 
     def run(exe: str, deck: str, log: str, *args: Any, **kwargs: Any) -> FasterCapRunResult:
@@ -576,7 +578,46 @@ def test_report_failure_never_uses_successful_console_matrix(
 
 
 @pytest.mark.parametrize('report_version', ['6.4.0'])
-@pytest.mark.parametrize('change', ['undeclared', 'wrong-report', 'other-root', 'wrong-role', 'missing-command'])
+@pytest.mark.parametrize('change', ['executable', 'tolerance', 'mesh', 'automatic', 'interaction', 'truncated'])
+def test_offline_collection_checks_solver_controls(preparation: Path, report_solver: Callable,
+                                                   report_version: str, tmp_path: Path, change: str):
+    from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCheckpoint, CalibrationRunManifest
+
+    # An interrupted run has no completion hash. Only the altered case must
+    # lose its evaluation, even when both cases have parseable numerical reports.
+    root = tmp_path / 'saved run'
+    options = (FasterCapSolveOptions() if change == 'automatic' else
+               FasterCapSolveOptions(mesh_refinement=0.1, gmres_tolerance=1e-7, interaction_ratio=1))
+    result = solve_calibration(preparation, root, options=options)
+    assert result.successful_cases == 2
+    (root / 'completed.pb.json').unlink()
+    case = read_message(result.manifest_path, CalibrationRunManifest()).cases[0]
+    path = root / case.checkpoint_path
+    checkpoint = read_message(path, CalibrationRunCheckpoint())
+    arguments = checkpoint.execution.arguments
+    if change == 'executable':
+        arguments[0] = str(tmp_path / 'other')
+    elif change == 'truncated':
+        arguments[:-2] = ['-b']
+    else:
+        prefix = {'tolerance': '-t', 'mesh': '-m', 'automatic': '-a', 'interaction': '-d'}[change]
+        index, = [i for i, arg in enumerate(arguments) if arg.startswith(prefix) and arg != '-ap']
+        arguments[index] = prefix + '0.2'
+    write_message(path, checkpoint, replace=True)
+    again = collect_calibration(result.manifest_path, tmp_path / 'again')
+    first, second = read_message(again.manifest_path, CalibrationCollection()).cases
+    assert second.status == CalibrationCaseResult.COLLECTED
+    assert first.status == CalibrationCaseResult.INVALID_RESULT and not first.evaluations
+    assert 'command' in ' '.join(first.diagnostics).lower()
+
+
+@pytest.mark.parametrize('report_version', ['6.4.0'])
+@pytest.mark.parametrize('change', [
+    'undeclared', 'wrong-report', 'other-root', 'wrong-role', 'missing-command', 'slash',
+    pytest.param('backslash', marks=pytest.mark.skipif(sys.platform == 'win32', reason='POSIX filename')),
+    pytest.param('relative', marks=pytest.mark.skipif(sys.platform == 'win32', reason='POSIX filename')),
+    pytest.param('dotdot', marks=pytest.mark.skipif(sys.platform == 'win32', reason='POSIX symlink')),
+])
 def test_offline_collection_requires_requested_report(preparation: Path, report_solver: Callable,
                                                       report_version: str, tmp_path: Path, change: str):
     from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCheckpoint, CalibrationRunManifest
@@ -584,7 +625,8 @@ def test_offline_collection_requires_requested_report(preparation: Path, report_
 
     # Interrupted runs are collectable without a batch completion digest. The first
     # checkpoint still identifies a report-capable run with a rounded console matrix.
-    root = tmp_path / 'runs'
+    root = tmp_path / 'runs' / 'first'
+    root.parent.mkdir()
     result = solve_calibration(preparation, root)
     (root / 'completed.pb.json').unlink()
     manifest = read_message(result.manifest_path, CalibrationRunManifest())
@@ -602,6 +644,25 @@ def test_offline_collection_requires_requested_report(preparation: Path, report_
         arguments[-2] = '--report=' + str(root / manifest.cases[1].outputs[0].path)
     elif change == 'other-root':
         arguments[-2] = '--report=' + str(tmp_path / 'other' / case.outputs[0].path)
+    elif change == 'backslash':
+        # A POSIX component can contain a literal backslash.
+        other = tmp_path / r'runs\first' / case.outputs[0].path
+        other.parent.mkdir(parents=True)
+        other.write_bytes(b'other run')
+        arguments[-2] = f'--report={other}'
+    elif change == 'relative':
+        arguments[-2] = arguments[-2].replace('/', '\\')
+    elif change == 'dotdot':
+        # Lexically cancelling alias/.. would hide the different directory.
+        other = tmp_path / 'elsewhere' / case.outputs[0].path
+        other.parent.mkdir(parents=True)
+        other.write_bytes(b'other run')
+        (root / 'alias').symlink_to(tmp_path / 'elsewhere' / 'cases', target_is_directory=True)
+        changed = root / 'alias/..' / case.outputs[0].path
+        assert changed.samefile(other)
+        arguments[-2] = f'--report={changed}'
+    elif change == 'slash':
+        arguments[-2] += '/'
     else:
         del arguments[-2]
     write_message(result.manifest_path, manifest, replace=True)
