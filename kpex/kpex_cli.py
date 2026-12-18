@@ -30,6 +30,7 @@ import contextlib
 from datetime import datetime
 from enum import StrEnum
 import functools
+import gzip
 import logging
 import os
 import os.path
@@ -636,7 +637,7 @@ class KpexCLI:
         add_argument_with_former_name(group_magic, "--magic-pre-flatten", "--magic_pre_flatten",
                                       dest='magic_pre_flatten',
                                       action='store_true', default=False,
-                                      help="Flatten GDS before reading it with Magic (default is %(default)s).")
+                                      help="Flatten the input layout before MAGIC reads it (default is %(default)s).")
         add_argument_with_former_name(group_magic, "--magic-unique", "--magic_unique", dest='magic_unique_mode',
                                       default=MagicUniqueMode.DEFAULT, type=MagicUniqueMode,
                                       choices=list(MagicUniqueMode),
@@ -1109,6 +1110,18 @@ class KpexCLI:
         return found_errors
 
     @staticmethod
+    def _is_gds2(path: str) -> bool:
+        # KLayout detects the format by content. MAGIC's "gds read"
+        # expects a six-byte HEADER record with a two-byte integer.
+        with open(path, 'rb') as stream:
+            header = stream.read(4)
+            if header.startswith(b'\x1f\x8b'):
+                stream.seek(0)
+                with gzip.GzipFile(fileobj=stream) as compressed:
+                    header = compressed.read(4)
+        return header == b'\x00\x06\x00\x02'
+
+    @staticmethod
     def validate_args(args: argparse.Namespace):
         found_errors = False
         args.saved_result = None
@@ -1305,6 +1318,7 @@ class KpexCLI:
                 found_errors = True
 
         # input mode: LVS or existing LVSDB?
+        export_gds = False
         if args.gds_path:
             if args.lvsdb_path is None:
                 if args.saved_result is not None:
@@ -1333,16 +1347,9 @@ class KpexCLI:
                         error(f"Could not find cell {args.cell_name} in GDS {args.gds_path}")
                         found_errors = True
 
-                    is_only_top_cell = len(top_cells) == 1 and top_cells[0].name == args.cell_name
-                    if is_only_top_cell:
+                    export_gds = len(top_cells) != 1 or top_cells[0].name != args.cell_name
+                    if not export_gds:
                         info(f"Found cell {args.cell_name} in GDS {args.gds_path} (only top cell)")
-                    else:  # there are other cells => extract the top cell to a tmp layout
-                        run_dir_id = f"{input_file_stem(args.gds_path)}__{args.effective_cell_name}"
-                        create_run_directory(run_dir_id)
-                        args.effective_gds_path = _LayoutPreparationPaths.of(args).exported_gds
-                        info(f"Found cell {args.cell_name} in GDS {args.gds_path}, "
-                             f"but it is not the only top cell, "
-                             f"so layout is exported to: {args.effective_gds_path}")
 
                 else:  # find top cell
                     if len(top_cells) == 1:
@@ -1355,8 +1362,11 @@ class KpexCLI:
                               f"Use --cell to specify the cell")
                         found_errors = True
 
-                if not hasattr(args, 'effective_gds_path'):
-                    args.effective_gds_path = args.gds_path
+                # MAGIC reads GDS2 only. Export the selected hierarchy just as for --cell.
+                # Explicit pre-flattening already writes its own GDS2 copy.
+                args.effective_gds_path = args.gds_path
+                if args.run_magic and not args.magic_pre_flatten and not export_gds:
+                    export_gds = not KpexCLI._is_gds2(args.gds_path)
         if args.lvsdb_path is not None:
             info(f"LVSDB input file passed, bypassing LVS")
             args.input_mode = InputMode.LVSDB
@@ -1416,6 +1426,8 @@ class KpexCLI:
                     raise NotImplementedError(f"Unknown input mode {args.input_mode}")
 
             create_run_directory(run_dir_id)
+            if export_gds:
+                args.effective_gds_path = _LayoutPreparationPaths.of(args).exported_gds
             if getattr(args, 'prepare_only', False) and args.out_pex_input_path is None:
                 args.out_pex_input_path = KpexCLI.kpex_2_5d_output_path(args, 'input.pb')
             if args.input_mode == InputMode.GDS:
@@ -1541,6 +1553,10 @@ class KpexCLI:
             problems.extend(default_problems)
             reserved = protected + directories if replay_path is not None else result_files
             problems.extend(output_alias_problems(outputs, reserved))
+            if args.run_magic and export_gds:
+                export = Path(args.effective_gds_path)
+                problems.extend(output_alias_problems([(f'GDS2 export {export}', export)], inputs + outputs))
+                problems.extend(KpexCLI.unsafe_preparation_files([export]))
             if pex_input:
                 _, path = pex_input[0]
                 if path.exists() or path.is_symlink():
@@ -1587,8 +1603,14 @@ class KpexCLI:
 
         # Validate paths before writing scratch files, even when the executable check below fails.
         if not found_errors and args.saved_result is None:
-            if args.gds_path and args.effective_gds_path != args.gds_path:
-                write_output_file(args.layout.cell(args.cell_name).write, args.effective_gds_path)
+            if export_gds:
+                info(f"Exporting cell {args.effective_cell_name} and its hierarchy to {args.effective_gds_path}")
+                try:
+                    write_output_file(args.layout.cell(args.effective_cell_name).write, args.effective_gds_path)
+                except (OSError, RuntimeError) as exc:
+                    message = f"Cannot export {args.gds_path} to GDS2 at {args.effective_gds_path}: {exc}"
+                    error(message)
+                    raise ArgumentValidationError(message) from exc
             if args.input_mode == InputMode.GDS:
                 LVSRunner.write_dummy_schematic(args.effective_schematic_path, args.effective_cell_name)
 
