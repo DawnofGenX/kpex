@@ -156,9 +156,7 @@ def test_conductors_of_a_group_have_no_surfaces_between_them():
 @allure.parent_suite("Unit Tests")
 @allure.tag("Capacitance", "FasterCap")
 def test_geometry_check_takes_the_conductors_of_a_group_as_one_surface():
-    with mock.patch('kpex.fastercap.fastercap_model_generator.error') as error_mock:
-        touching_conductors('N').check()
-    assert [c.args[0] for c in error_mock.call_args_list] == []
+    assert_closed_panels(touching_conductors('N'))
 
 
 @pytest.mark.parametrize('start', [0.0, 1.0])
@@ -188,9 +186,7 @@ def test_ending_inner_dielectric_reveals_only_first_surviving_material(start: fl
             a, b, c = triangle
             top_areas[adjacent] += abs((b.x-a.x)*(c.y-a.y) - (b.y-a.y)*(c.x-a.x))/2
     assert top_areas == pytest.approx({'middle': middle_width/1000, 'outer': 1-middle_width/1000})
-    with mock.patch('kpex.fastercap.fastercap_model_generator.error') as errors:
-        generator.check()
-    assert not errors.call_args_list
+    assert_closed_panels(generator)
 
 
 def conductor_of_triangles(triangles: List[Triangle]) -> FasterCapModelGenerator:
@@ -212,10 +208,18 @@ def pillow(n: int, missing: Sequence[int] = (), end_x: Optional[float] = None) -
     return [Triangle(a, b, c)] + [Triangle(c, fan[i + 1], fan[i]) for i in range(n) if i not in missing]
 
 
-def geometry_check_errors(triangles: List[Triangle]) -> List[str]:
+def panel_errors(generator: FasterCapModelGenerator) -> List[str]:
     with mock.patch('kpex.fastercap.fastercap_model_generator.error') as error_mock:
-        conductor_of_triangles(triangles).check()
+        generator.check()
     return sorted(c.args[0] for c in error_mock.call_args_list)
+
+
+def assert_closed_panels(generator: FasterCapModelGenerator):
+    assert panel_errors(generator) == []
+
+
+def geometry_check_errors(triangles: List[Triangle]) -> List[str]:
+    return panel_errors(conductor_of_triangles(triangles))
 
 
 @allure.parent_suite("Unit Tests")
@@ -269,10 +273,11 @@ def test_geometry_check_resolves_many_t_junctions_on_an_edge_quickly():
     assert time.perf_counter() - start < 1.0
 
 
-@pytest.mark.parametrize('offset', [(0, 0), (600000, 600000), (-810000, 1200000)])
+@pytest.mark.parametrize('offset,refine', [((0, 0), False), ((600000, 600000), False),
+                                            ((-810000, 1200000), False), ((600000, 600000), True)])
 @pytest.mark.parametrize('dielectric', [False, True])
 def test_exported_oblique_prism_preserves_its_outline_and_volume(
-        tmp_path: Path, offset: Tuple[int, int], dielectric: bool):
+        tmp_path: Path, offset: Tuple[int, int], refine: bool, dielectric: bool):
     # A translated, faceted bore has the same volume at every location.
     # Non-integral chord lengths exercise the return from the integer mesh.
     x, y = offset
@@ -280,7 +285,8 @@ def test_exported_oblique_prism_preserves_its_outline_and_volume(
             for i in range(32)]
     shape = kdb.Polygon(kdb.Box(x - 330000, y - 330000, x + 330000, y + 330000))
     shape.insert_hole([kdb.Point(x + dx, y + dy) for dx, dy in bore])
-    builder = FasterCapModelBuilder(dbu=0.001, k_void=1.0, delaunay_b=0.0)
+    builder = FasterCapModelBuilder(dbu=0.001, k_void=1.0, delaunay_b=0.5 if refine else 0.0,
+                                    delaunay_amax=300 if refine else 0.0)
     # A separate reference electrode leaves a gap to the test prism.
     reference = kdb.Box(x + 400000, y - 50000, x + 450000, y + 50000)
     builder.add_conductor('reference', kdb.Region(reference), z=-40, height=160)
@@ -302,14 +308,38 @@ def test_exported_oblique_prism_preserves_its_outline_and_volume(
     # Verify both rims directly in the solver deck. No volume agreement can
     # compensate for a gap where a sidewall should meet a horizontal face.
     walls = set()
+    horizontal, vertical = set(), set()
     for line in text.splitlines():
         if line.startswith('T '):
             coords = list(map(float, line.split()[2:11]))
-            if len(set(coords[2::3])) > 1:
-                walls.update(zip(coords[::3], coords[1::3], coords[2::3]))
+            points = list(zip(coords[::3], coords[1::3], coords[2::3]))
+            is_wall = len(set(coords[2::3])) > 1
+            if is_wall:
+                walls.update(points)
+            edges = vertical if is_wall else horizontal
+            for a, b in zip(points, points[1:] + points[:1]):
+                if (b, a) in edges:
+                    edges.remove((b, a))
+                else:
+                    edges.add((a, b))
     for dx, dy in bore:
         for z in (-40, 120):
             assert ((x + dx) / 1000, (y + dy) / 1000, z) in walls
+    if refine:
+        # Internal edges cancel. All remaining oblique edges are on the
+        # bore, including any extra vertices introduced by refinement.
+        chords = [((x + dx) / 1000, (y + dy) / 1000) for dx, dy in bore]
+        for edges in (horizontal, vertical):
+            rim = [(a, b) for a, b in edges if a[0] != b[0] and a[1] != b[1]]
+            if edges is horizontal:
+                assert len(rim) > 2 * len(bore)
+            assert math.fsum(math.dist(a, b) for a, b in rim) == pytest.approx(2 * (perimeter - 4 * 660), rel=1e-11)
+            for a, b in rim:
+                # At 3-digit coordinates the deck has 9 decimal places.
+                assert any(all(abs((p[0] - u) * (t - v) - (p[1] - v) * (s - u)) <= 1e-9 * math.hypot(s - u, t - v)
+                               for p in (a, b))
+                           for (u, v), (s, t) in zip(chords, chords[1:] + chords[:1]))
+    assert_closed_panels(generator)
 
 
 def test_refined_oblique_wall_follows_clipped_conductor_at_every_height():
@@ -337,9 +367,8 @@ def test_refined_oblique_wall_follows_clipped_conductor_at_every_height():
             assert 2 * area / (lengths[1] * lengths[2]) >= builder.delaunay_b / 2
         assert max(areas) <= builder.delaunay_amax
         assert math.fsum(areas) == pytest.approx((5 + 2.5) * 3, rel=1e-10)
-        # Removing the large offset can lose a few floating-point digits.
-        # Compare to 1e-5 of a database unit.
-        return {(round(p.x - x / 1000, 8), round(p.y - y / 1000, 8), p.z) for face in faces for p in face}
+        assert_closed_panels(generator)
+        return {(p.x - x / 1000, p.y - y / 1000, p.z) for face in faces for p in face}
 
     wall = vertices(10000, 20000)
     assert {(4, 3, 3), (2, 1.5, 6)} <= wall
@@ -348,4 +377,50 @@ def test_refined_oblique_wall_follows_clipped_conductor_at_every_height():
         assert 0 <= x <= (4 if z <= 3 else 2)
     # Both absolute coordinates fit the integer grid, but their projection
     # onto a unit tangent measured from (0,0) would exceed INT32_MAX.
-    assert vertices(1600000001, 1600000000) == wall
+    # Removing that offset can lose a few floating-point digits. Quantize
+    # only the translation comparison, after checking the actual slope.
+    translated = vertices(1600000001, 1600000000)
+    assert {(round(x, 8), round(y, 8), z) for x, y, z in translated} == {
+        (round(x, 8), round(y, 8), z) for x, y, z in wall
+    }
+
+
+
+@pytest.mark.parametrize('scale', [429496728, 429496730])
+@pytest.mark.parametrize('dielectric', [False, True])
+def test_long_oblique_wall_spans_both_sides_of_origin(scale: int, dielectric: bool):
+    # The diagonal spans 5 * scale DBU, just below or above INT32_MAX.
+    # All original corners and both Cartesian extents fit the integer grid.
+    corners = [(-2 * scale, -3 * scale // 2), (2 * scale, 3 * scale // 2), (2 * scale, -3 * scale // 2)]
+    builder = FasterCapModelBuilder(dbu=0.0001, k_void=1.0, delaunay_b=0.0)
+    builder.add_conductor('ref', kdb.Region(kdb.Box(-6000, 10000, -5000, 13500)), 0, 1)
+    region = kdb.Region(kdb.Polygon([kdb.Point(x, y) for x, y in corners]))
+    if dielectric:
+        builder.add_material('core', 4.5)
+        builder.add_dielectric('core', region, 0, 1)
+    else:
+        builder.add_conductor('wire', region, 0, 1)
+    generator = builder.generate()
+    panels = (generator.diel_data if dielectric else generator.cond_data)
+    vertices = {p for k, triangles in panels.items() if dielectric or k.net_name == 'wire'
+                for tri in triangles for p in tri}
+    assert vertices == {Point(x * builder.dbu, y * builder.dbu, z) for x, y in corners for z in (0, 1)}
+    assert_closed_panels(generator)
+
+
+@pytest.mark.parametrize('offset', [700000000, 800000000])
+def test_distant_collinear_walls_retain_two_disjoint_segments(offset: int):
+    # Even short edges can overflow a shared grid along their common line.
+    builder = FasterCapModelBuilder(dbu=0.0001, k_void=1.0, delaunay_b=0.0)
+    builder.add_conductor('ref', kdb.Region(kdb.Box(5000, 10000, 6000, 12000)), 0, 1)
+    expected = set()
+    for d in (-offset, offset):
+        corners = [(d, d), (d + 1000, d + 1000), (d + 1000, d)]
+        shape = kdb.Polygon([kdb.Point(x, y) for x, y in corners])
+        builder.add_conductor('wire', kdb.Region(shape), 0, 1)
+        expected.update(Point(x * builder.dbu, y * builder.dbu, z) for x, y in corners for z in (0, 1))
+    generator = builder.generate()
+    triangles = generator.cond_data[HCondKey('wire', None)]
+    assert {p for tri in triangles for p in tri} == expected
+    assert all(max(p.x for p in tri) - min(p.x for p in tri) < 1 for tri in triangles)
+    assert_closed_panels(generator)
