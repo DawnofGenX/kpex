@@ -32,14 +32,14 @@ from typing import *
 from ..log import warning
 
 from .accounting_validation import validate_capacitance_accounting
-from .capability_validation import validate_required_capabilities
+from .capability_validation import capability_names, validate_required_capabilities
 from .diagnostics import DiagnosticsReport
 from .format_version import (
     FORMAT_VERSION_MAJOR,
     FORMAT_VERSION_MINOR,
     FORMAT_VERSION_SUFFIX,
 )
-from .protobuf import (pex25d_capabilities_pb2, pex25d_capacitance_accounting_pb2, pex25d_dielectric_pb2,
+from .protobuf import (pex25d_capacitance_accounting_pb2, pex25d_dielectric_pb2,
                        pex25d_file_pb2, pex25d_terminal_pb2)
 
 
@@ -108,10 +108,10 @@ def quote(value: str) -> str:
     return f'"{value}"'
 
 
-def accounting_token(value: str) -> str:
+def identifier_token(value: str) -> str:
     """Preserve names with whitespace or comment characters without invented escapes."""
     if any(character in value for character in ('"', '\n', '\r')):
-        raise WriteError(f"Accounting identifier cannot be represented in PEX25D text: {value!r}")
+        raise WriteError(f"Identifier cannot be represented in PEX25D text: {value!r}")
     return f'"{value}"' if any(c in value for c in '#\\') or any(c.isspace() for c in value) else value
 
 
@@ -173,7 +173,14 @@ class Pex25DTextWriter:
     def wrap_clause(clause: str, group: int) -> List[str]:
         """Break one clause across continuation lines, on `group`-token boundaries."""
         indent = '    '
-        keyword, *tokens = clause.split(' ')
+        # Tokenize quoted identifiers as units so a continuation never inserts
+        # whitespace into a net, terminal or layer name.
+        if '"' in clause:
+            from .reader import tokenize
+            keyword, *values = tokenize(clause)
+            tokens = [identifier_token(value) for value in values]
+        else:
+            keyword, *tokens = clause.split(' ')
         lines = [f"{indent}{keyword}"]
         for start in range(0, len(tokens), group):
             chunk = ' '.join(tokens[start:start + group])
@@ -216,8 +223,7 @@ class Pex25DTextWriter:
         header = f"PEX25D {version}"
         if self.file.required_capabilities:
             # Validated above; enum dispatch must not silently drop a capability.
-            names = {pex25d_capabilities_pb2().REQUIRED_CAPABILITY_CAPACITANCE_ACCOUNTING:
-                     'CAPACITANCE_ACCOUNTING'}
+            names = {value: name for name, value in capability_names().items()}
             header += ' REQUIRES CAPABILITIES ' + ', '.join(names[capability] for capability in self.file.required_capabilities)
         self.emit(header)
 
@@ -247,8 +253,20 @@ class Pex25DTextWriter:
             self.emit(f"META source_dbu {format_exact(source_dbu)}")
 
     def write_ground_plane(self) -> None:
+        if self.file.HasField('electrical_reference'):
+            if self.file.HasField('ground_plane'):
+                raise WriteError('GROUND_PLANE and ELECTRICAL_REFERENCE are mutually exclusive')
+            ref = self.file.electrical_reference
+            if ref.exterior not in (ref.OPEN, ref.GROUNDED):
+                raise WriteError(f'Unsupported ELECTRICAL_REFERENCE EXTERIOR {ref.exterior}')
+            net = f' NET {identifier_token(ref.net)}' if ref.net else ''
+            if ref.HasField('box') != (ref.exterior == ref.GROUNDED):
+                raise WriteError('EXTERIOR GROUNDED needs an explicit wall box and EXTERIOR OPEN forbids one')
+            wall_box = f" {self.box3d(ref.box)}" if ref.HasField('box') else ''
+            self.emit(f'ELECTRICAL_REFERENCE{net} EXTERIOR {ref.Exterior.Name(ref.exterior)}{wall_box}')
+            return
         if not self.file.HasField('ground_plane'):
-            warning("The file declares no GROUND_PLANE; PEX25D requires exactly one")
+            warning("The file declares neither GROUND_PLANE nor ELECTRICAL_REFERENCE")
             return
         ground_plane = self.file.ground_plane
         self.section('GROUND PLANE')
@@ -259,23 +277,23 @@ class Pex25DTextWriter:
         net = ground_plane.net
         if ground_plane.cutouts and not net:
             raise WriteError("Ground cutouts require an explicit reference NET")
-        clause = f"NET {net} " if net else ''
-        self.emit(f"GROUND_PLANE {ground_plane.name} {clause}"
+        clause = f"NET {identifier_token(net)} " if net else ''
+        self.emit(f"GROUND_PLANE {identifier_token(ground_plane.name)} {clause}"
                   f"Z_OFFSETS {self.length(ground_plane.zlow)} "
                   f"{self.length(ground_plane.zhigh)}")
 
         for cutout in ground_plane.cutouts:
             clauses = self.polygon_clauses(cutout.polygon)
-            self.emit_record(f"GROUND_CUTOUT {ground_plane.name}", clauses, group=2)
+            self.emit_record(f"GROUND_CUTOUT {identifier_token(ground_plane.name)}", clauses, group=2)
 
     def write_layers(self) -> None:
         if not self.file.metals and not self.file.vias:
             return
         self.section('LAYERS (metal / via)')
         self.hint("METAL <name> Z_OFFSETS <zlow> <zhigh>",
-                  "GROUND_PLANE and METAL are the only records carrying absolute z.")
+                  "Z_OFFSETS give absolute elevations for METAL, GROUND_PLANE and DIELECTRIC_SLAB.")
         for metal in self.file.metals:
-            self.emit(f"METAL {metal.name} "
+            self.emit(f"METAL {identifier_token(metal.name)} "
                       f"Z_OFFSETS {self.length(metal.zlow)} {self.length(metal.zhigh)}")
         if self.file.vias:
             self.hint("",
@@ -283,15 +301,16 @@ class Pex25DTextWriter:
                       "A via fills the gap between what it connects, so its extent",
                       "follows a change in metal position or thickness on its own.")
         for via in self.file.vias:
-            self.emit(f"VIA {via.name} "
-                      f"CONNECTS {via.connects_below} {via.connects_above}")
+            self.emit(f"VIA {identifier_token(via.name)} "
+                      f"CONNECTS {identifier_token(via.connects_below)} {identifier_token(via.connects_above)}")
 
     def write_dielectrics(self) -> None:
         if not self.file.dielectrics and not self.file.HasField('background'):
             return
         kinds = pex25d_dielectric_pb2()
         self.section('DIELECTRICS')
-        self.hint("DIELECTRIC_SIMPLE <name> WRAPS <name> PERMITTIVITY <k> \\",
+        self.hint("DIELECTRIC_SLAB <name> PERMITTIVITY <k> Z_OFFSETS <low> <high> [OUTER ... [HOLE ...]]",
+                  "DIELECTRIC_SIMPLE <name> WRAPS <name> PERMITTIVITY <k> \\",
                   "    BETWEEN <below> <above>",
                   "DIELECTRIC_CONFORMAL <name> WRAPS <name> PERMITTIVITY <k> \\",
                   "    THICKNESS_OVER_WRAPPED <v> THICKNESS_BESIDE_WRAPPED <v> \\",
@@ -309,13 +328,27 @@ class Pex25DTextWriter:
                   "<above>, so the band always joins the neighbouring levels.")
 
         for dielectric in self.file.dielectrics:
-            clauses = [f"WRAPS {dielectric.wraps}",
+            if dielectric.HasField('slab') and dielectric.kind != kinds.DIELECTRIC_KIND_SLAB:
+                raise WriteError(f"Dielectric '{dielectric.name}' has slab parameters but is not a slab")
+            clauses = [f"WRAPS {identifier_token(dielectric.wraps)}",
                        f"PERMITTIVITY {format_double(dielectric.permittivity)}"]
 
-            if dielectric.kind == kinds.DIELECTRIC_KIND_SIMPLE:
+            if dielectric.kind == kinds.DIELECTRIC_KIND_SLAB:
+                if dielectric.wraps or not dielectric.HasField('slab'):
+                    raise WriteError(f"Dielectric '{dielectric.name}' needs slab parameters without WRAPS")
+                slab = dielectric.slab
+                clauses = [f"PERMITTIVITY {format_double(dielectric.permittivity)}",
+                           f"Z_OFFSETS {self.length(slab.zlow)} {self.length(slab.zhigh)}"]
+                if slab.HasField('footprint'):
+                    if not slab.footprint.polygons:
+                        raise WriteError(f"Slab '{dielectric.name}' cannot have an empty material footprint")
+                    for polygon in slab.footprint.polygons:
+                        clauses.extend(self.polygon_clauses(polygon))
+                head = f"DIELECTRIC_SLAB {identifier_token(dielectric.name)}"
+            elif dielectric.kind == kinds.DIELECTRIC_KIND_SIMPLE:
                 simple = dielectric.simple
-                clauses.append(f"BETWEEN {simple.between_below} {simple.between_above}")
-                head = f"DIELECTRIC_SIMPLE {dielectric.name}"
+                clauses.append(f"BETWEEN {identifier_token(simple.between_below)} {identifier_token(simple.between_above)}")
+                head = f"DIELECTRIC_SIMPLE {identifier_token(dielectric.name)}"
             elif dielectric.kind == kinds.DIELECTRIC_KIND_CONFORMAL:
                 conformal = dielectric.conformal
                 clauses += [
@@ -323,18 +356,18 @@ class Pex25DTextWriter:
                     f"THICKNESS_BESIDE_WRAPPED {self.length(conformal.thickness_beside_wrapped)}",
                     f"THICKNESS_ON_FIELD {self.length(conformal.thickness_on_field)}",
                 ]
-                head = f"DIELECTRIC_CONFORMAL {dielectric.name}"
+                head = f"DIELECTRIC_CONFORMAL {identifier_token(dielectric.name)}"
             else:
                 raise WriteError(f"Dielectric '{dielectric.name}' has no kind")
 
-            self.emit_record(head, clauses)
+            self.emit_record(head, clauses, group=2)
 
         if self.file.HasField('background'):
             background = self.file.background
             self.hint("",
                       "DIELECTRIC_BACKGROUND <name> PERMITTIVITY <k>",
                       "Fills every volume no conductor and no dielectric claims.")
-            self.emit(f"DIELECTRIC_BACKGROUND {background.name} "
+            self.emit(f"DIELECTRIC_BACKGROUND {identifier_token(background.name)} "
                       f"PERMITTIVITY {format_double(background.permittivity)}")
         else:
             warning("The file declares no DIELECTRIC_BACKGROUND; PEX25D requires one")
@@ -367,7 +400,7 @@ class Pex25DTextWriter:
                 warning(f"Metal resistance for '{record.metal}' has no SHEET value; "
                         f"skipping")
                 continue
-            self.emit_record(f"RESISTANCE METAL {record.metal}",
+            self.emit_record(f"RESISTANCE METAL {identifier_token(record.metal)}",
                              [f"SHEET {format_double(record.sheet)}"]
                              + temperature_coefficients(record))
 
@@ -376,7 +409,7 @@ class Pex25DTextWriter:
                 warning(f"Via resistance for '{record.via}' has no PER_CUT value; "
                         f"skipping")
                 continue
-            self.emit_record(f"RESISTANCE VIA {record.via}",
+            self.emit_record(f"RESISTANCE VIA {identifier_token(record.via)}",
                              [f"PER_CUT {format_double(record.per_cut)}"]
                              + temperature_coefficients(record))
 
@@ -397,7 +430,7 @@ class Pex25DTextWriter:
                   "that the dielectric between cuts is present in the scene.")
 
         for conductor in self.file.conductors:
-            self.emit(f"CONDUCTOR {conductor.name} {conductor.net}")
+            self.emit(f"CONDUCTOR {identifier_token(conductor.name)} {identifier_token(conductor.net)}")
 
         # Grouped per conductor so the file reads in the same order it declares
         # them; within a conductor the original order is kept.
@@ -424,7 +457,7 @@ class Pex25DTextWriter:
 
         if shape.kind == kinds.SHAPE_KIND_BOX:
             box = shape.box
-            self.emit(f"BOX CONDUCTOR {shape.conductor} LAYER {shape.layer} "
+            self.emit(f"BOX CONDUCTOR {identifier_token(shape.conductor)} LAYER {identifier_token(shape.layer)} "
                       f"LL {self.length(box.lower_left.x)} {self.length(box.lower_left.y)} "
                       f"UR {self.length(box.upper_right.x)} {self.length(box.upper_right.y)}")
             return
@@ -433,7 +466,7 @@ class Pex25DTextWriter:
             raise WriteError(f"Shape on conductor '{shape.conductor}', layer "
                              f"'{shape.layer}' has no kind")
 
-        self.emit_record(f"POLYGON CONDUCTOR {shape.conductor} LAYER {shape.layer}",
+        self.emit_record(f"POLYGON CONDUCTOR {identifier_token(shape.conductor)} LAYER {identifier_token(shape.layer)}",
                          self.polygon_clauses(shape.polygon), group=2)
 
     def polygon_clauses(self, polygon: Any) -> List[str]:
@@ -464,23 +497,23 @@ class Pex25DTextWriter:
             for mask in region.masks:
                 for polygon in mask.polygons:
                     self.emit_record(
-                        f'CAP_REGION {accounting_token(region.name)} LAYER {accounting_token(mask.layer)}',
+                        f'CAP_REGION {identifier_token(region.name)} LAYER {identifier_token(mask.layer)}',
                         self.polygon_clauses(polygon), group=2)
         for exclusion in policy.exclusions:
-            head = f'CAP_EXCLUDE {accounting_token(exclusion.name)}'
-            clauses = [f'WITHIN {accounting_token(exclusion.region)}']
+            head = f'CAP_EXCLUDE {identifier_token(exclusion.name)}'
+            clauses = [f'WITHIN {identifier_token(exclusion.region)}']
             match exclusion.kind:
                 case kinds.KIND_ALL_LAYER_PAIRS:
                     clauses.append('ALL_LAYER_PAIRS')
                 case kinds.KIND_LAYER_PAIR:
-                    clauses.append(f'LAYER_PAIR {accounting_token(exclusion.layer_a)} '
-                                   f'{accounting_token(exclusion.layer_b)}')
+                    clauses.append(f'LAYER_PAIR {identifier_token(exclusion.layer_a)} '
+                                   f'{identifier_token(exclusion.layer_b)}')
                 case _:
                     raise WriteError(f'Unsupported capacitance exclusion kind {exclusion.kind}')
             # Keep quoted identifiers intact: wrapping inside one changes its value.
             self.emit(head + ' ' + ' '.join(clauses))
         for net in policy.excluded_substrate_nets:
-            self.emit(f'CAP_EXCLUDE_SUBSTRATE {accounting_token(net)}')
+            self.emit(f'CAP_EXCLUDE_SUBSTRATE {identifier_token(net)}')
 
     def write_terminals(self) -> None:
         if not self.file.terminals:
@@ -497,7 +530,7 @@ class Pex25DTextWriter:
                   "conductor's geometry on that layer, and is an equipotential node.")
 
         for terminal in self.file.terminals:
-            clauses = [f"CONDUCTOR {terminal.conductor}", f"LAYER {terminal.layer}"]
+            clauses = [f"CONDUCTOR {identifier_token(terminal.conductor)}", f"LAYER {identifier_token(terminal.layer)}"]
             kind_name = kind_names.get(terminal.kind)
             if kind_name:
                 clauses.append(f"KIND {kind_name}")
@@ -507,7 +540,12 @@ class Pex25DTextWriter:
                 f"{self.length(region.lower_left.y)} "
                 f"UR {self.length(region.upper_right.x)} "
                 f"{self.length(region.upper_right.y)}")
-            self.emit_record(f"TERMINAL {terminal.name}", clauses)
+            self.emit_record(f"TERMINAL {identifier_token(terminal.name)}", clauses)
+
+    def box3d(self, box: Any) -> str:
+        ll, ur = box.lower_left, box.upper_right
+        return (f"LL {self.length(ll.x)} {self.length(ll.y)} {self.length(ll.z)} "
+                f"UR {self.length(ur.x)} {self.length(ur.y)} {self.length(ur.z)}")
 
     def write_domain(self) -> None:
         which = self.file.WhichOneof('domain')
@@ -518,21 +556,15 @@ class Pex25DTextWriter:
                   "DOMAIN_BOX LL <x> <y> <z> UR <x> <y> <z>",
                   "",
                   "Optional solver-adapter hints. DOMAIN_BOX wins if both are given.",
-                  "No lower Z margin is needed: the ground plane is the lower bound.")
+                  "DOMAIN_MARGIN expands in both Z directions for ELECTRICAL_REFERENCE.",
+                  "With GROUND_PLANE its top face supplies the lower Z bound.")
 
         if which == 'domain_margin':
             margin = self.file.domain_margin
             self.emit(f"DOMAIN_MARGIN X {self.length(margin.x)} "
                       f"Y {self.length(margin.y)} Z {self.length(margin.z)}")
         else:
-            box = self.file.domain_box.box
-            self.emit(f"DOMAIN_BOX "
-                      f"LL {self.length(box.lower_left.x)} "
-                      f"{self.length(box.lower_left.y)} "
-                      f"{self.length(box.lower_left.z)} "
-                      f"UR {self.length(box.upper_right.x)} "
-                      f"{self.length(box.upper_right.y)} "
-                      f"{self.length(box.upper_right.z)}")
+            self.emit(f"DOMAIN_BOX {self.box3d(self.file.domain_box.box)}")
 
 
 def write_pex25d_text(message: Any, comments: bool = False) -> bytes:

@@ -26,7 +26,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import Enum
-import json
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -83,16 +82,22 @@ def solver_body_names(scene: Any) -> Dict[ElectricalBody, str]:
     return result
 
 
-def write_solver_body_map(scene: Any, path: Path) -> Optional[str]:
-    """Write the explicit mapping when output labels need disambiguation."""
-    names = solver_body_names(scene)
-    if all(body.name == label for body, label in names.items()):
+def write_solver_body_map(scene: Any, path: Path, *,
+                          names: Optional[Dict[ElectricalBody, str]] = None) -> Optional[str]:
+    """Keep the finite reference and any disambiguated labels in the solver deck."""
+    names = solver_body_names(scene) if names is None else names
+    finite = scene.HasField('electrical_reference')
+    if not finite and all(body.name == label for body, label in names.items()):
         return None
-    rows = [dict(kind=body.kind.value, name=body.name, solver_name=label)
-            for body, label in sorted(names.items(), key=lambda item: (item[0].kind.value,
-                                                                       item[0].name))]
-    payload = dict(schema_version=1, bodies=rows)
+    from google.protobuf.json_format import MessageToJson
+    from kpex_protobuf.kpex.result.solver_body_map_pb2 import SolverBodyMap
+
+    payload = SolverBodyMap(schema_version=1)
+    for body, label in sorted(names.items(), key=lambda item: (item[0].kind.value, item[0].name)):
+        payload.bodies.add(kind=body.kind.value, name=body.name, solver_name=label)
     if scene.HasField('ground_plane'):
-        payload['ground_net'] = ground_body(scene).name
-    path.write_text(json.dumps(payload, indent=2) + '\n', encoding='utf-8')
+        payload.ground_net = ground_body(scene).name
+    elif finite and scene.electrical_reference.net:
+        payload.ground_net = scene.electrical_reference.net
+    path.write_text(MessageToJson(payload, preserving_proto_field_name=True) + '\n', encoding='utf-8')
     return str(path)

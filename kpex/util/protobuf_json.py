@@ -69,6 +69,8 @@ def _check_representation(value: Any, descriptor: Descriptor):
             values = item if field.is_repeated and isinstance(item, list) else [item]
             member = field
         for scalar in values:
+            if member.type in (FieldDescriptor.TYPE_FLOAT, FieldDescriptor.TYPE_DOUBLE) and isinstance(scalar, bool):
+                raise ParseError(f'Boolean is not a number for {descriptor.full_name}.{field.name}')
             if member.type == FieldDescriptor.TYPE_ENUM and isinstance(scalar, bool):
                 raise ParseError(f'Boolean is not an enum value for {descriptor.full_name}.{field.name}')
             integer_type = member.type in (

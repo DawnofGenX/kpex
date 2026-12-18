@@ -1,0 +1,339 @@
+{
+  "id": "JLC04161H-7628",
+  "description": "Nominal 1.6 mm four-layer rigid stack with D887 design and JLCPCB fabrication material scenarios.",
+  "provenance": {
+    "data_revision": "1",
+    "sources": [
+      {
+        "id": "d887-design",
+        "description": "D887 design inputs recorded in the KPEX PCB stackup issue.",
+        "uri": "https://github.com/iic-jku/kpex/issues/759",
+        "revision": "D887"
+      },
+      {
+        "id": "jlc-impedance",
+        "description": "JLC04161H-7628 stack table and controlled-impedance material and mask parameters. Dimensions converted from millimetres and mils.",
+        "uri": "https://jlcpcb.com/impedance",
+        "revision": "Table consulted 2026-12-12"
+      }
+    ],
+    "assumptions": [
+      {
+        "id": "datum",
+        "description": "Bottom copper lower face at zero. Elevations are cumulative ply thicknesses; nominal finished board thickness is a label.",
+        "reason": "Use copper-to-copper spacings from the stated stack.",
+        "source_ids": [
+          "jlc-impedance"
+        ]
+      },
+      {
+        "id": "d887-materials",
+        "description": "Use relative permittivity 4.5 in all laminate layers and assumed 3.8 for uniform 10 µm solder mask on both faces.",
+        "reason": "Retain the D887 design inputs independently of fabrication material parameters.",
+        "source_ids": [
+          "d887-design"
+        ]
+      },
+      {
+        "id": "etched-inner-foil",
+        "description": "Use the neighbouring prepreg permittivity in etched inner foil clearances.",
+        "reason": "Prepreg flows into copper clearances during lamination. A separate local resin permittivity is unavailable.",
+        "source_ids": [
+          "jlc-impedance"
+        ]
+      }
+    ],
+    "history": [
+      {
+        "revision": "1",
+        "date": "2026-12-12",
+        "summary": "Record nominal ply dimensions and material assumptions.",
+        "reason": "Supply reproducible physical inputs for rectangular PCB coupons.",
+        "source_ids": [
+          "d887-design",
+          "jlc-impedance"
+        ],
+        "references": [
+          "https://github.com/iic-jku/kpex/issues/759"
+        ]
+      }
+    ]
+  },
+  "process_stack": {
+    "board_stackup": {
+      "layers": [
+        {
+          "name": "B.Cu",
+          "z_um": {
+            "value": 0.0,
+            "source_ids": [
+              "jlc-impedance"
+            ]
+          },
+          "thickness_um": {
+            "value": 35,
+            "source_ids": [
+              "jlc-impedance"
+            ]
+          },
+          "copper": {},
+          "material_source_ids": [
+            "jlc-impedance"
+          ]
+        },
+        {
+          "name": "BottomPrepreg",
+          "z_um": {
+            "value": 35.0,
+            "source_ids": [
+              "jlc-impedance"
+            ]
+          },
+          "thickness_um": {
+            "value": 210.4,
+            "source_ids": [
+              "jlc-impedance"
+            ]
+          },
+          "dielectric_material": "FR4",
+          "material_source_ids": [
+            "jlc-impedance"
+          ]
+        },
+        {
+          "name": "In2.Cu",
+          "z_um": {
+            "value": 245.4,
+            "source_ids": [
+              "jlc-impedance"
+            ]
+          },
+          "thickness_um": {
+            "value": 15.2,
+            "source_ids": [
+              "jlc-impedance"
+            ]
+          },
+          "copper": {
+            "clearance_dielectric_layer": "BottomPrepreg"
+          },
+          "material_source_ids": [
+            "jlc-impedance"
+          ]
+        },
+        {
+          "name": "Core",
+          "z_um": {
+            "value": 260.6,
+            "source_ids": [
+              "jlc-impedance"
+            ]
+          },
+          "thickness_um": {
+            "value": 1065,
+            "source_ids": [
+              "jlc-impedance"
+            ]
+          },
+          "dielectric_material": "FR4",
+          "material_source_ids": [
+            "jlc-impedance"
+          ]
+        },
+        {
+          "name": "In1.Cu",
+          "z_um": {
+            "value": 1325.6,
+            "source_ids": [
+              "jlc-impedance"
+            ]
+          },
+          "thickness_um": {
+            "value": 15.2,
+            "source_ids": [
+              "jlc-impedance"
+            ]
+          },
+          "copper": {
+            "clearance_dielectric_layer": "TopPrepreg"
+          },
+          "material_source_ids": [
+            "jlc-impedance"
+          ]
+        },
+        {
+          "name": "TopPrepreg",
+          "z_um": {
+            "value": 1340.8,
+            "source_ids": [
+              "jlc-impedance"
+            ]
+          },
+          "thickness_um": {
+            "value": 210.4,
+            "source_ids": [
+              "jlc-impedance"
+            ]
+          },
+          "dielectric_material": "FR4",
+          "material_source_ids": [
+            "jlc-impedance"
+          ]
+        },
+        {
+          "name": "F.Cu",
+          "z_um": {
+            "value": 1551.2,
+            "source_ids": [
+              "jlc-impedance"
+            ]
+          },
+          "thickness_um": {
+            "value": 35,
+            "source_ids": [
+              "jlc-impedance"
+            ]
+          },
+          "copper": {},
+          "material_source_ids": [
+            "jlc-impedance"
+          ]
+        }
+      ],
+      "material_scenarios": [
+        {
+          "id": "d887",
+          "relative_permittivity": {
+            "BottomPrepreg": {
+              "value": 4.5,
+              "source_ids": [
+                "d887-design"
+              ]
+            },
+            "Core": {
+              "value": 4.5,
+              "source_ids": [
+                "d887-design"
+              ]
+            },
+            "TopPrepreg": {
+              "value": 4.5,
+              "source_ids": [
+                "d887-design"
+              ]
+            }
+          },
+          "top_mask": {
+            "relative_permittivity": {
+              "value": 3.8,
+              "source_ids": [
+                "d887-design"
+              ]
+            },
+            "over_copper_um": {
+              "value": 10,
+              "source_ids": [
+                "d887-design"
+              ]
+            },
+            "over_laminate_um": {
+              "value": 10,
+              "source_ids": [
+                "d887-design"
+              ]
+            }
+          },
+          "bottom_mask": {
+            "relative_permittivity": {
+              "value": 3.8,
+              "source_ids": [
+                "d887-design"
+              ]
+            },
+            "over_copper_um": {
+              "value": 10,
+              "source_ids": [
+                "d887-design"
+              ]
+            },
+            "over_laminate_um": {
+              "value": 10,
+              "source_ids": [
+                "d887-design"
+              ]
+            }
+          }
+        },
+        {
+          "id": "fabrication",
+          "relative_permittivity": {
+            "BottomPrepreg": {
+              "value": 4.4,
+              "source_ids": [
+                "jlc-impedance"
+              ]
+            },
+            "Core": {
+              "value": 4.6,
+              "source_ids": [
+                "jlc-impedance"
+              ]
+            },
+            "TopPrepreg": {
+              "value": 4.4,
+              "source_ids": [
+                "jlc-impedance"
+              ]
+            }
+          },
+          "top_mask": {
+            "relative_permittivity": {
+              "value": 3.8,
+              "source_ids": [
+                "jlc-impedance"
+              ]
+            },
+            "over_copper_um": {
+              "value": 15.24,
+              "source_ids": [
+                "jlc-impedance"
+              ]
+            },
+            "over_laminate_um": {
+              "value": 30.48,
+              "source_ids": [
+                "jlc-impedance"
+              ]
+            }
+          },
+          "bottom_mask": {
+            "relative_permittivity": {
+              "value": 3.8,
+              "source_ids": [
+                "jlc-impedance"
+              ]
+            },
+            "over_copper_um": {
+              "value": 15.24,
+              "source_ids": [
+                "jlc-impedance"
+              ]
+            },
+            "over_laminate_um": {
+              "value": 30.48,
+              "source_ids": [
+                "jlc-impedance"
+              ]
+            }
+          }
+        }
+      ],
+      "nominal_finished_thickness_um": {
+        "value": 1600,
+        "source_ids": [
+          "jlc-impedance"
+        ]
+      }
+    }
+  }
+}

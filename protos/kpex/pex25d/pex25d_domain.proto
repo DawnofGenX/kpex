@@ -25,7 +25,10 @@
 //
 // DOMAIN_MARGIN and DOMAIN_BOX select the finite physical stack extent.
 // Neither prescribes a boundary condition; each solver adapter applies its
-// own exterior treatment. DOMAIN_BOX takes precedence when both are present.
+// own exterior treatment unless ELECTRICAL_REFERENCE specifies it explicitly.
+// GROUNDED fixes zero potential on the independent ElectricalReference.box.
+// OPEN uses infinity.
+// DOMAIN_BOX takes precedence when both are present.
 // In the shared solid exporters these settings fix the lateral truncation of
 // the substrate and unbounded dielectric bands. Changing them therefore
 // changes physical geometry, not only the numerical boundary.
@@ -33,7 +36,7 @@
 // background around that fixed stack window, including below the substrate.
 //
 // "FINITE GEOMETRY" throughout this file means the solids that are BOUNDED IN
-// XY: the conductor shapes, and the conformal films grown on them whose
+// XY: slab footprints, conductor shapes, and conformal films grown on them whose
 // `thickness_on_field` is zero. The ground plane, the background, every
 // DIELECTRIC_SIMPLE band and every conformal with a non-zero
 // `thickness_on_field` are laterally unbounded — they take no part in the
@@ -59,10 +62,11 @@ import "kpex/pex25d/pex25d_geometry.proto";
 // Minimum margin from finite geometry to the physical stack extent.
 // X/Y expand the finite bounding box in -X/+X/-Y/+Y; Z expands only
 // above the highest finite geometry, because the ground plane forms the lower
-// boundary. No margin is negative; 0 lets the geometry touch the boundary.
+// boundary. With ELECTRICAL_REFERENCE, Z expands both below and above all
+// physical material, including dielectric slabs. A zero Z margin places
+// the physical faces flush with the stack. No margin is negative.
 // An adapter may increase these margins but must not use smaller ones. This
-// is a hint: it prescribes no boundary condition, and each adapter applies
-// its native open-domain treatment.
+// is a hint for IC scenes. Electrical enclosure dimensions are independent.
 message DomainMargin {
     int64 x = 1;  // grid units
     int64 y = 2;  // grid units

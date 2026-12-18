@@ -1,0 +1,169 @@
+{
+  "id": "jlcpcb-2layer-1.6mm",
+  "description": "Nominal 1.6 mm two-layer JLCPCB design example with D887 material assumptions.",
+  "provenance": {
+    "data_revision": "1",
+    "sources": [
+      {
+        "id": "d887-design",
+        "description": "D887 design inputs recorded in the KPEX PCB stackup issue.",
+        "uri": "https://github.com/iic-jku/kpex/issues/759",
+        "revision": "D887"
+      }
+    ],
+    "assumptions": [
+      {
+        "id": "datum",
+        "description": "Bottom copper lower face at zero. Elevations are cumulative ply thicknesses; nominal finished board thickness is a label.",
+        "reason": "Use copper-to-copper spacings from the stated stack.",
+        "source_ids": [
+          "d887-design"
+        ]
+      },
+      {
+        "id": "d887-materials",
+        "description": "Use relative permittivity 4.5 in all laminate layers and assumed 3.8 for uniform 10 µm solder mask on both faces.",
+        "reason": "Retain the D887 design inputs independently of fabrication material parameters.",
+        "source_ids": [
+          "d887-design"
+        ]
+      }
+    ],
+    "history": [
+      {
+        "revision": "1",
+        "date": "2026-12-12",
+        "summary": "Record nominal ply dimensions and material assumptions.",
+        "reason": "Supply reproducible physical inputs for rectangular PCB coupons.",
+        "source_ids": [
+          "d887-design"
+        ],
+        "references": [
+          "https://github.com/iic-jku/kpex/issues/759"
+        ]
+      }
+    ]
+  },
+  "process_stack": {
+    "board_stackup": {
+      "layers": [
+        {
+          "name": "B.Cu",
+          "z_um": {
+            "value": 0.0,
+            "source_ids": [
+              "d887-design"
+            ]
+          },
+          "thickness_um": {
+            "value": 35,
+            "source_ids": [
+              "d887-design"
+            ]
+          },
+          "copper": {},
+          "material_source_ids": [
+            "d887-design"
+          ]
+        },
+        {
+          "name": "Core",
+          "z_um": {
+            "value": 35.0,
+            "source_ids": [
+              "d887-design"
+            ]
+          },
+          "thickness_um": {
+            "value": 1510,
+            "source_ids": [
+              "d887-design"
+            ]
+          },
+          "dielectric_material": "FR4",
+          "material_source_ids": [
+            "d887-design"
+          ]
+        },
+        {
+          "name": "F.Cu",
+          "z_um": {
+            "value": 1545.0,
+            "source_ids": [
+              "d887-design"
+            ]
+          },
+          "thickness_um": {
+            "value": 35,
+            "source_ids": [
+              "d887-design"
+            ]
+          },
+          "copper": {},
+          "material_source_ids": [
+            "d887-design"
+          ]
+        }
+      ],
+      "material_scenarios": [
+        {
+          "id": "d887",
+          "relative_permittivity": {
+            "Core": {
+              "value": 4.5,
+              "source_ids": [
+                "d887-design"
+              ]
+            }
+          },
+          "top_mask": {
+            "relative_permittivity": {
+              "value": 3.8,
+              "source_ids": [
+                "d887-design"
+              ]
+            },
+            "over_copper_um": {
+              "value": 10,
+              "source_ids": [
+                "d887-design"
+              ]
+            },
+            "over_laminate_um": {
+              "value": 10,
+              "source_ids": [
+                "d887-design"
+              ]
+            }
+          },
+          "bottom_mask": {
+            "relative_permittivity": {
+              "value": 3.8,
+              "source_ids": [
+                "d887-design"
+              ]
+            },
+            "over_copper_um": {
+              "value": 10,
+              "source_ids": [
+                "d887-design"
+              ]
+            },
+            "over_laminate_um": {
+              "value": 10,
+              "source_ids": [
+                "d887-design"
+              ]
+            }
+          }
+        }
+      ],
+      "nominal_finished_thickness_um": {
+        "value": 1600,
+        "source_ids": [
+          "d887-design"
+        ]
+      }
+    }
+  }
+}

@@ -28,11 +28,12 @@ from __future__ import annotations
 
 from fractions import Fraction
 import math
-from typing import TYPE_CHECKING, Tuple
+from typing import TYPE_CHECKING, Optional, Tuple
 
 from .pex25d_scene_exporter import ExportError
 
 if TYPE_CHECKING:
+    from kpex_protobuf.kpex.pex25d.pex25d_geometry_pb2 import Box3D
     from kpex_protobuf.kpex.pex25d.pex25d_units_pb2 import Units
     from kpex_protobuf.kpex.result.electrostatic_domain_pb2 import ElectrostaticDomain
 
@@ -70,7 +71,9 @@ def padding_grid_units(padding_um: float, units: Units) -> int:
 
 
 def domain_geometry(units: Units, lower: Tuple[int, int, int], upper: Tuple[int, int, int],
-                    padding_um: float, background_relative_permittivity: float) -> ElectrostaticDomain:
+                    padding_um: float, background_relative_permittivity: float, *,
+                    enclosure: Optional[Box3D] = None) -> ElectrostaticDomain:
+    """Bound the physical stack by either uniform padding or explicit exterior faces."""
     from kpex_protobuf.kpex.result.electrostatic_domain_pb2 import ElectrostaticDomain
     padding = padding_grid_units(padding_um, units)
     if any(type(value) is not int or not -(2**63) <= value - padding <= value + padding < 2**63
@@ -92,16 +95,24 @@ def domain_geometry(units: Units, lower: Tuple[int, int, int], upper: Tuple[int,
     for box, offset in ((result.physical_stack_extent, 0), (result.numerical_extent, padding)):
         box.lower_left.x, box.lower_left.y, box.lower_left.z = (v - offset for v in lower)
         box.upper_right.x, box.upper_right.y, box.upper_right.z = (v + offset for v in upper)
+    if enclosure is not None:
+        if padding:
+            raise ExportError("An explicit enclosure cannot be combined with exterior padding")
+        if any(getattr(enclosure.lower_left, axis) > lo or getattr(enclosure.upper_right, axis) < hi
+               for axis, lo, hi in zip('xyz', lower, upper)):
+            raise ExportError("Exterior faces must enclose the entire physical stack")
+        result.numerical_extent.CopyFrom(enclosure)
     return result
 
 
-def validate_domain_geometry(domain: ElectrostaticDomain, padding_um: float):
+def validate_domain_geometry(domain: ElectrostaticDomain, padding_um: float, *,
+                             enclosure: Optional[Box3D] = None):
     """Reject inconsistent typed evidence without importing a native mesher."""
     if not domain.HasField('physical_stack_extent') or not domain.HasField('numerical_extent'):
         raise ExportError("Domain receipt needs physical stack and numerical extents")
     box = domain.physical_stack_extent
     expected = domain_geometry(domain.units, (box.lower_left.x, box.lower_left.y, box.lower_left.z),
                                (box.upper_right.x, box.upper_right.y, box.upper_right.z), padding_um,
-                               domain.background_relative_permittivity)
+                               domain.background_relative_permittivity, enclosure=enclosure)
     if domain != expected:
-        raise ExportError("Numerical extent differs from physical stack extent plus exterior padding")
+        raise ExportError("Numerical extent differs from the requested enclosure or exterior padding")

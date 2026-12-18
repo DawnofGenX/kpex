@@ -48,6 +48,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from fractions import Fraction
+from functools import cached_property
+from itertools import groupby
 from typing import *
 
 from .accounting_validation import validate_capacitance_accounting
@@ -129,6 +131,14 @@ class Validator:
 
     def validate_scene(self, scene: Any) -> None:
         errors_before = self.report.num_errors
+        from .resolver import electrical_reference_problems, slab_problems
+
+        if scene.HasField('electrical_reference'):
+            for problem in electrical_reference_problems(scene):
+                self.diagnose('PEX25D-E0219', problem, source=scene.electrical_reference)
+        self.check_slab_footprints(scene)
+        for problem in slab_problems(scene):
+            self.diagnose('PEX25D-E0214', problem)
         self.check_ground_definition(scene)
         self.check_units(scene)
         self.check_scene_layers(scene)
@@ -148,6 +158,33 @@ class Validator:
                 self.check_ground_contacts(scene)
 
     # -------------------------------------------------------------- semantic
+
+    def check_slab_footprints(self, message: Any):
+        resolved = is_scene(message)
+        slab_kind = pex25d_dielectric_pb2().DIELECTRIC_KIND_SLAB
+        checked: Set[bytes] = set()
+        physical = message.domain.box if resolved else message.domain_box.box
+        has_box = (message.domain.HasField('box') if resolved else message.HasField('domain_box'))
+        for dielectric in message.dielectrics:
+            slab = dielectric if resolved else dielectric.slab
+            if not slab.HasField('footprint'):
+                continue
+            if dielectric.kind != slab_kind or not slab.footprint.polygons:
+                self.diagnose('PEX25D-E0214', f"'{dielectric.name}' requires a slab and a nonempty footprint",
+                              source=dielectric)
+                continue
+            # A board can repeat the identical outline and bore rings at each foil.
+            key = slab.footprint.SerializeToString(deterministic=True)
+            if key in checked:
+                continue
+            checked.add(key)
+            for polygon in slab.footprint.polygons:
+                self.check_polygon(Shape(None, dielectric.name, False, polygon, dielectric))
+                if has_box and any(not (physical.lower_left.x <= pt.x <= physical.upper_right.x and
+                                        physical.lower_left.y <= pt.y <= physical.upper_right.y)
+                                   for pt in polygon.outer.points):
+                    self.diagnose('PEX25D-E0254', f"Footprint of '{dielectric.name}' exceeds the physical window",
+                                  source=dielectric)
 
     def check_ground_definition(self, message: Any):
         if not message.HasField('ground_plane'):
@@ -378,6 +415,20 @@ class Validator:
         """The rules the resolver applies to the ground plane and the conformal films."""
         from .resolver import conformal_thickness_problem
 
+        # A foreign scene bypasses profile declaration in the file resolver.
+        # Name-based material maps must never overwrite another profile.
+        profiles = [*scene.layers, *scene.dielectrics]
+        if scene.HasField('ground_plane'):
+            profiles.append(scene.ground_plane)
+        if scene.HasField('background'):
+            profiles.append(scene.background)
+        seen: Set[str] = set()
+        for profile in profiles:
+            if profile.name in seen:
+                self.diagnose('PEX25D-E0202', f"'{profile.name}' is declared more than once in the profile namespace",
+                              source=profile)
+            seen.add(profile.name)
+
         if scene.HasField('ground_plane'):
             ground_plane = scene.ground_plane
             if ground_plane.zhigh <= ground_plane.zlow:
@@ -555,9 +606,16 @@ class Validator:
                                f"{shape}: HOLE {i + 1} is not strictly inside "
                                f"OUTER", shape.source)
 
-        for i in range(len(holes)):
+        # Disjoint drill bores are common. Compare edges only when the two
+        # bounding boxes can touch, including a shared boundary.
+        bounds = []
+        for hole in holes:
+            xs, ys = zip(*hole)
+            bounds.append((min(xs), min(ys), max(xs), max(ys)))
+        for i, (x0, y0, x1, y1) in enumerate(bounds):
             for j in range(i + 1, len(holes)):
-                if rings_meet(holes[i], holes[j]):
+                a, b, c, d = bounds[j]
+                if x0 <= c and a <= x1 and y0 <= d and b <= y1 and rings_meet(holes[i], holes[j]):
                     self.geometric('PEX25D-E0307',
                                    f"{shape}: HOLE {i + 1} and HOLE {j + 1} "
                                    f"touch or overlap; an island inside a hole "
@@ -607,6 +665,14 @@ class Validator:
         require XY contact checking. Empty anchor profiles have no
         solid, while a closed boundary touch already joins electrical bodies.
         """
+        if scene.HasField('electrical_reference'):
+            from ..plugin_api.v1 import ExportError, GroundGeometryError
+            try:
+                from ..klayout.pex25d_solids import check_finite_contacts
+                check_finite_contacts(scene)
+            except (ExportError, GroundGeometryError, ImportError) as exc:
+                self.geometric('PEX25D-E0311', str(exc), scene.electrical_reference)
+            return
         if not scene.HasField('ground_plane'):
             return
         ground = scene.ground_plane
@@ -731,13 +797,15 @@ Ring = List[Tuple[int, int]]
 class Shape:
     """A drawn shape with what the geometric tier needs to talk about it."""
 
-    conductor: str
+    conductor: Optional[str]
     layer: str
     is_box: bool
     geometry: Any        # Box2D or Polygon2D
     source: Any = None   # the record it came from, for its SourceRef
 
     def __str__(self) -> str:
+        if self.conductor is None:
+            return f"Footprint of DIELECTRIC_SLAB '{self.layer}'"
         kind = 'BOX' if self.is_box else 'POLYGON'
         return f"{kind} on conductor '{self.conductor}', layer '{self.layer}'"
 
@@ -805,23 +873,48 @@ def segments_meet(a1: Tuple[int, int], a2: Tuple[int, int],
         (d4 == 0 and on_segment(b1, b2, a2))
 
 
+@dataclass(frozen=True, slots=True)
+class _Edge:
+    left: Tuple[int, int]
+    right: Tuple[int, int]
+    ymin: int
+    ymax: int
+    ring: int
+    index: int
+
+
+def _ring_edges(ring: Ring, ring_index: int = 0) -> Iterator[_Edge]:
+    for index, (p, q) in enumerate(edges(ring)):
+        left, right = (p, q) if p[0] <= q[0] else (q, p)
+        yield _Edge(left, right, min(p[1], q[1]), max(p[1], q[1]), ring_index, index)
+
+
+def _candidate_edge_pairs(first: Iterable[_Edge], second: Optional[Iterable[_Edge]] = None
+                          ) -> Iterator[Tuple[_Edge, _Edge]]:
+    """Pairs with touching/overlapping closed XY bounds, within one set or across two."""
+    groups = (first,) if second is None else (first, second)
+    events = sorted(((edge.left[0], side, edge) for side, group in enumerate(groups) for edge in group),
+                    key=lambda event: event[0])
+    active: List[List[_Edge]] = [[], []]
+    for start, side, edge in events:
+        other = side if second is None else 1 - side
+        active[other] = [e for e in active[other] if e.right[0] >= start]
+        for neighbour in active[other]:
+            if edge.ymin <= neighbour.ymax and neighbour.ymin <= edge.ymax:
+                yield edge, neighbour
+        active[side].append(edge)
+
+
 def ring_is_simple(ring: Ring) -> bool:
-    edge_list = list(edges(ring))
-    n = len(edge_list)
-    for i in range(n):
-        a1, a2 = edge_list[i]
-        for j in range(i + 1, n):
-            b1, b2 = edge_list[j]
-            if j == i + 1 or (i == 0 and j == n - 1):
-                # Consecutive edges share one endpoint legitimately. What they
-                # may not do is fold back along each other.
-                shared, before, after = (a2, a1, b2) if j == i + 1 \
-                    else (a1, a2, b1)
-                if cross3(shared, before, after) == 0 and \
-                        dot3(shared, before, after) > 0:
-                    return False
-            elif segments_meet(a1, a2, b1, b2):
-                return False
+    n = len(ring)
+    for i, shared in enumerate(ring):
+        # Consecutive edges may share their endpoint but may not fold back.
+        before, after = ring[i - 1], ring[(i + 1) % n]
+        if cross3(shared, before, after) == 0 and dot3(shared, before, after) > 0:
+            return False
+    for a, b in _candidate_edge_pairs(_ring_edges(ring)):
+        if abs(a.index - b.index) not in (1, n - 1) and segments_meet(a.left, a.right, b.left, b.right):
+            return False
     return True
 
 
@@ -865,9 +958,10 @@ class Polygon:
         yield self.outer
         yield from self.holes
 
-    def all_edges(self) -> Iterator[Tuple[Tuple[int, int], Tuple[int, int]]]:
-        for ring in self.rings():
-            yield from edges(ring)
+    @cached_property
+    def _sweep_edges(self) -> List[_Edge]:
+        return sorted((edge for i, ring in enumerate(self.rings()) for edge in _ring_edges(ring, i)),
+                      key=lambda e: e.left[0])
 
 
 def point_in_polygon(x: Any, y: Any, polygon: Polygon) -> int:
@@ -883,20 +977,20 @@ def point_in_polygon(x: Any, y: Any, polygon: Polygon) -> int:
     return 1
 
 
+def _ring_boundaries_meet(first: Ring, second: Ring) -> bool:
+    return any(segments_meet(a.left, a.right, b.left, b.right)
+               for a, b in _candidate_edge_pairs(_ring_edges(first), _ring_edges(second)))
+
+
 def ring_strictly_inside(inner: Ring, outer: Ring) -> bool:
-    if any(point_in_ring(x, y, outer) != 1 for x, y in inner):
-        return False
-    # Every vertex inside is not enough on a non-convex outer ring: an edge can
-    # still leave it and come back.
-    return not any(segments_meet(a1, a2, b1, b2)
-                   for a1, a2 in edges(inner)
-                   for b1, b2 in edges(outer))
+    # Starting inside and never meeting the boundary puts the whole continuous
+    # ring strictly inside. Testing vertices alone misses exits from concave hulls.
+    return not inner or (point_in_ring(*inner[0], outer) == 1 and not _ring_boundaries_meet(inner, outer))
 
 
 def rings_meet(first: Ring, second: Ring) -> bool:
     """Whether two rings touch, cross, or one contains the other."""
-    if any(segments_meet(a1, a2, b1, b2)
-           for a1, a2 in edges(first) for b1, b2 in edges(second)):
+    if _ring_boundaries_meet(first, second):
         return True
     return point_in_ring(first[0][0], first[0][1], second) == 1 or \
         point_in_ring(second[0][0], second[0][1], first) == 1
@@ -918,53 +1012,85 @@ def crossing_x(a1: Tuple[int, int], a2: Tuple[int, int],
     return a1[0] + t * (a2[0] - a1[0])
 
 
+def _interior_intervals(active: List[_Edge], x: Fraction) -> Iterator[Tuple[Fraction, Fraction]]:
+    """Open material intervals along a column that passes through no vertex."""
+    crossings = []
+    for edge in active:
+        (x1, y1), (x2, y2) = edge.left, edge.right
+        height = y1 + (x - x1) * (y2 - y1) / (x2 - x1)
+        crossings.append((height, edge.ring))
+    inside: Set[int] = set()
+    previous = None
+    for height, coincident in groupby(sorted(crossings), key=lambda hit: hit[0]):
+        if inside == {0}:
+            yield previous, height
+        # Ring zero is the hull. A hole subtracts material independently of
+        # its winding; a tangency toggles the same ring twice.
+        for _, ring in coincident:
+            if ring in inside:
+                inside.remove(ring)
+            else:
+                inside.add(ring)
+        previous = height
+
+
+def _intervals_overlap(first: Iterator[Tuple[Fraction, Fraction]],
+                       second: Iterator[Tuple[Fraction, Fraction]]) -> bool:
+    a, b = next(first, None), next(second, None)
+    while a is not None and b is not None:
+        if a[1] <= b[0]:
+            a = next(first, None)
+        elif b[1] <= a[0]:
+            b = next(second, None)
+        else:
+            return True
+    return False
+
+
 def polygons_overlap(first: Polygon, second: Polygon) -> bool:
-    """
-    Whether two polygons share AREA. A shared edge or corner does not count.
+    """Whether two filled polygons share positive area, with exact grid arithmetic.
 
-    A vertical decomposition, which is the part of the answer that sampling
-    vertices and edge midpoints cannot give: where two outlines run along each
-    other for a stretch, every vertex and every midpoint of one lies ON the
-    other rather than inside it, and a sampling test reports no overlap for
-    shapes that plainly have one.
-
-    So cut the strip the two bounding boxes share at every x where either
-    outline has a vertex or the two outlines meet. Within one slab no boundary
-    turns, so a shared area covers a whole cell of the decomposition and the
-    midpoint of that cell is strictly inside both. Every coordinate is exact.
+    Edge order stays fixed between successive vertex and crossing x coordinates.
+    In each such open column the two polygons share area exactly when their open
+    material intervals overlap. A shared edge or point alone has no area.
     """
     lo = max(min(x for x, _ in first.outer), min(x for x, _ in second.outer))
     hi = min(max(x for x, _ in first.outer), max(x for x, _ in second.outer))
     if lo >= hi:
         return False
 
-    cuts = {Fraction(lo), Fraction(hi)}
-    for polygon in (first, second):
-        for ring in polygon.rings():
-            cuts.update(Fraction(x) for x, _ in ring if lo < x < hi)
-    for a1, a2 in first.all_edges():
-        for b1, b2 in second.all_edges():
-            x = crossing_x(a1, a2, b1, b2)
-            if x is not None and lo < x < hi:
-                cuts.add(x)
+    candidates = [[e for e in polygon._sweep_edges if e.left[0] <= hi and e.right[0] >= lo]
+                  for polygon in (first, second)]
+    cuts = {lo, hi}
+    for side_edges in candidates:
+        for edge in side_edges:
+            cuts.update(x for x in (edge.left[0], edge.right[0]) if lo < x < hi)
+    boundaries_meet = False
+    for edge, neighbour in _candidate_edge_pairs(*candidates):
+        if segments_meet(edge.left, edge.right, neighbour.left, neighbour.right):
+            boundaries_meet = True
+            cross = crossing_x(edge.left, edge.right, neighbour.left, neighbour.right)
+            if cross is not None and lo < cross < hi:
+                cuts.add(cross)
+    if not boundaries_meet:
+        # Simple polygons with disjoint boundaries can share area only by
+        # containment. Check the hull against the other polygon's material,
+        # including its holes (a common case for copper in a plane antipad).
+        return (point_in_polygon(*first.outer[0], second) == 1
+                or point_in_polygon(*second.outer[0], first) == 1)
 
+    active: List[List[_Edge]] = [[], []]
+    positions = [0, 0]
     columns = sorted(cuts)
-    segments = list(first.all_edges()) + list(second.all_edges())
     for left, right in zip(columns, columns[1:]):
-        x = (left + right) / 2
-
-        heights = set()
-        for (x1, y1), (x2, y2) in segments:
-            if min(x1, x2) < x < max(x1, x2):
-                heights.add(y1 + Fraction((x - x1) * (y2 - y1), x2 - x1))
-        levels = sorted(heights)
-
-        for low, high in zip(levels, levels[1:]):
-            y = (low + high) / 2
-            if point_in_polygon(x, y, first) == 1 and \
-                    point_in_polygon(x, y, second) == 1:
-                return True
-
+        x = Fraction(left + right, 2)
+        for side, side_edges in enumerate(candidates):
+            while positions[side] < len(side_edges) and side_edges[positions[side]].left[0] <= left:
+                active[side].append(side_edges[positions[side]])
+                positions[side] += 1
+            active[side] = [edge for edge in active[side] if edge.right[0] > left]
+        if _intervals_overlap(_interior_intervals(active[0], x), _interior_intervals(active[1], x)):
+            return True
     return False
 
 
@@ -1042,12 +1168,15 @@ def geometric_tier(report: DiagnosticsReport,
     overlap runs on the scene, the only form that knows how high a layer is.
     """
     validator = Validator(report, strict=True)
+    errors_before = report.num_errors
     if pex25d_file is not None:
         validator.check_shapes(shapes_of_file(pex25d_file))
     elif scene is not None:
         validator.check_shapes(shapes_of_scene(scene))
     if scene is not None:
         validator.check_conductor_overlap(scene)
+        if scene.HasField('electrical_reference') and report.num_errors == errors_before:
+            validator.check_ground_contacts(scene)
 
 
 def validate(message: Any,

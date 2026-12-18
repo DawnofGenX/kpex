@@ -136,3 +136,9 @@ def replacing(old: str, new: str, text: str = MINIMAL) -> str:
 
 def without(line: str, text: str = MINIMAL) -> str:
     return replacing(f"{line}\n", '', text)
+
+
+def film(name: str, wraps: str, over: float, beside: float, on_field: float) -> str:
+    return (f'DIELECTRIC_CONFORMAL {name} WRAPS {wraps} PERMITTIVITY 5.0 '
+            f'THICKNESS_OVER_WRAPPED {over} THICKNESS_BESIDE_WRAPPED {beside} '
+            f'THICKNESS_ON_FIELD {on_field}\n')

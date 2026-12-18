@@ -72,9 +72,14 @@ def test_builtin_classes_declare_only_implemented_contracts():
     assert FastCap2SceneExporter.supported_capabilities() == FasterCapSceneExporter.supported_capabilities()
 
 
+# Two capabilities the ground fixture needs and one independent capability.
+GROUND_EXPORT_CASES = (SceneCapability.GROUND_CUTOUTS, SceneCapability.ELECTRICAL_IDENTITY,
+                       SceneCapability.CAPACITANCE_ACCOUNTING)
+
+
 @pytest.mark.parametrize('supported', [
-    frozenset(members) for size in range(len(SceneCapability) + 1)
-    for members in combinations(SceneCapability, size)
+    frozenset(members) for size in range(len(GROUND_EXPORT_CASES) + 1)
+    for members in combinations(GROUND_EXPORT_CASES, size)
 ])
 def test_exact_required_subset_controls_export(
         supported: FrozenSet[SceneCapability], ground_scene: Any, tmp_path: Path):
@@ -158,3 +163,57 @@ def test_structural_exporter_without_query_still_accepts_ordinary_scene(ground_s
 
     assert pex25d.export_with_backend(
         OrdinaryExporter(), ground_scene, 'ordinary', str(tmp_path)) == ['ordinary-scene']
+
+
+@pytest.fixture
+def finite_reference_scene() -> Any:
+    # The reference strip has the same width as the signal and shares its elevation.
+    return pex25d.resolve(pex25d.read_text(b"""PEX25D 1.0 REQUIRES CAPABILITIES FINITE_REFERENCE, DIELECTRIC_SLABS
+UNITS LENGTH um GRID 1
+METAL copper Z_OFFSETS 0 10
+DIELECTRIC_BACKGROUND air PERMITTIVITY 1
+DIELECTRIC_SLAB laminate PERMITTIVITY 4.5 Z_OFFSETS -100 0
+ELECTRICAL_REFERENCE NET GND EXTERIOR OPEN
+CONDUCTOR A SIG
+CONDUCTOR B GND
+BOX CONDUCTOR A LAYER copper LL 0 0 UR 50 100
+BOX CONDUCTOR B LAYER copper LL 100 0 UR 150 100
+DOMAIN_MARGIN X 50 Y 50 Z 50
+"""))
+
+
+@pytest.mark.parametrize('supported', [
+    frozenset(),
+    frozenset({SceneCapability.FINITE_REFERENCE}),
+    frozenset({SceneCapability.DIELECTRIC_SLABS}),
+    frozenset({SceneCapability.FINITE_REFERENCE, SceneCapability.DIELECTRIC_SLABS}),
+])
+def test_exporter_must_support_both_pcb_contracts(
+        finite_reference_scene: Any, supported: FrozenSet[SceneCapability], tmp_path: Path):
+    class Exporter(PEX25DSceneExporter):
+        @classmethod
+        def supported_capabilities(cls) -> FrozenSet[SceneCapability]:
+            return supported
+
+        def export(self, scene: Any, **kwargs: Any) -> List[str]:
+            assert scene.electrical_reference.net == 'GND'
+            assert not scene.HasField('ground_plane')
+            return []
+
+    output = str(tmp_path / 'unused')
+    missing = {SceneCapability.FINITE_REFERENCE, SceneCapability.DIELECTRIC_SLABS} - supported
+    if missing:
+        with pytest.raises(pex25d.ExportError) as error:
+            pex25d.export_with_backend(Exporter(), finite_reference_scene, 'test', output)
+        for capability in missing:
+            assert capability.value in str(error.value)
+    else:
+        assert pex25d.export_with_backend(Exporter(), finite_reference_scene, 'test', output) == []
+
+
+@pytest.mark.parametrize('exporter', [FastCap2SceneExporter, STLSceneExporter])
+def test_builtin_exporter_rejects_pcb_before_writing(exporter: Any, finite_reference_scene: Any, tmp_path: Path):
+    output = tmp_path / 'deck'
+    with pytest.raises(pex25d.ExportError, match='finite-reference'):
+        exporter().export(finite_reference_scene, output_dir_path=str(output))
+    assert not output.exists()

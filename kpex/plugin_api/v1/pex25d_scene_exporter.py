@@ -27,7 +27,7 @@
 from __future__ import annotations
 
 from enum import Enum
-from typing import TYPE_CHECKING, Any, FrozenSet, List, Mapping, Optional, Protocol, Set
+from typing import TYPE_CHECKING, Any, FrozenSet, List, Mapping, Optional, Protocol, Set, Type, Union
 
 if TYPE_CHECKING:
     from kpex_protobuf.kpex.pex25d.pex25d_scene_pb2 import PEX25DScene
@@ -46,6 +46,15 @@ class SceneCapability(Enum):
 
     CAPACITANCE_ACCOUNTING = 'capacitance-accounting'
     """Typed exclusion masks, charge groups and result filtering."""
+
+    FINITE_REFERENCE = 'finite-reference'
+    """Finite reference copper and the exterior electrical boundary are independent."""
+
+    DIELECTRIC_SLABS = 'dielectric-slabs'
+    """Dielectric layers with specified lower and upper elevations."""
+
+    DIELECTRIC_SLAB_FOOTPRINTS = 'dielectric-slab-footprints'
+    """Finite XY material footprints with explicit voids through the slab."""
 
     GROUND_CUTOUTS = 'ground-cutouts'
     """Explicit polygon openings through the ground slab and its coatings."""
@@ -91,25 +100,34 @@ class PEX25DSceneExporter(Protocol):
         ...
 
 
-def require_scene_capabilities(exporter: PEX25DSceneExporter, scene: Any, target: str):
+def require_scene_capabilities(exporter: Union[PEX25DSceneExporter, Type[PEX25DSceneExporter]],
+                               scene: Any, target: str):
     """Fail before writing if a consumer does not implement required scene semantics."""
     from ...pex25d.electrical import solver_body_names
     required: Set[SceneCapability] = set()
-    declared_capabilities = getattr(scene, 'required_capabilities', ())
-    has_policy = getattr(scene, 'capacitance_accounting', None) is not None and scene.HasField('capacitance_accounting')
-    has_parts = any(getattr(region, 'accounting_part_id', '') or getattr(region, 'accounting_regions', ())
-                    for conductor in scene.conductors for region in getattr(conductor, 'regions', ()))
-    if declared_capabilities or has_policy or has_parts:
+    declared_capabilities = getattr(scene, 'required_capabilities', None)
+    if declared_capabilities is not None:
         from ...pex25d.capability_validation import validate_required_capabilities
         from ...pex25d.diagnostics import DiagnosticsReport
         from ...pex25d.protobuf import pex25d_capabilities_pb2
+
         report = DiagnosticsReport()
         if not validate_required_capabilities(scene, report):
             raise ExportError('Unsupported or missing required scene capability: ' +
                               '; '.join(d.message for d in report.diagnostics))
-        accounting = pex25d_capabilities_pb2().REQUIRED_CAPABILITY_CAPACITANCE_ACCOUNTING
-        if accounting in declared_capabilities:
-            required.add(SceneCapability.CAPACITANCE_ACCOUNTING)
+        schema = pex25d_capabilities_pb2()
+        for capability in declared_capabilities:
+            match capability:
+                case schema.REQUIRED_CAPABILITY_CAPACITANCE_ACCOUNTING:
+                    required.add(SceneCapability.CAPACITANCE_ACCOUNTING)
+                case schema.REQUIRED_CAPABILITY_FINITE_REFERENCE:
+                    required.add(SceneCapability.FINITE_REFERENCE)
+                case schema.REQUIRED_CAPABILITY_DIELECTRIC_SLABS:
+                    required.add(SceneCapability.DIELECTRIC_SLABS)
+                case schema.REQUIRED_CAPABILITY_DIELECTRIC_SLAB_FOOTPRINTS:
+                    required.add(SceneCapability.DIELECTRIC_SLAB_FOOTPRINTS)
+                case _:
+                    raise NotImplementedError(f'No exporter contract for PEX25D capability {capability}')
     if scene.HasField('ground_plane'):
         ground = scene.ground_plane
         if ground.cutouts:

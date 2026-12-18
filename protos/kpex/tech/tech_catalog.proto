@@ -139,3 +139,28 @@ message DeviceCapacitanceReferences {
     string lvs_device_class_name = 1;
     repeated DeviceCapacitanceModel capacitance_references = 10;
 }
+
+// Job values normalized by a fabrication-file importer. Layer names must be
+// mapped to the selected stack before comparing numbers; absent fields mean
+// the job made no assertion about that quantity.
+message BoardJobStackup {
+    TechnologySource source = 1;
+    repeated Layer layers = 2;
+    Mask top_mask = 3;
+    Mask bottom_mask = 4;
+    optional double finished_thickness_um = 5;  // Gerber GeneralSpecs.BoardThickness.
+    message Mask {
+        optional double thickness_um = 1; // Unqualified base thickness, not over-trace thickness.
+        optional double relative_permittivity = 2;
+    }
+
+    message Layer {
+        string name = 1;
+        optional double thickness_um = 2;
+        optional double relative_permittivity = 3;
+        optional string dielectric_material = 4;
+        // Gerber Job thickness excludes plating. Retain the distinction from
+        // a supplied effective foil measurement (thickness_um).
+        optional double base_foil_thickness_um = 5;
+    }
+}

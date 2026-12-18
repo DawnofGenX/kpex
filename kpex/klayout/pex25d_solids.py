@@ -43,13 +43,13 @@ import klayout.db as kdb
 
 from ..log import warning
 from ..plugin_api.v1.electrostatic_domain import grid_um
-from ..pex25d.electrical import conductor_body, ground_body
+from ..pex25d.electrical import ElectricalBody, conductor_body, ground_body, solver_body_names
 from ..pex25d.protobuf import pex25d_dielectric_pb2
 from ..pex25d.resolver import conformal_wrap_problem
 from ..plugin_api.v1.pex25d_scene_exporter import ExportError
 from ..plugin_api.v1.pex25d_scene_solids import ScenePrism, SceneSolid, SceneSolids, SolidKind
 from ..plugin_api.v1.pex25d_scene_tools import GroundGeometryError
-from .pex25d_ground import check_native_ground_coordinate, region_of, retained_ground_region
+from .pex25d_ground import check_native_ground_coordinate, insert_polygons, region_of, retained_ground_region
 
 
 def scene_solids(scene: Any, *, field_margin_um: float) -> SceneSolids:
@@ -58,6 +58,12 @@ def scene_solids(scene: Any, *, field_margin_um: float) -> SceneSolids:
         return builder.build()
     except GroundGeometryError as exc:
         raise ExportError(f"Native export geometry cannot be represented: {exc}") from exc
+
+
+def check_finite_contacts(scene: Any):
+    """Check conductive geometry without constructing export fields or dielectrics."""
+    builder = _SceneSolidsBuilder(scene, 0)
+    builder.check_finite_conductors(builder.conductor_solids())
 
 
 def margin_grid_units(field_margin_um: float, grid_length_um: Fraction) -> int:
@@ -84,12 +90,46 @@ class _SceneSolidsBuilder:
         solids: List[SceneSolid] = []
         if self.scene.HasField('ground_plane'):
             solids.append(self.ground_plane_solid())
-        for conductor in self.scene.conductors:
-            for conductor_region in conductor.regions:
-                solids.append(self.conductor_solid(conductor, conductor_region))
+        solids.extend(self.conductor_solids())
         for dielectric in self.scene.dielectrics:
             solids.append(self.dielectric_solid(dielectric))
+        if self.scene.HasField('electrical_reference'):
+            self.check_finite_conductors(solids)
         return SceneSolids(grid_um=self.grid_um, field=self.field, solids=tuple(solids))
+
+    def conductor_solids(self) -> List[SceneSolid]:
+        return [self.conductor_solid(conductor, region) for conductor in self.scene.conductors
+                for region in conductor.regions]
+
+    def check_finite_conductors(self, solids: List[SceneSolid]):
+        """Reject missing matrix axes and shorts before applying material precedence."""
+        reference = self.scene.electrical_reference
+        ll, ur = reference.box.lower_left, reference.box.upper_right
+        names = solver_body_names(self.scene)
+        present = set()
+        bodies = [(solid.body, prism) for solid in solids if solid.kind == SolidKind.CONDUCTOR
+                  for prism in solid.prisms]
+        # Include coincident boundaries. Copper plates can short along a single
+        # edge or through adjacent foils even when they share no volume.
+        bodies.sort(key=lambda item: item[1].region.bbox().left)
+        active: List[Tuple[ElectricalBody, ScenePrism]] = []
+        for body, prism in bodies:
+            present.add(body)
+            box = prism.region.bbox()
+            if reference.exterior == reference.GROUNDED and (
+                    box.left <= ll.x or box.right >= ur.x or box.bottom <= ll.y or box.top >= ur.y
+                    or prism.zlow <= ll.z or prism.zhigh >= ur.z):
+                raise ExportError(f"Conductor '{names[body]}' touches the grounded enclosure")
+            active = [(net, other) for net, other in active if other.region.bbox().right >= box.left]
+            for net, other in active:
+                if net == body or other.zhigh < prism.zlow or prism.zhigh < other.zlow:
+                    continue
+                if box.touches(other.region.bbox()) and not prism.region.interacting(other.region).is_empty():
+                    raise ExportError(f"Conductors '{names[net]}' and '{names[body]}' touch or overlap")
+            active.append((body, prism))
+        for body, label in names.items():
+            if body not in present:
+                raise ExportError(f"Conductor '{label}' has no finite geometry for a matrix axis")
 
     # ---------------------------------------------------------------- field
 
@@ -156,7 +196,9 @@ class _SceneSolidsBuilder:
 
     def dielectric_solid(self, dielectric: Any) -> SceneSolid:
         kinds = pex25d_dielectric_pb2()
-        if dielectric.kind == kinds.DIELECTRIC_KIND_SIMPLE:
+        if dielectric.HasField('footprint') and dielectric.kind != kinds.DIELECTRIC_KIND_SLAB:
+            raise ExportError(f"Dielectric '{dielectric.name}' has a footprint but is not a slab")
+        if dielectric.kind in (kinds.DIELECTRIC_KIND_SIMPLE, kinds.DIELECTRIC_KIND_SLAB):
             claims = self.simple_claims(dielectric)
         elif dielectric.kind == kinds.DIELECTRIC_KIND_CONFORMAL:
             claims = self.conformal_claims(dielectric)
@@ -169,10 +211,17 @@ class _SceneSolidsBuilder:
                           dielectric=dielectric)
 
     def simple_claims(self, dielectric: Any) -> List[Tuple[kdb.Region, int, int]]:
-        """A band spans the whole field; the films it encloses win by depth."""
+        """A finite slab uses its footprint. Other bands fill the lateral window."""
         if dielectric.zhigh <= dielectric.zlow:
             warning(f"Simple dielectric '{dielectric.name}' has no height; skipping")
             return []
+        if dielectric.HasField('footprint'):
+            occupied = kdb.Region()
+            insert_polygons(occupied, dielectric.footprint.polygons)
+            occupied.merge()
+            if occupied.is_empty() or not (occupied - self.field_region).is_empty():
+                raise ExportError(f"Slab '{dielectric.name}' has an empty footprint or extends outside the physical window")
+            return [(occupied, dielectric.zlow, dielectric.zhigh)]
         return [(self.field_region.dup(), dielectric.zlow, dielectric.zhigh)]
 
     def conformal_claims(self, dielectric: Any) -> List[Tuple[kdb.Region, int, int]]:
