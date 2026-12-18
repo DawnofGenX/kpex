@@ -91,3 +91,24 @@ def test_domain_rejects_nonphysical_background_permittivity(bad: object):
     units = Units(length=Units.LENGTH_UNIT_UM, grid_numerator=1, grid_denominator=1000)
     with pytest.raises(ExportError, match='permittivity'):
         domain_geometry(units, (0, 0, 0), (1, 1, 1), 0, bad)
+
+
+def test_explicit_enclosure_retains_independent_physical_and_numerical_bounds():
+    from kpex_protobuf.kpex.pex25d.pex25d_geometry_pb2 import Box3D
+    units = Units(length=Units.LENGTH_UNIT_UM, grid_numerator=1, grid_denominator=1000)
+    walls = Box3D()
+    walls.lower_left.x, walls.lower_left.y, walls.lower_left.z = -20, -35, -500
+    walls.upper_right.x, walls.upper_right.y, walls.upper_right.z = 100, 105, 150
+    # Coincidence with a material face is legal. Moving one step inward clips it.
+    domain = domain_geometry(units, (0, 0, -50), (100, 100, 100), 0, 1, enclosure=walls)
+    assert domain.physical_stack_extent.lower_left.z == -50
+    assert domain.numerical_extent == walls
+    validate_domain_geometry(domain, 0, enclosure=walls)
+    with pytest.raises(ExportError, match='padding'):
+        validate_domain_geometry(domain, .001, enclosure=walls)
+    walls.upper_right.x = 101
+    with pytest.raises(ExportError, match='Numerical extent'):
+        validate_domain_geometry(domain, 0, enclosure=walls)
+    walls.upper_right.x = 99
+    with pytest.raises(ExportError, match='enclose'):
+        validate_domain_geometry(domain, 0, enclosure=walls)

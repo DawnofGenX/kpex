@@ -1,0 +1,317 @@
+#
+# --------------------------------------------------------------------------------
+# SPDX-FileCopyrightText: 2024-2026 Martin Jan Köhler and Harald Pretl
+# Johannes Kepler University, Institute for Integrated Circuits.
+#
+# This file is part of KPEX
+# (see https://github.com/iic-jku/kpex).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <http://www.gnu.org/licenses/>.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# --------------------------------------------------------------------------------
+#
+
+"""Reference copper and the exterior remain separate through each representation."""
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from kpex.pex25d.artifact import ArtifactFormat, ArtifactKind, ArtifactSpec
+from kpex.pex25d.codec import load_artifact, save_artifact
+from kpex.pex25d.reader import ReadError
+from kpex.pex25d.resolver import resolve
+from kpex.pex25d.validator import validate
+from kpex.pex25d.writer import write_pex25d_text
+from kpex.plugin_api.v1 import SolidKind, scene_solids
+from .pex25d_fixtures import MINIMAL, codes, read, replacing
+
+
+COPLANAR = """PEX25D 1.0-rc2 REQUIRES CAPABILITIES FINITE_REFERENCE
+UNITS LENGTH um GRID 0.1
+ELECTRICAL_REFERENCE NET "Local GND" EXTERIOR OPEN
+DIELECTRIC_BACKGROUND air PERMITTIVITY 1
+METAL F.Cu Z_OFFSETS -1 1
+CONDUCTOR A "/Channel A/FORCE"
+CONDUCTOR left "Local GND"
+CONDUCTOR right "Local GND"
+BOX CONDUCTOR A LAYER F.Cu LL 0 0 UR 10 100
+BOX CONDUCTOR left LAYER F.Cu LL -40 0 UR -10 100
+BOX CONDUCTOR right LAYER F.Cu LL 20 0 UR 50 100
+TERMINAL signal CONDUCTOR A LAYER F.Cu KIND PIN LL 0 0 UR 10 1
+DOMAIN_MARGIN X 5 Y 7 Z 3
+"""
+
+
+def test_coplanar_reference_in_air_round_trips_without_a_sheet(tmp_path: Path):
+    original = read(COPLANAR)
+    assert read(write_pex25d_text(original, comments=True).decode('utf-8')) == original
+    scene = resolve(original, strict=True)
+    artifact = ArtifactSpec(str(tmp_path/'coupon.scene.pb'), ArtifactKind.SCENE, ArtifactFormat.PB)
+    save_artifact(scene, artifact)
+    restored = load_artifact(artifact)
+    assert restored == scene
+    assert validate(restored, strict=True).num_errors == 0
+    assert restored.electrical_reference.net == 'Local GND'
+    assert restored.electrical_reference.exterior == restored.electrical_reference.OPEN
+    assert [c.net for c in restored.conductors] == ['/Channel A/FORCE', 'Local GND', 'Local GND']
+    assert [t.name for t in restored.conductors[0].terminals] == ['signal']
+    assert not restored.HasField('ground_plane')
+    assert restored.background.name == 'air' and restored.background.permittivity == 1
+    assert (restored.domain.box.lower_left.z, restored.domain.box.upper_right.z) == (-40, 40)
+    solids = scene_solids(restored, field_margin_um=0)
+    assert [solid.kind for solid in solids.solids] == [SolidKind.CONDUCTOR] * 3
+    assert [(s.prisms[0].zlow, s.prisms[0].zhigh) for s in solids.solids] == [(-10, 10)] * 3
+
+
+def test_grounded_exterior_is_independent_of_finite_copper():
+    original = read(COPLANAR.replace('NET "Local GND" EXTERIOR OPEN',
+                                     'EXTERIOR GROUNDED LL -50 -15 -10 UR 65 115 10'))
+    assert read(write_pex25d_text(original).decode('utf-8')) == original
+    scene = resolve(original)
+    assert scene.electrical_reference.exterior == scene.electrical_reference.GROUNDED
+    assert not scene.electrical_reference.net
+    assert [c.name for c in scene.conductors] == ['A', 'left', 'right']
+    assert not scene.HasField('ground_plane')
+
+
+@pytest.mark.parametrize('before,after,code', [
+    (' REQUIRES CAPABILITIES FINITE_REFERENCE', '', 'PEX25D-E0280'),
+    ('NET "Local GND"', 'NET undeclared', 'PEX25D-E0219'),
+    ('NET "Local GND"', 'NET FLOATING', 'PEX25D-E0219'),
+    ('NET "Local GND"', 'NET empty_copper', 'PEX25D-E0219'),
+    ('DOMAIN_MARGIN X 5 Y 7 Z 3', 'DOMAIN_BOX LL -41 -1 0 UR 51 101 2', 'PEX25D-E0219'),
+    ('DOMAIN_MARGIN X 5 Y 7 Z 3', 'DOMAIN_BOX LL -41 -1 -2 UR 51 101 0', 'PEX25D-E0219'),
+    ('METAL F.Cu', 'GROUND_PLANE fake Z_OFFSETS -9 -8\nMETAL F.Cu', 'PEX25D-E0219'),
+])
+def test_bad_reference_and_two_sided_clearance(before: str, after: str, code: str):
+    from kpex.pex25d.diagnostics import DiagnosticsReport
+
+    report = DiagnosticsReport()
+    text = replacing(before, after, COPLANAR) + 'CONDUCTOR unused empty_copper\n'
+    try:
+        message = read(text, report=report)
+    except ReadError:
+        pass
+    else:
+        validate(message, report=report)
+    assert code in codes(report)
+
+
+def test_two_sided_margin_at_lower_grid_limit():
+    original = read(COPLANAR)
+    original.metals[0].zlow = -(2 ** 63) + 1
+    original.domain_margin.z = 1
+    assert resolve(original).domain.box.lower_left.z == -(2 ** 63)
+    original.domain_margin.z = 2
+    assert 'PEX25D-E0251' in codes(validate(original))
+
+
+@pytest.mark.parametrize('wall_record', [
+    'GROUNDED', 'GROUNDED LL -40 -10 -3 UR 60 110',
+    'OPEN LL -40 -10 -3 UR 60 110 3',
+    # GRID 0.1: one grid step on either side of the signed 64-bit range.
+    'GROUNDED LL -922337203685477580.9 -10 -3 UR 60 110 3',
+    'GROUNDED LL -40 -10 -3 UR 922337203685477580.8 110 3',
+])
+def test_malformed_exterior_wall_is_rejected_by_reader(wall_record: str):
+    with pytest.raises(ReadError):
+        read(COPLANAR.replace('EXTERIOR OPEN', f'EXTERIOR {wall_record}'))
+
+
+def test_wall_coordinates_round_trip_at_signed_grid_limits():
+    text = COPLANAR.replace('EXTERIOR OPEN', 'EXTERIOR GROUNDED '
+                            'LL -922337203685477580.8 -10 -10 UR 922337203685477580.7 110 10')
+    original = read(text)
+    assert read(write_pex25d_text(original).decode('utf-8')) == original
+    walls = resolve(original).electrical_reference.box
+    assert (walls.lower_left.x, walls.upper_right.x) == (-(2 ** 63), 2 ** 63 - 1)
+
+
+def test_open_and_grounded_exterior_without_physical_window():
+    text = COPLANAR.replace('DOMAIN_MARGIN X 5 Y 7 Z 3', '')
+    assert validate(read(text)).num_errors == 0
+    walls = 'GROUNDED LL -40 0 -2 UR 50 100 2'
+    assert validate(read(text.replace('EXTERIOR OPEN', f'EXTERIOR {walls}'))).num_errors == 0
+    outside = walls.replace('UR 50', 'UR 49.9')
+    assert 'PEX25D-E0219' in codes(validate(read(text.replace('EXTERIOR OPEN', f'EXTERIOR {outside}'))))
+
+
+def test_legacy_file_still_requires_ground_plane():
+    original = read(MINIMAL)
+    assert validate(original).num_errors == 0
+    assert not resolve(original).HasField('electrical_reference')
+    original.ClearField('ground_plane')
+    assert 'PEX25D-E0210' in codes(validate(original))
+
+
+def slab_file() -> Any:
+    return read(COPLANAR.replace('CAPABILITIES FINITE_REFERENCE', 'CAPABILITIES FINITE_REFERENCE,DIELECTRIC_SLABS')
+                + 'DIELECTRIC_SLAB core PERMITTIVITY 4.5 Z_OFFSETS -100 -1\n')
+
+
+def test_moving_exterior_walls_keeps_copper_and_laminate_fixed():
+    original = slab_file()
+    ref = original.electrical_reference
+    ref.exterior = ref.GROUNDED
+    # Coincident, expressly authored wall and physical window.
+    ref.box.lower_left.x, ref.box.lower_left.y, ref.box.lower_left.z = -450, -70, -1030
+    ref.box.upper_right.x, ref.box.upper_right.y, ref.box.upper_right.z = 550, 1070, 40
+    original_scene = resolve(original)
+    assert original_scene.electrical_reference.box == original_scene.domain.box
+    ref.box.lower_left.x -= 100
+    ref.box.lower_left.z -= 200
+    ref.box.upper_right.y += 300
+    ref.box.upper_right.z += 400
+    expanded_scene = resolve(read(write_pex25d_text(original).decode('utf-8')))
+    assert expanded_scene.electrical_reference.box == ref.box
+    assert expanded_scene.electrical_reference.box != original_scene.electrical_reference.box
+    assert expanded_scene.domain == original_scene.domain
+    first = scene_solids(original_scene, field_margin_um=0)
+    second = scene_solids(expanded_scene, field_margin_um=0)
+    assert first.field == second.field
+    assert [s.name for s in second.solids] == [s.name for s in first.solids] == ['A', 'left', 'right', 'core']
+    for before, after in zip(first.solids, second.solids, strict=True):
+        a, = before.prisms
+        b, = after.prisms
+        assert (a.zlow, a.zhigh) == (b.zlow, b.zhigh)
+        assert (a.region ^ b.region).is_empty()
+    assert first.solids[-1].prisms[0].region.area() == 1000 * 1140
+
+
+@pytest.mark.parametrize('corners', [
+    'LL 60 -10 -200 UR 60 110 3',   # zero width
+    'LL -60 111 -200 UR 60 110 3',  # inverted Y
+    'LL -60 -10 1 UR 60 110 -2',    # inverted Z
+    'LL -44.9 -20 -200 UR 65 120 5',  # clips material only, all copper is inside
+    'LL -60 -20 -200 UR 65 106.9 5',
+    'LL -60 -20 -99.9 UR 65 120 5',
+    'LL -60 -20 -200 UR 65 120 0.9',
+    'LL -60 -20 -100 UR 65 120 5',  # bottom wall touches the laminate
+    'LL -60 -20 -200 UR 65 120 1',   # top wall touches copper
+])
+def test_grounded_walls_enclose_physical_window_and_leave_vertical_clearance(corners: str):
+    original = slab_file()
+    original.domain_margin.z = 0  # physical window exactly flush with stack
+    assert validate(original).num_errors == 0
+    text = write_pex25d_text(original).decode('utf-8').replace('EXTERIOR OPEN', f'EXTERIOR GROUNDED {corners}')
+    assert 'PEX25D-E0219' in codes(validate(read(text)))
+
+
+def test_foreign_scene_cannot_reinterpret_electrical_walls_as_the_physical_window():
+    scene = resolve(slab_file())
+    ref = scene.electrical_reference
+    ref.box.CopyFrom(scene.domain.box)
+    assert 'PEX25D-E0219' in codes(validate(scene))  # OPEN cannot have walls
+    ref.exterior = ref.GROUNDED
+    assert validate(scene).num_errors == 0
+    scene.ClearField('domain')
+    assert 'PEX25D-E0219' in codes(validate(scene))  # no physical limit for the slab
+
+
+def test_margins_include_entire_laminate_even_below_finite_copper():
+    original = slab_file()
+    assert read(write_pex25d_text(original).decode('utf-8')) == original
+    scene = resolve(original, strict=True)
+    assert validate(scene, strict=True).num_errors == 0
+    assert (scene.domain.geometry_bounds.lower_left.z, scene.domain.box.lower_left.z) == (-10, -1030)
+    dielectric, = scene.dielectrics
+    assert (dielectric.zlow, dielectric.zhigh, dielectric.permittivity) == (-1000, -10, 4.5)
+    assert not dielectric.root and not dielectric.wraps and not dielectric.wrap_depth
+    solids = scene_solids(scene, field_margin_um=0)
+    core, = [s for s in solids.solids if s.kind == SolidKind.DIELECTRIC]
+    assert (core.prisms[0].zlow, core.prisms[0].zhigh) == (-1000, -10)
+
+
+@pytest.mark.parametrize('resolved', [False, True])
+def test_slab_and_reference_semantics_require_independent_capabilities(resolved: bool):
+    original = slab_file()
+    message = resolve(original) if resolved else original
+    for missing in list(message.required_capabilities):
+        message.required_capabilities.remove(missing)
+        assert 'PEX25D-E0280' in codes(validate(message))
+        message.required_capabilities.append(missing)
+
+
+@pytest.mark.parametrize('high,valid', [(-10, False), (0, False), (1, True)])
+def test_positive_slab_height_in_file_and_binary_scene(high: int, valid: bool):
+    original = slab_file()
+    scene = resolve(original)
+    scene.dielectrics[0].zlow = original.dielectrics[0].slab.zlow = 0
+    scene.dielectrics[0].zhigh = original.dielectrics[0].slab.zhigh = high
+    for message in (original, scene):
+        assert ('PEX25D-E0214' in codes(validate(message))) == (not valid)
+
+
+def test_slab_boundaries_may_touch_but_may_not_overlap():
+    original = slab_file()
+    copy = original.dielectrics.add()
+    copy.CopyFrom(original.dielectrics[0])
+    copy.name = 'prepreg'
+    copy.slab.zlow, copy.slab.zhigh = -2000, -1000
+    assert validate(original).num_errors == 0
+    copy.slab.zhigh += 1
+    assert 'PEX25D-E0214' in codes(validate(original))
+
+
+@pytest.mark.parametrize('problem', ['exterior', 'floating', 'domain', 'wraps'])
+def test_foreign_scene_is_checked_before_interpretation(problem: str):
+    scene = resolve(slab_file())
+    if problem == 'exterior':
+        scene.electrical_reference.exterior = 99
+    elif problem == 'floating':
+        for c in scene.conductors:
+            if c.net == 'Local GND':
+                c.floating = True
+    elif problem == 'domain':
+        scene.electrical_reference.exterior = scene.electrical_reference.GROUNDED
+        scene.ClearField('domain')
+    else:
+        scene.dielectrics[0].wraps = 'F.Cu'
+    assert validate(scene).num_errors > 0
+
+
+def test_named_foil_and_terminal_references_survive_a_text_round_trip():
+    # A long terminal or conductor can force continuation even inside a single
+    # clause. A space followed by '#' in a quoted label is part of the name.
+    label = 'top #1 ' + 'signal return ' * 8
+    original = read(COPLANAR.replace('F.Cu', '"front # copper"').replace('CONDUCTOR A', f'CONDUCTOR "{label}"'))
+    original.metal_resistances.add(metal='front # copper', sheet=0.1)
+    assert read(write_pex25d_text(original, comments=True).decode('utf-8')) == original
+    scene = resolve(original, strict=True)
+    assert scene.conductors[0].name == label
+    assert scene.conductors[0].regions[0].layer == 'front # copper'
+
+
+def test_binary_scene_must_preserve_unique_material_names():
+    scene = resolve(slab_file())
+    duplicate = scene.dielectrics.add()
+    duplicate.CopyFrom(scene.dielectrics[0])
+    duplicate.zlow, duplicate.zhigh = -10, -5
+    duplicate.permittivity = 1
+    assert 'PEX25D-E0202' in codes(validate(scene))
+
+
+@pytest.mark.parametrize('bad', ['wraps', 'missing'])
+def test_slab_cannot_drop_invalid_parameters_on_write(bad: str):
+    from kpex.pex25d.writer import WriteError
+    original = slab_file()
+    slab = original.dielectrics[0]
+    if bad == 'wraps':
+        slab.wraps = 'F.Cu'
+    else:
+        slab.ClearField('slab')
+    with pytest.raises(WriteError, match='slab'):
+        write_pex25d_text(original)

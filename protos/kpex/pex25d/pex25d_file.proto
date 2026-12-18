@@ -102,9 +102,10 @@ message PEX25DFile {
     // CONDUCTOR shortnames and net names form a separate namespace of their
     // own, so a conductor may share a name with a layer.
     //
-    // Exactly one ground plane, always present — the DOMAIN_MARGIN rules
-    // depend on it forming the lower boundary.
+    // Exactly one reference model: an IC ground plane or an explicit
+    // electrical reference with optional finite copper on its named net.
     GroundPlane ground_plane = 10;
+    ElectricalReference electrical_reference = 15;
     repeated Metal metals = 11;
     repeated Via vias = 12;
     repeated Dielectric dielectrics = 13;
@@ -158,10 +159,8 @@ message PEX25DFile {
 
 // `GROUND_PLANE <name> [NET <net>] Z_OFFSETS <zlow> <zhigh>`
 //
-// Infinite in XY except explicit cutouts, held at 0 V. Exactly one per file. One of only two record
-// kinds that carry absolute z (the other is METAL); everything else is
-// positioned relative to these, so moving a metal or changing its thickness
-// (another process corner) propagates through the stack with no other edit.
+// Infinite in XY except explicit cutouts, held at 0 V. Absent for FINITE_REFERENCE.
+// Like METAL and DIELECTRIC_SLAB, the plane declares absolute elevations.
 message GroundPlane {
     string name = 1;
     int64 zlow = 2;   // grid units, absolute

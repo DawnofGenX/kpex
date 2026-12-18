@@ -26,21 +26,33 @@
 
 from __future__ import annotations
 
-from typing import Any, Set
+from typing import Any, Dict, Set
 
 from .diagnostics import Diagnostic, DiagnosticsReport, Severity, Tier
-from .protobuf import pex25d_capabilities_pb2, pex25d_scene_pb2
+from .protobuf import pex25d_capabilities_pb2, pex25d_dielectric_pb2, pex25d_scene_pb2
+
+
+def capability_names() -> Dict[str, int]:
+    """Symbolic text names understood by this implementation."""
+    schema = pex25d_capabilities_pb2()
+    return {
+        'CAPACITANCE_ACCOUNTING': schema.REQUIRED_CAPABILITY_CAPACITANCE_ACCOUNTING,
+        'FINITE_REFERENCE': schema.REQUIRED_CAPABILITY_FINITE_REFERENCE,
+        'DIELECTRIC_SLABS': schema.REQUIRED_CAPABILITY_DIELECTRIC_SLABS,
+        'DIELECTRIC_SLAB_FOOTPRINTS': schema.REQUIRED_CAPABILITY_DIELECTRIC_SLAB_FOOTPRINTS,
+    }
 
 
 def validate_required_capabilities(message: Any, report: DiagnosticsReport) -> bool:
     """Reject unknown mandatory semantics, including numeric protobuf enum values."""
     before = report.num_errors
     schema = pex25d_capabilities_pb2()
+    supported = capability_names()
     seen: Set[int] = set()
     for capability in message.required_capabilities:
-        if capability != schema.REQUIRED_CAPABILITY_CAPACITANCE_ACCOUNTING:
+        if capability not in supported.values():
             report.add(Diagnostic(code='PEX25D-E0280', severity=Severity.ERROR, tier=Tier.SEMANTIC,
-                                  message=f'Unsupported required capability {capability}; supported: CAPACITANCE_ACCOUNTING'))
+                                  message=f"Unsupported required capability {capability}; supported: {', '.join(supported)}"))
         if capability in seen:
             report.add(Diagnostic(code='PEX25D-E0280', severity=Severity.ERROR, tier=Tier.SEMANTIC,
                                   message=f'Required capability {capability} appears more than once'))
@@ -52,4 +64,19 @@ def validate_required_capabilities(message: Any, report: DiagnosticsReport) -> b
             schema.REQUIRED_CAPABILITY_CAPACITANCE_ACCOUNTING not in seen:
         report.add(Diagnostic(code='PEX25D-E0280', severity=Severity.ERROR, tier=Tier.SEMANTIC,
                               message='Capacitance accounting requires REQUIRES CAPABILITIES CAPACITANCE_ACCOUNTING in the header'))
+    if message.HasField('electrical_reference') and schema.REQUIRED_CAPABILITY_FINITE_REFERENCE not in seen:
+        report.add(Diagnostic(code='PEX25D-E0280', severity=Severity.ERROR, tier=Tier.SEMANTIC,
+                              message='ELECTRICAL_REFERENCE requires REQUIRES CAPABILITIES FINITE_REFERENCE'))
+    if schema.REQUIRED_CAPABILITY_FINITE_REFERENCE in seen and not message.HasField('electrical_reference'):
+        report.add(Diagnostic(code='PEX25D-E0219', severity=Severity.ERROR, tier=Tier.SEMANTIC,
+                              message='FINITE_REFERENCE requires an ELECTRICAL_REFERENCE record'))
+    slab_kind = pex25d_dielectric_pb2().DIELECTRIC_KIND_SLAB
+    if any(d.kind == slab_kind or (not is_scene and d.HasField('slab')) for d in message.dielectrics) and \
+            schema.REQUIRED_CAPABILITY_DIELECTRIC_SLABS not in seen:
+        report.add(Diagnostic(code='PEX25D-E0280', severity=Severity.ERROR, tier=Tier.SEMANTIC,
+                              message='DIELECTRIC_SLAB requires REQUIRES CAPABILITIES DIELECTRIC_SLABS'))
+    if any((d if is_scene else d.slab).HasField('footprint') for d in message.dielectrics) and \
+            schema.REQUIRED_CAPABILITY_DIELECTRIC_SLAB_FOOTPRINTS not in seen:
+        report.add(Diagnostic(code='PEX25D-E0280', severity=Severity.ERROR, tier=Tier.SEMANTIC,
+                              message='Finite slab footprints require REQUIRES CAPABILITIES DIELECTRIC_SLAB_FOOTPRINTS'))
     return report.num_errors == before

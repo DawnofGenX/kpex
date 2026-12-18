@@ -45,6 +45,7 @@ syntax = "proto3";
 package kpex.pex25d;
 
 import "kpex/pex25d/pex25d_source_ref.proto";
+import "kpex/geometry/planar_shapes.proto";
 
 // Which DIELECTRIC_* statement a dielectric came from. Lives here rather than
 // nested in Dielectric so that the resolved scene can name the kind without
@@ -53,6 +54,7 @@ enum DielectricKind {
     DIELECTRIC_KIND_UNSPECIFIED = 0;
     DIELECTRIC_KIND_SIMPLE = 1;
     DIELECTRIC_KIND_CONFORMAL = 2;
+    DIELECTRIC_KIND_SLAB = 3;
 }
 
 // There is deliberately no SIDEWALL kind. A sidewall film is a conformal with
@@ -74,11 +76,30 @@ message Dielectric {
     string wraps = 4;
 
     oneof parameters {
+        DielectricSlab slab = 12;
         SimpleDielectric simple = 10;
         ConformalDielectric conformal = 11;
     }
 
     SourceRef source = 100;
+}
+
+// `DIELECTRIC_SLAB <name> PERMITTIVITY <k> Z_OFFSETS <low> <high>`
+// Optionally followed by one or more OUTER rings, each with optional HOLE rings.
+// The default spans the physical window. Slabs do not wrap profiles and
+// their vertical intervals must be disjoint from those of other dielectrics;
+// finite conductors occupy their actual footprint wherever they meet a slab.
+message DielectricSlab {
+    int64 zlow = 1;
+    int64 zhigh = 2;
+    // Absent: uniform over the physical window. Present: the union of
+    // these polygons is material, including only the area outside their holes.
+    SlabFootprint footprint = 3;
+}
+
+message SlabFootprint {
+    // At least one polygon. Each OUTER starts a new polygon with its own HOLE rings.
+    repeated kpex.geometry.Polygon2D polygons = 1;
 }
 
 // `DIELECTRIC_SIMPLE <name> WRAPS <n> PERMITTIVITY <k> BETWEEN <below> <above>`

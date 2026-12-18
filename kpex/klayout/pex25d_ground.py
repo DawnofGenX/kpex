@@ -23,7 +23,7 @@
 #
 """Build explicit ground openings without changing vertical or net ownership."""
 from __future__ import annotations
-from typing import Any
+from typing import Any, Iterable
 import klayout.db as kdb
 
 
@@ -72,7 +72,13 @@ def region_of(conductor_region: Any) -> kdb.Region:
             check_native_ground_coordinate(point.y)
         region.insert(kdb.Box(box.lower_left.x, box.lower_left.y,
                               box.upper_right.x, box.upper_right.y))
-    for polygon in conductor_region.polygons:
+    insert_polygons(region, conductor_region.polygons)
+    return region
+
+
+def insert_polygons(region: kdb.Region, polygons: Iterable[Any]):
+    """Insert grid polygons, preserving every hole and checking native coordinates."""
+    for polygon in polygons:
         for ring in (polygon.outer, *polygon.holes):
             for point in ring.points:
                 check_native_ground_coordinate(point.x)
@@ -81,7 +87,6 @@ def region_of(conductor_region: Any) -> kdb.Region:
         for hole in polygon.holes:
             shape.insert_hole([kdb.Point(p.x, p.y) for p in hole.points])
         region.insert(shape)
-    return region
 
 
 def region_touches_ground(ground: Any, conductor_region: Any) -> bool:

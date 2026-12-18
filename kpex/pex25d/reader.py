@@ -32,15 +32,15 @@ from dataclasses import dataclass, field
 from fractions import Fraction
 from typing import *
 
-from .capability_validation import validate_required_capabilities
+from .capability_validation import capability_names, validate_required_capabilities
 from .diagnostics import Diagnostic, DiagnosticsReport, Severity, SourceRef, Tier
 from .format_version import FORMAT_VERSION_MAJOR
 from .protobuf import (
     pex25d_capacitance_accounting_pb2,
-    pex25d_capabilities_pb2,
     pex25d_dielectric_pb2,
     pex25d_file_pb2,
     pex25d_terminal_pb2,
+    planar_shapes_pb2,
 )
 
 STDIO_NAME = '-'
@@ -63,7 +63,7 @@ LENGTH_UNITS = {'um': 1, 'nm': 2, 'm': 3}
 CLAUSE_KEYWORDS = {
     'WRAPS', 'PERMITTIVITY', 'BETWEEN', 'CONNECTS', 'Z_OFFSETS', 'LAYER',
     'LL', 'UR', 'OUTER', 'HOLE', 'X', 'Y', 'Z', 'SHEET', 'PER_CUT',
-    'TC1', 'TC2', 'KIND', 'TEMPERATURE', 'NET',
+    'TC1', 'TC2', 'KIND', 'TEMPERATURE', 'NET', 'EXTERIOR',
     'REQUIRES', 'CAPABILITIES', 'WITHIN', 'ALL_LAYER_PAIRS', 'LAYER_PAIR',
     'THICKNESS_OVER_WRAPPED', 'THICKNESS_BESIDE_WRAPPED', 'THICKNESS_ON_FIELD',
 }
@@ -130,6 +130,19 @@ class Cursor:
     def grid(self, what: str) -> Optional[int]:
         value = self.take(what)
         return None if value is None else self.reader.to_grid(value, self.record, what)
+
+    def box3d(self) -> Optional[Any]:
+        from kpex_protobuf.kpex.pex25d.pex25d_geometry_pb2 import Box3D
+        box = Box3D()
+        for keyword, corner in (('LL', box.lower_left), ('UR', box.upper_right)):
+            if self.keyword(keyword) is None:
+                return None
+            for axis in 'xyz':
+                value = self.grid(f"{self.record.head} {keyword} {axis}")
+                if value is None:
+                    return None
+                setattr(corner, axis, value)
+        return box
 
     def number(self, what: str) -> Optional[float]:
         value = self.take(what)
@@ -295,10 +308,9 @@ class Pex25DTextReader:
                        f"{what}: {text} is not an integer multiple of the grid",
                        record)
             return None
-        if abs(rounded) > INT64_MAX:
+        if not -INT64_MAX - 1 <= rounded <= INT64_MAX:
             self.error('PEX25D-E0111',
-                       f"{what}: {text} is beyond the {INT64_MAX} grid units "
-                       f"a coordinate can have", record)
+                       f"{what}: {text} is beyond the signed 64-bit grid coordinate range", record)
             return None
         return int(rounded)
 
@@ -417,10 +429,7 @@ class Pex25DTextReader:
         if not cursor.exhausted:
             if cursor.keyword('REQUIRES') is None or cursor.keyword('CAPABILITIES') is None:
                 return
-            names = {
-                'CAPACITANCE_ACCOUNTING':
-                    pex25d_capabilities_pb2().REQUIRED_CAPABILITY_CAPACITANCE_ACCOUNTING,
-            }
+            names = capability_names()
             tokens = []
             while not cursor.exhausted:
                 tokens.append(cursor.take('a capability or comma'))
@@ -548,23 +557,42 @@ class Pex25DTextReader:
         self.file.ground_plane.zlow, self.file.ground_plane.zhigh = zlow, zhigh
         self.attach_source(self.file.ground_plane, record)
 
+    def read_electrical_reference(self, record: Record):
+        cursor = Cursor(record, self)
+        net = ''
+        if cursor.peek() == 'NET':
+            cursor.keyword('NET')
+            net = cursor.take('a reference net')
+            if not net:
+                self.error('PEX25D-E0219', 'NET requires a nonempty reference net', record)
+                return
+        if cursor.keyword('EXTERIOR') is None:
+            return
+        exterior = cursor.keyword('OPEN', 'GROUNDED')
+        if exterior is None:
+            return
+        wall_box = cursor.box3d() if exterior == 'GROUNDED' else None
+        cursor.end()
+        if exterior == 'GROUNDED' and wall_box is None:
+            return
+        if self.file.HasField('electrical_reference'):
+            self.error('PEX25D-E0219', 'More than one ELECTRICAL_REFERENCE', record)
+            return
+        ref = self.file.electrical_reference
+        ref.net, ref.exterior = net, ref.Exterior.Value(exterior)
+        if wall_box is not None:
+            ref.box.CopyFrom(wall_box)
+        self.attach_source(ref, record)
+
     def read_ground_cutout(self, record: Record):
         from kpex_protobuf.kpex.pex25d.pex25d_ground_pb2 import GroundCutout
         cursor = Cursor(record, self)
         name = cursor.take('a ground profile name')
         if name is None or cursor.keyword('OUTER') is None:
             return
-        outer = self.read_ring(cursor, record, 'OUTER')
-        if outer is None:
-            return
         cutout = GroundCutout()
-        fill_ring(cutout.polygon.outer, outer)
-        while cursor.peek() == 'HOLE':
-            cursor.take('HOLE')
-            hole = self.read_ring(cursor, record, 'HOLE')
-            if hole is None:
-                return
-            fill_ring(cutout.polygon.holes.add(), hole)
+        if not self.read_polygon_rings(cursor, record, cutout.polygon):
+            return
         cursor.end()
         self.attach_source(cutout, record)
         self.ground_cutouts.append((name, cutout, record))
@@ -596,6 +624,29 @@ class Pex25DTextReader:
         via = self.file.vias.add()
         via.name, via.connects_below, via.connects_above = name, below, above
         self.attach_source(via, record)
+
+    def read_dielectric_slab(self, record: Record):
+        cursor = Cursor(record, self)
+        name = cursor.take('a name')
+        if name is None or cursor.keyword('PERMITTIVITY') is None:
+            return
+        permittivity = cursor.number('PERMITTIVITY')
+        if permittivity is None or cursor.keyword('Z_OFFSETS') is None:
+            return
+        zlow = cursor.grid('DIELECTRIC_SLAB zlow')
+        zhigh = cursor.grid('DIELECTRIC_SLAB zhigh')
+        if zlow is None or zhigh is None:
+            return
+        dielectric = self.file.dielectrics.add(name=name, permittivity=permittivity,
+                                               kind=pex25d_dielectric_pb2().DIELECTRIC_KIND_SLAB)
+        dielectric.slab.zlow, dielectric.slab.zhigh = zlow, zhigh
+        while cursor.peek() == 'OUTER':
+            cursor.keyword('OUTER')
+            polygon = dielectric.slab.footprint.polygons.add()
+            if not self.read_polygon_rings(cursor, record, polygon):
+                return
+        cursor.end()
+        self.attach_source(dielectric, record)
 
     def read_dielectric_simple(self, record: Record) -> None:
         kinds = pex25d_dielectric_pb2()
@@ -722,25 +773,29 @@ class Pex25DTextReader:
         if layer is None or cursor.keyword('OUTER') is None:
             return
 
-        outer = self.read_ring(cursor, record, 'OUTER')
-        if outer is None:
+        polygon = planar_shapes_pb2().Polygon2D()
+        if not self.read_polygon_rings(cursor, record, polygon):
             return
-        holes = []
-        while cursor.peek() == 'HOLE':
-            cursor.take('HOLE')
-            hole = self.read_ring(cursor, record, 'HOLE')
-            if hole is None:
-                return
-            holes.append(hole)
         cursor.end()
 
         shape = self.file.shapes.add()
         shape.conductor, shape.layer = conductor, layer
         shape.kind = kinds.SHAPE_KIND_POLYGON
-        fill_ring(shape.polygon.outer, outer)
-        for hole in holes:
-            fill_ring(shape.polygon.holes.add(), hole)
+        shape.polygon.CopyFrom(polygon)
         self.attach_source(shape, record)
+
+    def read_polygon_rings(self, cursor: Cursor, record: Record, polygon: Any) -> bool:
+        outer = self.read_ring(cursor, record, 'OUTER')
+        if outer is None:
+            return False
+        fill_ring(polygon.outer, outer)
+        while cursor.peek() == 'HOLE':
+            cursor.keyword('HOLE')
+            hole = self.read_ring(cursor, record, 'HOLE')
+            if hole is None:
+                return False
+            fill_ring(polygon.holes.add(), hole)
+        return True
 
     def read_ring(self, cursor: Cursor, record: Record,
                   keyword: str) -> Optional[List[Tuple[int, int]]]:
@@ -750,7 +805,7 @@ class Pex25DTextReader:
         Rings are implicitly closed, so the first vertex is not repeated.
         """
         points: List[Tuple[int, int]] = []
-        while not cursor.exhausted and cursor.peek() not in ('HOLE',):
+        while not cursor.exhausted and cursor.peek() not in ('HOLE', 'OUTER'):
             x = cursor.grid(f"{keyword} x")
             y = cursor.grid(f"{keyword} y")
             if x is None or y is None:
@@ -772,16 +827,9 @@ class Pex25DTextReader:
         layer = cursor.take('a conductor layer')
         if layer is None or cursor.keyword('OUTER') is None:
             return
-        outer = self.read_ring(cursor, record, 'OUTER')
-        if outer is None:
+        polygon = planar_shapes_pb2().Polygon2D()
+        if not self.read_polygon_rings(cursor, record, polygon):
             return
-        holes = []
-        while cursor.peek() == 'HOLE':
-            cursor.take('HOLE')
-            hole = self.read_ring(cursor, record, 'HOLE')
-            if hole is None:
-                return
-            holes.append(hole)
         cursor.end()
         policy = self.file.capacitance_accounting
         region = next((region for region in policy.regions if region.name == name), None)
@@ -791,10 +839,7 @@ class Pex25DTextReader:
         mask = next((mask for mask in region.masks if mask.layer == layer), None)
         if mask is None:
             mask = region.masks.add(layer=layer)
-        polygon = mask.polygons.add()
-        fill_ring(polygon.outer, outer)
-        for hole in holes:
-            fill_ring(polygon.holes.add(), hole)
+        mask.polygons.add().CopyFrom(polygon)
 
     def read_cap_exclude(self, record: Record):
         cursor = Cursor(record, self)
@@ -956,17 +1001,9 @@ class Pex25DTextReader:
 
     def read_domain_box(self, record: Record) -> None:
         cursor = Cursor(record, self)
-        corners: Dict[str, List[int]] = {}
-        for keyword in ('LL', 'UR'):
-            if cursor.keyword(keyword) is None:
-                return
-            coordinates = []
-            for axis in 'xyz':
-                value = cursor.grid(f"DOMAIN_BOX {keyword} {axis}")
-                if value is None:
-                    return
-                coordinates.append(value)
-            corners[keyword] = coordinates
+        box = cursor.box3d()
+        if box is None:
+            return
         cursor.end()
 
         if self.domain_box_record is not None:
@@ -976,9 +1013,7 @@ class Pex25DTextReader:
         if self.domain_margin_record is not None:
             self.ignore_domain_margin(self.domain_margin_record, record)
 
-        box = self.file.domain_box.box
-        box.lower_left.x, box.lower_left.y, box.lower_left.z = corners['LL']
-        box.upper_right.x, box.upper_right.y, box.upper_right.z = corners['UR']
+        self.file.domain_box.box.CopyFrom(box)
         self.attach_source(self.file.domain_box, record)
 
     HANDLERS: Dict[str, Callable[['Pex25DTextReader', Record], None]] = {}
@@ -993,6 +1028,8 @@ Pex25DTextReader.HANDLERS = {
     'CAP_EXCLUDE_SUBSTRATE': Pex25DTextReader.read_cap_exclude_substrate,
     'INCLUDE': Pex25DTextReader.read_include,
     'GROUND_PLANE': Pex25DTextReader.read_ground_plane,
+    'ELECTRICAL_REFERENCE': Pex25DTextReader.read_electrical_reference,
+    'DIELECTRIC_SLAB': Pex25DTextReader.read_dielectric_slab,
     'GROUND_CUTOUT': Pex25DTextReader.read_ground_cutout,
     'METAL': Pex25DTextReader.read_metal,
     'VIA': Pex25DTextReader.read_via,

@@ -34,7 +34,8 @@ message ElectrostaticDomain {
     kpex.pex25d.Units units = 1;
     kpex.pex25d.Box3D physical_stack_extent = 10;
     kpex.pex25d.Box3D numerical_extent = 20;
-    // Applied on all six faces, rounded upward to whole scene grid units.
+    // Uniform padding applied on all six faces, rounded up to whole grid units.
+    // Zero for an explicit enclosure. Its faces are recorded in numerical_extent.
     int64 exterior_padding_grid = 30;
     double background_relative_permittivity = 40;
 }

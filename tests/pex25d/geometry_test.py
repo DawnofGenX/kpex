@@ -68,6 +68,16 @@ class Pex25DGeometryTest(unittest.TestCase):
         # Consecutive edges may share their endpoint but not run along it.
         assert not ring_is_simple([(0, 0), (4, 0), (2, 0), (2, 3)])
 
+    def test_ring_sweep_keeps_closed_endpoint_and_vertical_contacts(self):
+        # The non-neighbouring corner at (0, 3) lies on the vertical closing
+        # edge. Discarding edges when xmax == next xmin loses this self-touch.
+        assert not ring_is_simple([(0, 0), (6, 0), (6, 6), (0, 3), (2, 6), (0, 6)])
+        outer = square(0, 0, 12)
+        touching = [(0, 6), (2, 4), (3, 6), (2, 8)]
+        assert rings_meet(outer, touching)
+        assert not ring_strictly_inside(touching, outer)
+        assert ring_strictly_inside([(1, 6), (2, 4), (3, 6), (2, 8)], outer)
+
     def test_ring_is_collinear(self):
         assert ring_is_collinear([(0, 0), (1, 0), (3, 0), (2, 0)])
         assert ring_is_collinear([(0, 0), (1, 1), (2, 2)])
@@ -146,6 +156,23 @@ class Pex25DGeometryTest(unittest.TestCase):
         # One grid unit of overlap is an overlap.
         assert polygons_overlap(Polygon(square(0, 0, 4)),
                                 Polygon([(3, 3), (9, 3), (9, 9), (3, 9)]))
+
+    def test_dense_reference_pour_and_antipad_with_coincident_copper_edge(self):
+        # A bounding-box overlap with a large pour is common on real boards.
+        # The pad inside an antipad touches its upper edge without shorting;
+        # moving it one DBU through the edge creates positive overlap.
+        holes = [square(5 + x * 12, 5 + y * 12, 8) for x in range(12) for y in range(8)]
+        plane = Polygon(square(0, 0, 160), holes)
+        assert not polygons_overlap(plane, Polygon(square(67, 45, 4)))
+        assert polygons_overlap(plane, Polygon(square(67, 46, 4)))
+
+    def test_crossing_between_integer_columns_at_large_grid_offset(self):
+        # Two thin strips cross far from the midpoint of their common X span.
+        # Translating above binary64's integer precision must preserve the result.
+        start = 2 ** 60
+        diagonal = Polygon([(start, 0), (start + 100, 100), (start + 100, 101), (start, 1)])
+        horizontal = Polygon([(start, 22), (start + 100, 22), (start + 100, 23), (start, 23)])
+        assert polygons_overlap(diagonal, horizontal)
 
     def test_overlap_is_symmetric(self):
         pairs = (

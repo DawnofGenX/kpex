@@ -20,13 +20,33 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // --------------------------------------------------------------------------------
 
-// Local openings through the complete ground slab. They do not transfer
-// ownership to a nearby conductor or change the original vertical stack.
 syntax = "proto3";
 package kpex.pex25d;
 import "kpex/geometry/planar_shapes.proto";
+import "kpex/pex25d/pex25d_geometry.proto";
 import "kpex/pex25d/pex25d_source_ref.proto";
 
+// An electrostatic problem without an implicit conducting plane.
+message ElectricalReference {
+    // All finite conductors tied to this net are at reference potential.
+    // Empty selects only the exterior as the reference. FLOATING is invalid.
+    string net = 1;
+
+    enum Exterior {
+        EXTERIOR_UNSPECIFIED = 0;
+        OPEN = 1;      // Potential tends to zero at infinity.
+        GROUNDED = 2;  // Zero potential on all six faces of box.
+    }
+    Exterior exterior = 2;
+    // Absolute grid coordinates of the grounded enclosure, independently of
+    // the physical DOMAIN_BOX / DOMAIN_MARGIN. Required for GROUNDED, absent
+    // for OPEN. The faces may coincide with the physical stack window.
+    Box3D box = 3;
+    SourceRef source = 100;
+}
+
+// Local openings through the complete ground slab. They do not transfer
+// ownership to a nearby conductor or change the original vertical stack.
 message GroundCutout {
     kpex.geometry.Polygon2D polygon = 1;
     SourceRef source = 100;

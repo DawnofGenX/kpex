@@ -85,7 +85,16 @@ def _show_meta(message: Any, is_scene: bool) -> None:
 
 
 def _show_layers(message: Any, is_scene: bool) -> None:
-    rule('Ground plane and layers')
+    rule('Electrical reference and layers' if message.HasField('electrical_reference') else 'Ground plane and layers')
+    if message.HasField('electrical_reference'):
+        ref = message.electrical_reference
+        net = f" NET {ref.net}" if ref.net else ""
+        exterior = ref.Exterior.DESCRIPTOR.values_by_number.get(ref.exterior)
+        walls = ''
+        if ref.HasField('box'):
+            ll, ur = ref.box.lower_left, ref.box.upper_right
+            walls = f' LL {ll.x} {ll.y} {ll.z} UR {ur.x} {ur.y} {ur.z}'
+        subproc(f"ELECTRICAL_REFERENCE{net} EXTERIOR {exterior.name if exterior else ref.exterior}{walls}")
     if message.HasField('ground_plane'):
         gp = message.ground_plane
         subproc(f"GROUND_PLANE {gp.name}  z {gp.zlow} … {gp.zhigh}")
@@ -104,8 +113,18 @@ def _show_layers(message: Any, is_scene: bool) -> None:
 
 
 def _show_dielectrics(message: Any, is_scene: bool) -> None:
+    from .protobuf import pex25d_dielectric_pb2
+
     rule('Dielectrics')
     for d in message.dielectrics:
+        if d.kind == pex25d_dielectric_pb2().DIELECTRIC_KIND_SLAB:
+            band = d if is_scene else d.slab
+            footprint = ''
+            if band.HasField('footprint'):
+                polygons = band.footprint.polygons
+                footprint = f"  footprint polygons={len(polygons)} holes={sum(len(p.holes) for p in polygons)}"
+            subproc(f"DIELECTRIC_SLAB {d.name}  k={d.permittivity}  z {band.zlow} … {band.zhigh}{footprint}")
+            continue
         depth = f"  depth {d.wrap_depth}" if is_scene else ''
         wraps = f"  wraps {d.wraps}" if d.wraps else ''
         subproc(f"{d.name}  k={d.permittivity}{wraps}{depth}")

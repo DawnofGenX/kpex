@@ -1068,6 +1068,40 @@ The terminal-polygon correction is included in
 [KLayout `0.30.14`](https://www.klayout.de/development.html#0.30.14), through
 [KLayout #2545](https://github.com/KLayout/klayout/pull/2545).
 
+## Finite electrostatic references in `PEX25D`
+
+A PCB coupon can use drawn copper at reference potential. Declare
+`REQUIRES CAPABILITIES FINITE_REFERENCE` in the header and
+`ELECTRICAL_REFERENCE NET GND EXTERIOR OPEN` in the file. The named net
+must have conductor geometry. Its shape, openings and terminal names survive
+resolution. Omit the `NET` clause to use the exterior alone.
+
+`OPEN` sets zero potential at infinity. For a finite grounded enclosure, use
+`ELECTRICAL_REFERENCE NET GND EXTERIOR GROUNDED LL x0 y0 z0 UR x1 y1 z1`.
+The six enclosure faces enclose the physical stack window and leave
+background above and below the materials and conductors. The physical window
+may coincide with the enclosure when it already includes that clearance.
+
+`DOMAIN_BOX` or `DOMAIN_MARGIN` fixes the physical window for laminate
+layers. Moving an enclosure wall changes only the electrical boundary.
+With a finite reference the Z margin expands both sides of the physical
+stack. With an IC `GROUND_PLANE`, the plane supplies the lower bound.
+To model air, declare `DIELECTRIC_BACKGROUND air PERMITTIVITY 1`.
+
+`DIELECTRIC_SLAB core PERMITTIVITY 4.5 Z_OFFSETS 35 1545` describes a
+uniform laminate across the physical stack window. Declare
+`DIELECTRIC_SLABS` in the capability list. Slabs can share faces.
+Their interiors must be disjoint from other dielectrics, and conductors
+occupy their drawn footprint. Exporters advertise support for each
+capability in `supported_capabilities()`.
+
+A finite slab appends one or more `OUTER x y ...` rings to its `Z_OFFSETS`
+record. Each `OUTER` may be followed by `HOLE x y ...` rings. The union
+of the resulting polygons defines the material footprint on the declared
+grid. Declare `DIELECTRIC_SLAB_FOOTPRINTS` alongside `DIELECTRIC_SLABS`.
+This preserves milled edges and bore air throughout the slab height.
+Slabs still occupy distinct Z intervals.
+
 ## Exporter plugins
 
 Install plugins into the Python environment running KPEX. Register a zero-argument

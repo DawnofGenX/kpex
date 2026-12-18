@@ -75,6 +75,9 @@ message PEX25DScene {
     // The infinite ground plane, if the file declared one.
     ResolvedGroundPlane ground_plane = 10;
 
+    // FINITE_REFERENCE uses the drawn conductors and an independent exterior.
+    ElectricalReference electrical_reference = 15;
+
     // Conductive profiles (METAL, VIA), z resolved.
     repeated ResolvedLayer layers = 11;
 
@@ -188,6 +191,7 @@ message ResolvedDielectric {
     // Number of WRAPS links from this dielectric down to the non-dielectric
     // root of its chain (a METAL, VIA or GROUND_PLANE). The film directly on a
     // conductor has depth 1, the film on that film has depth 2, and so on.
+    // An absolute slab has depth zero, no wrap chain and disjoint dielectric interior.
     //
     // OCCUPANCY: where several dielectrics claim the same point, the one with
     // the SMALLEST wrap_depth wins — the innermost film is nearest the
@@ -209,10 +213,12 @@ message ResolvedDielectric {
     // pair is the bounding extent, not a constant-height slab.
     int64 zlow = 7;
     int64 zhigh = 8;
+    // Only for slabs. XY geometry uses the same integer grid as conductor shapes.
+    SlabFootprint footprint = 9;
 
     // Thicknesses carried through from the statement, in grid units.
     // Which of these are set depends on `kind`:
-    //   SIMPLE     — none
+    //   SIMPLE, SLAB — none
     //   CONFORMAL  — thickness_over_wrapped, thickness_beside_wrapped,
     //                thickness_on_field
     //

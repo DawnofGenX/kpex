@@ -100,7 +100,13 @@ class Resolver:
         from .capability_validation import validate_required_capabilities
         from .accounting_validation import validate_capacitance_accounting
         if not validate_required_capabilities(self.file, self.report) or not validate_capacitance_accounting(self.file, self.report):
-            raise ResolveError('Invalid capacitance accounting contract')
+            raise ResolveError('Invalid required capability or capacitance accounting contract')
+        from .validator import Validator
+        before = self.report.num_errors
+        Validator(self.report).check_slab_footprints(self.file)
+        if self.report.num_errors > before:
+            raise ResolveError('Invalid slab footprint')
+
         scene = pex25d_scene_pb2().PEX25DScene()
         scene.required_capabilities.extend(self.file.required_capabilities)
         if self.file.HasField('capacitance_accounting'):
@@ -109,6 +115,8 @@ class Resolver:
         scene.format_version_minor = self.file.format_version_minor
         scene.format_version_suffix = self.file.format_version_suffix
         scene.units.CopyFrom(self.file.units)
+        if self.file.HasField('electrical_reference'):
+            scene.electrical_reference.CopyFrom(self.file.electrical_reference)
         for entry in self.file.metadata:
             scene.metadata.add().CopyFrom(entry)
         if self.file.HasField('resistance_temperature'):
@@ -120,6 +128,11 @@ class Resolver:
         self.resolve_dielectrics(scene)
         self.resolve_conductors(scene)
         self.resolve_domain(scene)
+        for problem in slab_problems(scene):
+            self.diagnose('PEX25D-E0214', problem)
+        if scene.HasField('electrical_reference'):
+            for problem in electrical_reference_problems(scene):
+                self.diagnose('PEX25D-E0219', problem, source=scene.electrical_reference)
 
         if not self.errors and scene.capacitance_accounting.regions:
             try:
@@ -160,9 +173,9 @@ class Resolver:
             self.declare(Profile(ground_plane.name, ground_plane.zlow,
                                  ground_plane.zhigh, is_conductive=True),
                          ground_plane)
-        else:
+        elif not self.file.HasField('electrical_reference'):
             self.diagnose('PEX25D-E0210',
-                          "No GROUND_PLANE: PEX25D requires exactly one")
+                          "No GROUND_PLANE: provide one or declare ELECTRICAL_REFERENCE")
 
         for metal in self.file.metals:
             if metal.zhigh <= metal.zlow:
@@ -285,11 +298,25 @@ class Resolver:
         seen = seen | {name}
 
         dielectric = self.dielectrics_by_name[name]
+        if dielectric.kind == pex25d_dielectric_pb2().DIELECTRIC_KIND_SLAB:
+            if dielectric.wraps or not dielectric.HasField('slab'):
+                self.diagnose('PEX25D-E0214', f"Slab '{name}' requires absolute Z_OFFSETS and cannot WRAP",
+                              source=dielectric)
+                return None
+            return ChainInfo(depth=0, root='', lateral=0)
+        if dielectric.HasField('slab'):
+            self.diagnose('PEX25D-E0214', f"Dielectric '{name}' has slab parameters but is not a slab",
+                          source=dielectric)
+            return None
         wrapped = dielectric.wraps
 
         if wrapped in self.profiles:
             info = ChainInfo(depth=1, root=wrapped, lateral=lateral_of(dielectric))
         elif wrapped in self.dielectrics_by_name:
+            if self.dielectrics_by_name[wrapped].kind == pex25d_dielectric_pb2().DIELECTRIC_KIND_SLAB:
+                self.diagnose('PEX25D-E0218', f"Dielectric '{name}' cannot WRAP slab '{wrapped}'",
+                              source=dielectric)
+                return None
             outer = self.chain_of(wrapped, seen)
             if outer is None:
                 return None
@@ -378,7 +405,9 @@ class Resolver:
             resolved.root = info.root
             resolved.zlow, resolved.zhigh = extent
 
-            if dielectric.kind == kinds.DIELECTRIC_KIND_CONFORMAL:
+            if dielectric.kind == kinds.DIELECTRIC_KIND_SLAB and dielectric.slab.HasField('footprint'):
+                resolved.footprint.CopyFrom(dielectric.slab.footprint)
+            elif dielectric.kind == kinds.DIELECTRIC_KIND_CONFORMAL:
                 conformal = dielectric.conformal
                 resolved.thickness_over_wrapped = conformal.thickness_over_wrapped
                 resolved.thickness_beside_wrapped = conformal.thickness_beside_wrapped
@@ -402,6 +431,8 @@ class Resolver:
     def resolve_dielectric_extent(self,
                                   dielectric: Any,
                                   kinds: Any) -> Optional[Tuple[int, int]]:
+        if dielectric.kind == kinds.DIELECTRIC_KIND_SLAB:
+            return dielectric.slab.zlow, dielectric.slab.zhigh
         if dielectric.kind == kinds.DIELECTRIC_KIND_SIMPLE:
             simple = dielectric.simple
             below = self.wrapped_extent(simple.between_below)
@@ -599,6 +630,11 @@ class Resolver:
         finite_films: Dict[str, List[Any]] = {}
         reach: Dict[str, int] = {}
         for dielectric in scene.dielectrics:
+            if dielectric.HasField('footprint'):
+                for polygon in dielectric.footprint.polygons:
+                    x0, y0, x1, y1 = polygon_bounds_tuple(polygon)
+                    bounds = extend(bounds, x0, y0, x1, y1, dielectric.zlow, dielectric.zhigh)
+                continue
             if dielectric.kind != kinds.DIELECTRIC_KIND_CONFORMAL:
                 continue
             if dielectric.thickness_on_field:
@@ -672,19 +708,108 @@ class Resolver:
                           "geometry to apply it to", severity=Severity.WARNING)
             return
 
-        x0, y0, x1, y1, _, z1 = bounds
-        # X/Y expand in both directions; Z expands only upward, because the
-        # ground plane forms the lower boundary.
-        lower_z = scene.ground_plane.zhigh if scene.HasField('ground_plane') \
-            else bounds[4]
-        fill_box3d(scene.domain.box,
-                   x0 - margin.x, y0 - margin.y, x1 + margin.x, y1 + margin.y,
-                   lower_z, z1 + margin.z)
+        x0, y0, x1, y1, lower_z, z1 = bounds
+        if scene.HasField('electrical_reference'):
+            # Include laterally unbounded laminate layers even when an outer
+            # foil carries no shapes. Background extends below and above them.
+            extent = physical_z_extent(scene)
+            if extent is not None:
+                lower_z, z1 = extent
+            lower_z -= margin.z
+        elif scene.HasField('ground_plane'):
+            lower_z = scene.ground_plane.zhigh
+        expanded = (x0 - margin.x, y0 - margin.y, x1 + margin.x, y1 + margin.y,
+                    lower_z, z1 + margin.z)
+        if any(value < -(2 ** 63) or value >= 2 ** 63 for value in expanded):
+            self.diagnose('PEX25D-E0251', 'DOMAIN_MARGIN extends beyond signed 64-bit grid coordinates')
+            return
+        fill_box3d(scene.domain.box, *expanded)
         scene.domain.origin = origins.ORIGIN_DOMAIN_MARGIN
         scene.domain.applied_margin.CopyFrom(margin)
 
 
 # ---------------------------------------------------------------- geometry
+
+def physical_z_extent(scene: Any) -> Optional[Tuple[int, int]]:
+    """Extent of occupied conductor layers and dielectric material, in grid units."""
+    active = {r.layer for c in scene.conductors for r in c.regions if r.boxes or r.polygons}
+    extents = [(layer.zlow, layer.zhigh) for layer in scene.layers if layer.name in active]
+    conformal = pex25d_dielectric_pb2().DIELECTRIC_KIND_CONFORMAL
+    extents.extend((d.zlow, d.zhigh) for d in scene.dielectrics
+                   if d.kind != conformal or d.thickness_on_field or d.root in active)
+    if not extents:
+        return None
+    return min(lo for lo, _ in extents), max(hi for _, hi in extents)
+
+
+def electrical_reference_problems(scene: Any) -> Iterator[str]:
+    """The named net designates real finite copper; the exterior is independent."""
+    ref = scene.electrical_reference
+    if scene.HasField('ground_plane'):
+        yield 'GROUND_PLANE and ELECTRICAL_REFERENCE are mutually exclusive'
+    if ref.exterior not in (ref.OPEN, ref.GROUNDED):
+        yield f'Unknown or missing ELECTRICAL_REFERENCE EXTERIOR {ref.exterior}; expected OPEN or GROUNDED'
+    if ref.net:
+        physical_layers = {layer.name for layer in scene.layers if layer.zhigh > layer.zlow}
+        if ref.net == FLOATING_NET or not any(
+                conductor.net == ref.net and not conductor.floating and
+                any(region.layer in physical_layers and (region.boxes or region.polygons)
+                    for region in conductor.regions) for conductor in scene.conductors):
+            yield f"ELECTRICAL_REFERENCE NET '{ref.net}' must identify finite, non-floating conductor geometry"
+    domain = scene.domain
+    has_box = domain.origin in (domain.ORIGIN_DOMAIN_BOX, domain.ORIGIN_DOMAIN_MARGIN) and domain.HasField('box')
+    if (domain.HasField('box') or domain.origin != domain.ORIGIN_UNSPECIFIED) and not has_box:
+        yield 'ELECTRICAL_REFERENCE requires a box and a matching domain origin for an explicit extent'
+    extent = physical_z_extent(scene)
+    if has_box and extent and (domain.box.lower_left.z > extent[0] or domain.box.upper_right.z < extent[1]):
+        yield 'The physical DOMAIN_BOX clips the vertical extent of stack material'
+    if ref.exterior == ref.OPEN and ref.HasField('box'):
+        yield 'EXTERIOR OPEN is at infinity and cannot specify a wall box'
+    if ref.exterior != ref.GROUNDED:
+        return
+    if not ref.HasField('box'):
+        yield 'EXTERIOR GROUNDED requires explicit LL and UR wall coordinates'
+        return
+    problem = domain_box_problem(ref.box, 'The GROUNDED exterior wall box')
+    if problem:
+        yield problem
+        return
+    kinds = pex25d_dielectric_pb2()
+    unbounded_material = any(not d.HasField('footprint') and
+                             (d.kind != kinds.DIELECTRIC_KIND_CONFORMAL or d.thickness_on_field)
+                             for d in scene.dielectrics)
+    if not has_box and unbounded_material:
+        yield 'A grounded scene with laterally unbounded material needs a physical DOMAIN_BOX or DOMAIN_MARGIN'
+    elif has_box or domain.HasField('geometry_bounds'):
+        physical = domain.box if has_box else domain.geometry_bounds
+        problem = geometry_outside_problem(ref.box, physical, 'the GROUNDED exterior wall box')
+        if problem:
+            yield problem
+    elif extent:
+        yield 'The GROUNDED exterior needs the finite geometry bounds or an explicit physical domain'
+    if extent and (ref.box.lower_left.z >= extent[0] or ref.box.upper_right.z <= extent[1]):
+        yield 'GROUNDED exterior walls require background clearance above and below the physical stack'
+
+
+def slab_problems(scene: Any) -> Iterator[str]:
+    """An absolute dielectric slab has no wrap chain or ambiguous material ownership."""
+    kind = pex25d_dielectric_pb2().DIELECTRIC_KIND_SLAB
+    for i, slab in enumerate(scene.dielectrics):
+        if slab.kind != kind:
+            continue
+        if slab.zlow >= slab.zhigh:
+            yield f"DIELECTRIC_SLAB '{slab.name}' requires zlow < zhigh"
+        if (slab.wraps or slab.root or slab.wrap_depth or slab.between_below or slab.between_above
+                or slab.thickness_over_wrapped or slab.thickness_on_field or slab.thickness_beside_wrapped):
+            yield f"DIELECTRIC_SLAB '{slab.name}' cannot have a WRAPS chain, BETWEEN or coating thicknesses"
+        for j, other in enumerate(scene.dielectrics):
+            if other.kind == kind and j <= i:
+                continue
+            if other.wraps == slab.name:
+                yield f"Dielectric '{other.name}' cannot WRAP slab '{slab.name}'"
+            if max(other.zlow, slab.zlow) < min(other.zhigh, slab.zhigh):
+                yield f"DIELECTRIC_SLAB '{slab.name}' overlaps dielectric '{other.name}'"
+
 
 def lateral_of(dielectric: Any) -> int:
     kinds = pex25d_dielectric_pb2()
