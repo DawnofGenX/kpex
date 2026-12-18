@@ -120,7 +120,9 @@ def test_cli_imports_named_and_floating_copper_from_a_fabrication_zip(tmp_path: 
     ('holes', 'No drill files'), ('mask', 'bare_board'), ('drill', 'declared drill-free'),
     ('reference', 'no identified copper'),
     ('wrong-stack', '4 copper layers'), ('numeric-seed', 'finite x_um and y_um'),
-    ('negative-clearance', 'finite and nonnegative')])
+    ('negative-clearance', 'finite and nonnegative'),
+    # An omitted material scenario is the stack's only one, which this stack has two of
+    ('no-scenario', 'several material scenarios, select one: d887, fabrication')])
 def test_import_rejects_unsupported_or_ambiguous_coupon_inputs(tmp_path: Path, defect: str, message: str):
     inputs = four_layer_job()
     settings = coupon_settings()
@@ -135,6 +137,8 @@ def test_import_rejects_unsupported_or_ambiguous_coupon_inputs(tmp_path: Path, d
         settings.electrical_reference.net = 'missing'
     elif defect == 'wrong-stack':
         settings.stack_preset, settings.material_scenario = 'jlcpcb-2layer-1.6mm', 'd887'
+    elif defect == 'no-scenario':
+        settings.ClearField('material_scenario')
     elif defect == 'negative-clearance':
         settings.air_below_um = -0.001
     elif defect == 'numeric-seed':

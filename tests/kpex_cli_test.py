@@ -62,7 +62,7 @@ from kpex.version import __version__
 from tests.common.file_system import file_system_identifies, file_tree
 from kpex_protobuf.kpex.result.pex_result_pb2 import PEXResult
 import kpex_protobuf.kpex.tech.tech_pb2 as tech_pb2
-from tests.common.cli_runner import run_cli, run_cli_process
+from tests.common.cli_runner import run_cli, run_cli_process, run_result
 from tests.common.device_model_mappings import NMOS, device_models
 from tests.common.lvsdb_fixtures import lvsdb_fixture_path
 from tests.common.pdk_test_config import PDKName, PDKTestConfig
@@ -773,14 +773,6 @@ def test_pins_of_the_schematic_other_than_the_ports_fail_the_rc_run(tmp_path):
     assert "The extracted netlist is inconsistent with the LVS netlist (--check n to accept it):\n" \
            "  - the schematic has pins without port in the netlist: SRC\n" \
            "  - the netlist has ports without pin in the schematic: S" in output
-
-
-def run_result(run_dir: Path) -> Dict[str, Any]:
-    """
-    :return: the result file of the run in the run directory (see kpex.run_result)
-    """
-    with open(run_dir / RESULT_FILE_NAME, encoding='utf-8') as f:
-        return json.load(f)
 
 
 @allure.parent_suite("Unit Tests")

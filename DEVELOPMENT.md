@@ -251,7 +251,7 @@ to expose `nominal` as their only scenario until those independent data are qual
 ### Running KPEX
 
 `kpex` is organized into subcommands. `kpex extract` runs the extraction engines;
-`kpex pex25d` stops before them and writes the scene out as PEX25D.
+`kpex pex25d` stops before them and writes the scene out as PEX25D, also of a Gerber fabrication job.
 
 To quickly run a PEX example with the KPEX/2.5D and KPEX/FasterCap engines:
 ```bash
@@ -782,13 +782,14 @@ It is written:
 Keys (`format_version` 2, which goes up when a key is removed or changes its meaning, not for new keys):
 - `format_version`, `kpex_version`
 - `command`: `extract` or `pex25d`, `arguments`: the command line after `kpex`
-- `pdk`, `cell`, `run_dir`: `null` until known
+- `pdk`, `cell`, `run_dir`: `null` until known, `pdk` and `cell` also for a Gerber fabrication job
 - `technology_selection`: resolved scenario, catalog byte hash and path, component IDs, structured provenance
   and canonical content hashes, and `physical_stack_matches`; `null` before resolution
 - `technology_selection.resolved_technology_sha256`: hash of the selected input technology,
   before runtime overrides such as `--halo`; the effective halo is recorded separately
 - `engines`: e.g. `["KPEX/2.5D"]`, as the netlists name them, `mode`: the `--mode` of the 2.5D engine
-- `inputs`: `layout`, `lvsdb` and `schematic`, each a path or `null`, and
+- `inputs`: `layout`, `lvsdb` and `schematic`, each a path or `null`, `gerber_settings` for a Gerber
+  fabrication job and `board_stack` for its `--board-stack` file, and
   `device_capacitance_references` when `--check-device-caps` is requested,
   `pex_result` with `--from-result` and `pex_input` with `--from-pex-input`
 - `stage`: the stage the run was in when it ended or was killed: `arguments`, `magic`, `lvs`,

@@ -142,11 +142,12 @@ def _validate(dataset: TechnologyDataset):
                 _check_value(mask.over_laminate_um, sources, f'{side} over_laminate_um', minimum=0)
 
 
-def load_board_stackup(preset: Union[str, Path], material_scenario: str, *,
+def load_board_stackup(preset: Union[str, Path], material_scenario: Optional[str], *,
                        job: Optional[Union[Path, bytes, BoardJobStackup]] = None, job_uri: Optional[str] = None,
                        conflicts: StackConflictPolicy = StackConflictPolicy.REJECT) -> TechnologyDataset:
     """Resolve a packaged identifier or external dataset path and one material scenario.
 
+    Without a material scenario (None or empty), the stack's only one is selected.
     Optional job input contains layer measurements already registered to this stack.
     The returned dataset retains the evidence for the selected values and each conflict.
     """
@@ -168,6 +169,11 @@ def load_board_stackup(preset: Union[str, Path], material_scenario: str, *,
     _validate(dataset)
     stack = dataset.process_stack.board_stackup
     scenarios = {s.id: s for s in stack.material_scenarios}
+    if not material_scenario:
+        if len(scenarios) > 1:
+            raise TechDefError(f'Board stack {dataset.id} has several material scenarios, select one: '
+                               f'{", ".join(scenarios)}')
+        material_scenario, = scenarios
     if material_scenario not in scenarios:
         raise TechDefError(f'Unknown material scenario {material_scenario!r}; available: {", ".join(scenarios)}')
     selected = scenarios[material_scenario]

@@ -58,8 +58,12 @@ After that, you should be able to run `kpex --help`.
 
 ## Layout input
 
-`kpex extract` and `kpex pex25d` read the layout of `--layout PATH`, a file that KLayout reads: GDS2, OASIS,
-CIF, DXF and LStream, LEF/DEF and MAG by suffix. KLayout tells its format by its content, not by its suffix.
+`kpex extract` and `kpex pex25d` read the layout of `--layout PATH`. They tell its kind by its content,
+not by its suffix:
+
+- a layout that KLayout reads, for LVS: GDS2, OASIS, CIF, DXF and LStream, LEF/DEF and MAG by suffix
+- a Gerber fabrication job, a ZIP archive or directory, which `kpex pex25d` reads
+  (see [PCB stackups and Gerber artwork](#pcb-stackups-and-gerber-artwork))
 
 `--gds` and `-g` are deprecated names of `--layout`.
 
@@ -232,11 +236,15 @@ It includes a plated via, a neighbouring trace and floating copper. These
 commands import the artwork, check the geometry and write a solver deck.
 
 ```sh
-pex25d import examples/pcb/board/artwork --from gerber \
-  --supporting settings=examples/pcb/board/settings.pb.json -o board.pex25d
-pex25d resolve board.pex25d --strict -o board.pex25d.scene.pb
+kpex pex25d --layout examples/pcb/board/artwork --gerber-settings examples/pcb/board/settings.pb.json \
+  --strict --out-file board.pex25d --out-scene board.pex25d.scene.pb
 pex25d export board.pex25d.scene.pb --to fastercap --out-dir board-deck --prefix board
 ```
+
+`kpex pex25d` reads no PDK, LVS or IC extraction options for a Gerber fabrication job. It selects the
+board stack either by the `stack_preset` and `material_scenario` of the settings, or by
+`--board-stack ID|PATH`, with `--board-material-scenario ID` if the stack has more than one.
+`pex25d import --from gerber` imports a job without the run directory and result file of `kpex`.
 
 For your own two- or four-layer rigid board, pass the fabrication directory
 or ZIP instead of the example directory. Include copper, an unplated outline

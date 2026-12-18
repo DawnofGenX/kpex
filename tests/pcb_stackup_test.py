@@ -25,6 +25,7 @@
 import hashlib
 import json
 from pathlib import Path
+from typing import Optional
 
 from google.protobuf.json_format import MessageToJson
 import pytest
@@ -68,6 +69,15 @@ def test_packaged_presets_retain_distinct_sources_and_both_coating_faces():
         assert list(mask.relative_permittivity.source_ids) == ['jlc-impedance']
     with pytest.raises(TechDefError, match='available: d887'):
         load_board_stackup(TWO_LAYER, 'fabrication')
+
+
+@pytest.mark.parametrize('no_scenario', [None, ''])
+def test_material_scenario_defaults_to_the_only_one_of_the_stack(no_scenario: Optional[str]):
+    # One scenario is the default, of two there is none: either would change the permittivities
+    assert load_board_stackup(TWO_LAYER, no_scenario) == load_board_stackup(TWO_LAYER, 'd887')
+    with pytest.raises(TechDefError, match=f'Board stack {FOUR_LAYER} has several material scenarios, '
+                                           f'select one: d887, fabrication'):
+        load_board_stackup(FOUR_LAYER, no_scenario)
 
 
 def test_conflicting_job_needs_a_decision_and_moves_layers_above_the_changed_ply():

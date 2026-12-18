@@ -28,7 +28,7 @@ from fractions import Fraction
 import hashlib
 import math
 from pathlib import Path
-from typing import Any, Iterator, List, Mapping, Optional, Union
+from typing import Any, Iterator, List, Mapping, Optional, Tuple, Union
 from urllib.parse import quote
 
 from google.protobuf.json_format import ParseError
@@ -53,6 +53,7 @@ from kpex_protobuf.kpex.pex25d.pex25d_domain_pb2 import DomainBox
 from kpex_protobuf.kpex.pex25d.pex25d_file_pb2 import PEX25DFile, ShapeRecord
 from kpex_protobuf.kpex.pex25d.pex25d_units_pb2 import Units
 from kpex_protobuf.kpex.tech.process_stack_pb2 import BoardStackup
+from kpex_protobuf.kpex.tech.tech_catalog_pb2 import TechnologyDataset
 
 
 def _validate_settings(settings: GerberCouponSettings):
@@ -188,6 +189,88 @@ def _place_solder_masks(file: PEX25DFile, board: BoardArtwork, connectivity: Boa
     entry.value = 'patterned on both faces, vertical coating over copper and laminate, open bores'
 
 
+def read_coupon_settings(path: Path) -> Tuple[GerberCouponSettings, bytes]:
+    """
+    :return: the checked settings, and the bytes they were read from, whose hash the PEX25D file records
+    """
+    try:
+        data = path.read_bytes()
+        settings = parse_protobuf_json(data.decode('utf-8'), GerberCouponSettings())
+    except (OSError, ParseError, ValueError, RecursionError) as exc:
+        raise ImporterError(f'Invalid Gerber coupon settings in {path}: {exc}') from exc
+    _validate_settings(settings)
+    return settings, data
+
+
+def import_coupon(source: Path, settings: GerberCouponSettings, settings_data: bytes, selection: TechnologyDataset,
+                  *, ipc356: Optional[Path] = None) -> PEX25DFile:
+    """
+    :param source: the fabrication job, a ZIP archive or a directory
+    :param settings: of read_coupon_settings, also its bytes
+    :param selection: the board stack and its material scenario, of load_board_stackup, which the settings may name
+    :param ipc356: an IPC-D-356 netlist, which names the nets of the copper
+    """
+    policy = {settings.REJECT: StackConflictPolicy.REJECT, settings.PREFER_JOB: StackConflictPolicy.PREFER_JOB,
+              settings.PREFER_PRESET: StackConflictPolicy.PREFER_PRESET}.get(settings.stack_conflicts)
+    if policy is None:
+        raise ImporterError(f'Unknown Gerber stack conflict policy {settings.stack_conflicts}')
+    try:
+        mappings = {name: FileMapping(role.file_function, role.file_polarity or None)
+                    for name, role in settings.file_mappings.items()}
+        board = read_artwork(source, mappings=mappings)
+        if board.job:
+            uri = ((source / board.job.path).resolve().as_uri() if source.is_dir()
+                   else source.resolve().as_uri() + '#' + quote(board.job.path, safe='/'))
+            selection = with_board_job(selection, board.job.data, job_uri=uri, conflicts=policy)
+        stack = selection.process_stack.board_stackup
+        # Gerber's L1 is the top foil. Physical stack plies run from bottom to top.
+        foils = [ply.name for ply in reversed(stack.layers) if ply.HasField('copper')]
+        if set(board.copper) != set(range(1, len(foils) + 1)):
+            raise ImporterError(f'Artwork has {len(board.copper)} copper layers; selected stack has {len(foils)}')
+        grid = Fraction(str(board.dbu_um))
+        domain = _coupon_domain(board, stack, grid)
+        units = Units(length=Units.LENGTH_UNIT_UM, grid_numerator=grid.numerator, grid_denominator=grid.denominator)
+        file = bare_board_file(selection, units, domain, settings.electrical_reference)
+        seeds = [TerminalSeed(s.net, s.layer, s.x_um / 1000, s.y_um / 1000) for s in settings.seeds]
+        connectivity = reconstruct_nets(board, seeds=seeds, drill_free=settings.hole_free,
+                                        plating_um=settings.plating_um if settings.HasField('plating_um') else None,
+                                        ipc356=ipc356)
+    except (GerberError, TechDefError) as exc:
+        raise ImporterError(f'{source}: {exc}') from exc
+    named_nets = {c.name for c in connectivity.components if c.named}
+    if 'FLOATING' in named_nets:
+        raise ImporterError('Gerber net FLOATING collides with the reserved PEX25D floating-body identifier')
+    if settings.electrical_reference.net and settings.electrical_reference.net not in named_nets:
+        raise ImporterError(f'Finite reference net {settings.electrical_reference.net!r} has no identified copper')
+    try:
+        for component in connectivity.components:
+            file.conductors.add(name=component.name, net=component.name if component.named else 'FLOATING')
+            for layer, region in component.copper.items():
+                _add_copper(file, region, component.name, foils[layer - 1])
+        _place_board_materials(file, board, connectivity, foils)
+        if not settings.bare_board:
+            _place_solder_masks(file, board, connectivity, stack, grid)
+        low, high = file.domain_box.box.lower_left, file.domain_box.box.upper_right
+        # An etched-away outer foil contributes no material. The
+        # enclosing air starts at surviving copper, laminate or mask.
+        active = {shape.layer for shape in file.shapes}
+        material = [metal for metal in file.metals if metal.name in active]
+        material.extend(d.slab for d in file.dielectrics)
+        bottom = min(layer.zlow for layer in material)
+        top = max(layer.zhigh for layer in material)
+        low.z = board_grid_coordinate(bottom * grid - Fraction(str(settings.air_below_um)), grid)
+        high.z = board_grid_coordinate(top * grid + Fraction(str(settings.air_above_um)), grid)
+    except (LVSDBError, TechDefError) as exc:
+        raise ImporterError(f'{source}: {exc}') from exc
+    if file.vias:
+        file.metadata.add(key='through_hole_plating_um', value=str(settings.plating_um))
+    file.metadata.add(key='gerber_settings_sha256', value=hashlib.sha256(settings_data).hexdigest())
+    if board.job:
+        file.metadata.add(key='gerber_job_sha256', value=hashlib.sha256(board.job.data).hexdigest())
+        file.metadata.add(key='stack_conflict_policy', value=policy.value)
+    return file
+
+
 class GerberCouponImporter(PEX25DImporter):
     def import_file(self, input_file_path: str, *, supporting_files: Optional[Mapping[str, str]] = None,
                     options: Optional[Mapping[str, Any]] = None,
@@ -197,75 +280,15 @@ class GerberCouponImporter(PEX25DImporter):
             raise ImporterError('Use the Gerber settings protobuf JSON file for coupon options')
         if 'settings' not in supporting or supporting.keys() - {'settings', 'stack', 'ipc356'}:
             raise ImporterError('Gerber import requires --supporting settings=PATH; optional inputs are stack and ipc356')
-        settings_path = Path(supporting['settings'])
-        try:
-            data = settings_path.read_bytes()
-            settings = parse_protobuf_json(data.decode('utf-8'), GerberCouponSettings())
-        except (OSError, ParseError, ValueError, RecursionError) as exc:
-            raise ImporterError(f'Invalid Gerber coupon settings in {settings_path}: {exc}') from exc
-        _validate_settings(settings)
+        settings, data = read_coupon_settings(Path(supporting['settings']))
         if bool(settings.stack_preset) == ('stack' in supporting):
             raise ImporterError('Select exactly one stack_preset or --supporting stack=PATH')
-        policy = {settings.REJECT: StackConflictPolicy.REJECT, settings.PREFER_JOB: StackConflictPolicy.PREFER_JOB,
-                  settings.PREFER_PRESET: StackConflictPolicy.PREFER_PRESET}.get(settings.stack_conflicts)
-        if policy is None:
-            raise ImporterError(f'Unknown Gerber stack conflict policy {settings.stack_conflicts}')
         preset: Union[str, Path] = settings.stack_preset if settings.stack_preset else Path(supporting['stack'])
         source = Path(input_file_path)
         try:
             # Validate the stack and material choice before rendering artwork.
             selection = load_board_stackup(preset, settings.material_scenario)
-            mappings = {name: FileMapping(role.file_function, role.file_polarity or None)
-                        for name, role in settings.file_mappings.items()}
-            board = read_artwork(source, mappings=mappings)
-            if board.job:
-                uri = ((source / board.job.path).resolve().as_uri() if source.is_dir()
-                       else source.resolve().as_uri() + '#' + quote(board.job.path, safe='/'))
-                selection = with_board_job(selection, board.job.data, job_uri=uri, conflicts=policy)
-            stack = selection.process_stack.board_stackup
-            # Gerber's L1 is the top foil. Physical stack plies run from bottom to top.
-            foils = [ply.name for ply in reversed(stack.layers) if ply.HasField('copper')]
-            if set(board.copper) != set(range(1, len(foils) + 1)):
-                raise ImporterError(f'Artwork has {len(board.copper)} copper layers; selected stack has {len(foils)}')
-            grid = Fraction(str(board.dbu_um))
-            domain = _coupon_domain(board, stack, grid)
-            units = Units(length=Units.LENGTH_UNIT_UM, grid_numerator=grid.numerator, grid_denominator=grid.denominator)
-            file = bare_board_file(selection, units, domain, settings.electrical_reference)
-            seeds = [TerminalSeed(s.net, s.layer, s.x_um / 1000, s.y_um / 1000) for s in settings.seeds]
-            connectivity = reconstruct_nets(board, seeds=seeds, drill_free=settings.hole_free,
-                                            plating_um=settings.plating_um if settings.HasField('plating_um') else None,
-                                            ipc356=Path(supporting['ipc356']) if 'ipc356' in supporting else None)
-        except (GerberError, TechDefError) as exc:
+        except TechDefError as exc:
             raise ImporterError(f'{source}: {exc}') from exc
-        named_nets = {c.name for c in connectivity.components if c.named}
-        if 'FLOATING' in named_nets:
-            raise ImporterError('Gerber net FLOATING collides with the reserved PEX25D floating-body identifier')
-        if settings.electrical_reference.net and settings.electrical_reference.net not in named_nets:
-            raise ImporterError(f'Finite reference net {settings.electrical_reference.net!r} has no identified copper')
-        try:
-            for component in connectivity.components:
-                file.conductors.add(name=component.name, net=component.name if component.named else 'FLOATING')
-                for layer, region in component.copper.items():
-                    _add_copper(file, region, component.name, foils[layer - 1])
-            _place_board_materials(file, board, connectivity, foils)
-            if not settings.bare_board:
-                _place_solder_masks(file, board, connectivity, stack, grid)
-            low, high = file.domain_box.box.lower_left, file.domain_box.box.upper_right
-            # An etched-away outer foil contributes no material. The
-            # enclosing air starts at surviving copper, laminate or mask.
-            active = {shape.layer for shape in file.shapes}
-            material = [metal for metal in file.metals if metal.name in active]
-            material.extend(d.slab for d in file.dielectrics)
-            bottom = min(layer.zlow for layer in material)
-            top = max(layer.zhigh for layer in material)
-            low.z = board_grid_coordinate(bottom * grid - Fraction(str(settings.air_below_um)), grid)
-            high.z = board_grid_coordinate(top * grid + Fraction(str(settings.air_above_um)), grid)
-        except (LVSDBError, TechDefError) as exc:
-            raise ImporterError(f'{source}: {exc}') from exc
-        if file.vias:
-            file.metadata.add(key='through_hole_plating_um', value=str(settings.plating_um))
-        file.metadata.add(key='gerber_settings_sha256', value=hashlib.sha256(data).hexdigest())
-        if board.job:
-            file.metadata.add(key='gerber_job_sha256', value=hashlib.sha256(board.job.data).hexdigest())
-            file.metadata.add(key='stack_conflict_policy', value=policy.value)
-        return file
+        return import_coupon(source, settings, data, selection,
+                             ipc356=Path(supporting['ipc356']) if 'ipc356' in supporting else None)
