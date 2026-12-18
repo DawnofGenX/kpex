@@ -1,0 +1,60 @@
+{
+  "cases": [
+    {
+      "case_id": "w138_r046_oN023_l004",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "mesh-fine-24",
+      "refinements": [
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-medium-24",
+            "domain-24",
+            "mesh-fine-24"
+          ]
+        }
+      ]
+    }
+  ],
+  "collections": [
+    {
+      "collection": {
+        "path": "collected/mesh-medium-24/collection.pb.json",
+        "sha256": "159d19a82f4ea23a31592a4101b87d8643c5c2507793637330045d67e4f93fc3"
+      },
+      "id": "mesh-medium-24"
+    },
+    {
+      "collection": {
+        "path": "collected/domain-24/collection.pb.json",
+        "sha256": "c944a8c0f2bfba2bd6c89b64c423fe3ff96f8e808bb980ec30c4249f33382437"
+      },
+      "id": "domain-24"
+    },
+    {
+      "collection": {
+        "path": "collected/mesh-fine-24/collection.pb.json",
+        "sha256": "e14f7304f14e570416d8e90b082c0252273aaa0b7598dc8de3e9f7cae176221f"
+      },
+      "id": "mesh-fine-24"
+    }
+  ],
+  "schema_version": 1,
+  "tolerance": {
+    "absolute_floor_f": 2e-18,
+    "relative_tolerance": 0.02
+  }
+}

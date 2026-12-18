@@ -1,0 +1,104 @@
+{
+  "cases": [
+    {
+      "case_id": "w138_r046_oN023_l004",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ]
+    }
+  ],
+  "collections": [
+    {
+      "collection": {
+        "path": "collected/mesh-coarse/collection.pb.json",
+        "sha256": "99d641c0afaaecd3d45cec9aa898e2cb5c5833aa03d21f332ee6919b0a5baa64"
+      },
+      "id": "mesh-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/mesh-medium/collection.pb.json",
+        "sha256": "7c79d23fed123f8326c6340afa889bad537751dc14f4fb90b8a957d814791ec3"
+      },
+      "id": "mesh-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/reference/collection.pb.json",
+        "sha256": "e55df6d845d942e5790bd4e511aed91b9487e589f524272a19937522fe949b76"
+      },
+      "id": "reference"
+    },
+    {
+      "collection": {
+        "path": "collected/solver-coarse/collection.pb.json",
+        "sha256": "86e9b9678287b1eebf0897e2e6b8f281e785a88c25464a49dfb7d48cf59bebe9"
+      },
+      "id": "solver-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/solver-medium/collection.pb.json",
+        "sha256": "70e43158254512f5e592e5382d73c4cf91a0fd5bcc1c49167726eaa0b139f385"
+      },
+      "id": "solver-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/domain-small/collection.pb.json",
+        "sha256": "d605c26afcd590d5c46954bf98ef57fbdf761b8f7848cccd54a856359a378857"
+      },
+      "id": "domain-small"
+    },
+    {
+      "collection": {
+        "path": "collected/domain-medium/collection.pb.json",
+        "sha256": "770dbb4cf07b3dbccf139c6ef78206190c73618fe2995427a2fd806cdf8ee54a"
+      },
+      "id": "domain-medium"
+    }
+  ],
+  "schema_version": 1,
+  "tolerance": {
+    "absolute_floor_f": 2e-18,
+    "relative_tolerance": 0.02
+  }
+}

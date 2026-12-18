@@ -1,0 +1,37 @@
+{
+  "domain_margin_um": "24",
+  "fixed_inputs": [],
+  "fringe_scale_mode": "HALO_NORMALIZED",
+  "grid_um": "0.0001",
+  "patterns": [
+    {
+      "fixed_input_ids": [],
+      "id": "plate_16x16",
+      "length_um": "16",
+      "role": "TRAINING",
+      "substrate": {
+        "layer": "met1"
+      },
+      "target_ids": [
+        "met1_substrate"
+      ],
+      "width_um": "16"
+    }
+  ],
+  "schema_version": 1,
+  "targets": [
+    {
+      "id": "met1_substrate",
+      "substrate": {
+        "layer": {
+          "canonical_layer": "met1",
+          "process_profile": "met1"
+        },
+        "parameters": [
+          "AREA",
+          "PERIMETER"
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,126 @@
+{
+  "cases": [
+    {
+      "case_id": "w138_r046_oN023_l004",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "panel-60",
+      "refinements": [
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-16",
+            "mesh-8",
+            "panel-60"
+          ]
+        },
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "gmres-4",
+            "gmres-6",
+            "panel-60"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "retry-margin-16",
+            "margin-20",
+            "panel-60"
+          ]
+        },
+        {
+          "axis": "ADAPTIVE_MESH_REFINEMENT",
+          "collection_ids": [
+            "panel-70",
+            "panel-65",
+            "panel-60"
+          ]
+        }
+      ]
+    }
+  ],
+  "collections": [
+    {
+      "collection": {
+        "path": "collected/mesh-16/collection.pb.json",
+        "sha256": "c84f39297053e2a2741d9e5ad08c6363debb07db12a9c6233efa849b09061ddd"
+      },
+      "id": "mesh-16"
+    },
+    {
+      "collection": {
+        "path": "collected/mesh-8/collection.pb.json",
+        "sha256": "bf1d4f2b2ed39a7ac14d358861bae83e389dd2f78076c98e9ecbf4363708bc1b"
+      },
+      "id": "mesh-8"
+    },
+    {
+      "collection": {
+        "path": "collected/panel-60/collection.pb.json",
+        "sha256": "e30946d9596b9e7975b18eacc017d8219e31bf0d1c290330ab7ff009b5ef235f"
+      },
+      "id": "panel-60"
+    },
+    {
+      "collection": {
+        "path": "collected/gmres-4/collection.pb.json",
+        "sha256": "5b1a9a09b9c7651c7268ff2de27ad71bc3fd165af1fd90e25cb3e3231a60a164"
+      },
+      "id": "gmres-4"
+    },
+    {
+      "collection": {
+        "path": "collected/gmres-6/collection.pb.json",
+        "sha256": "271abfa2fa5e5609fe243aa944394106a1d31ff3a9249a387b53f849b3625149"
+      },
+      "id": "gmres-6"
+    },
+    {
+      "collection": {
+        "path": "collected/retry-margin-16/collection.pb.json",
+        "sha256": "f8df4f6fb02c4a6c8cde40f1c93bb2a0f4c94a6faaa753442cab64a64100a2ea"
+      },
+      "id": "retry-margin-16"
+    },
+    {
+      "collection": {
+        "path": "collected/margin-20/collection.pb.json",
+        "sha256": "dd9bbed451f6a48ee400530a401aeb1b011e14d8195dbe4d74843d08250f1652"
+      },
+      "id": "margin-20"
+    },
+    {
+      "collection": {
+        "path": "collected/panel-70/collection.pb.json",
+        "sha256": "e6b901f54ab4f99c8e8e87773b25a34d10a567e4c459bc2b751ffade090587e1"
+      },
+      "id": "panel-70"
+    },
+    {
+      "collection": {
+        "path": "collected/panel-65/collection.pb.json",
+        "sha256": "9942784cad1a4c9af8e295ee1ebf4af15c13d24b5a3800a0d14aebac7ad93981"
+      },
+      "id": "panel-65"
+    }
+  ],
+  "schema_version": 1,
+  "tolerance": {
+    "absolute_floor_f": 2e-18,
+    "relative_tolerance": 0.02
+  }
+}

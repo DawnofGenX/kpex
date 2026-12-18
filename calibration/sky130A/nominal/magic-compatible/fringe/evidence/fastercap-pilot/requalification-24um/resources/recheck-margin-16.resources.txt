@@ -1,0 +1,28 @@
+UTC 2026-12-14T00:23:03.774722+00:00
+Command /tmp/kpex-substrate-study-source/.venv/bin/python -m kpex calibrate solve --manifest /tmp/kpex-fringe-pilot.myNBLNr4/prepared-16/manifest.json --solver fastercap --solver-options /tmp/kpex-overnight.tCpv1zDM/fringe/margin-16.pb.json --jobs 1 --threads-per-job 1 --solver-timeout-seconds 900 --out-dir /tmp/kpex-overnight.tCpv1zDM/fringe/runs/margin-16
+Hard cgroup memory.max=5368709120; memory.swap.max=0
+Exit -9
+Elapsed 20.124s
+Peak sampled process-tree RSS 3266.3 MiB
+Peak sampled cgroup memory 5119.4 MiB
+Peak sampled cgroup working set 4639.5 MiB
+Whole-tree cgroup membership 0::/
+Observed native PIDs 1
+Native samples 93, peak native processes 1, peak native threads 1
+Guard memory early-stop threshold
+Before:
+low 0
+high 0
+max 5592331
+oom 2
+oom_kill 2
+oom_group_kill 0
+sock_throttled 6
+After:
+low 0
+high 0
+max 5592636
+oom 2
+oom_kill 2
+oom_group_kill 0
+sock_throttled 6

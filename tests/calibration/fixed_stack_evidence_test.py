@@ -33,9 +33,10 @@ import pytest
 from kpex.common.artifacts import read_message, sha256_file
 from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationCaseResult
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import CapacitanceDerivation as Derivation
+from tests.common.calibration_study_evidence import STUDY_ROOT
 from tests.common.numeric_assertions import approx
 
-ROOT = Path(__file__).resolve().parents[2] / 'examples/calibration/sky130-overlap'
+ROOT = STUDY_ROOT / 'overlap'
 EVIDENCE = ROOT / 'evidence/fixed-stack-comparison'
 
 

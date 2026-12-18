@@ -1,0 +1,764 @@
+{
+  "cases": [
+    {
+      "case_id": "met1_g280nm_l4um",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "met1_g280nm_l8um",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "met1_g280nm_l12um",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "met1_g280nm_l16um",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "met1_g560nm_l4um",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "met1_g560nm_l8um",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "met1_g560nm_l12um",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "met1_g560nm_l16um",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "met1_g840nm_l4um",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "met1_g840nm_l8um",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "met1_g840nm_l12um",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "met1_g840nm_l16um",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "met1_g1680nm_l4um",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "met1_g1680nm_l8um",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "met1_g1680nm_l12um",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "met1_g1680nm_l16um",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ]
+    }
+  ],
+  "collections": [
+    {
+      "collection": {
+        "path": "collected/mesh-coarse/collection.pb.json",
+        "sha256": "74e526906e652e0ff6bc9d3ace11e53a483149c35bf74ae1872901cee08d2650"
+      },
+      "id": "mesh-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/mesh-medium/collection.pb.json",
+        "sha256": "97c19940394913f3a0feb0eddc9f06f9c48760cb652def754118c55f706ce9a0"
+      },
+      "id": "mesh-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/reference/collection.pb.json",
+        "sha256": "81c9656d39642af89c97ea285d5469e6b0bb824be8bd69346b3ebadef5619c6b"
+      },
+      "id": "reference"
+    },
+    {
+      "collection": {
+        "path": "collected/solver-coarse/collection.pb.json",
+        "sha256": "40fb1ef691b933283a036067238d7e43af300606a3d7b1096b6da40173b4464b"
+      },
+      "id": "solver-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/solver-medium/collection.pb.json",
+        "sha256": "167ca51ae01a6af6442801c4378687f432ac6203ac3fe1824dee42dc5287faa0"
+      },
+      "id": "solver-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/domain-small/collection.pb.json",
+        "sha256": "2fccd5ae3e48018dc35356935bf67fef99b9615843d14c5327d92cbcba76d7d7"
+      },
+      "id": "domain-small"
+    },
+    {
+      "collection": {
+        "path": "collected/domain-medium/collection.pb.json",
+        "sha256": "97662cdfe5db7b1b08264957a861d81d96ffa35513e0d2e8609bbad5b175781a"
+      },
+      "id": "domain-medium"
+    }
+  ],
+  "schema_version": 1,
+  "tolerance": {
+    "absolute_floor_f": 2e-18,
+    "relative_tolerance": 0.02
+  }
+}

@@ -155,3 +155,20 @@ def test_packaged_pdk_target_must_be_regular_despite_matching_bytes(
         archive.writestr(member, b'target')
     errors = verifier.verify_wheel(path, [('pdk/model.spice', 'target.txt')], {'pdk': 'pdk'})
     assert errors == ['kpex-test.whl: not a regular file: pdk/model.spice']
+
+
+@pytest.mark.parametrize('suffix', ['.tar.xz', '.tar.gz'])
+@pytest.mark.parametrize('folder', ['examples/calibration', 'calibration/process/nominal/model'])
+def test_distribution_rejects_restored_calibration_archives(tmp_path: Path, verifier: ModuleType,
+                                                            suffix: str, folder: str):
+    name = f'{folder}/example/evidence/pilot/refinement/native' + suffix
+    wheel = tmp_path / 'kpex-test.whl'
+    generated_wheel(wheel)
+    with ZipFile(wheel, 'a') as archive:
+        archive.writestr(name, 'data')
+    assert verifier.verify_wheel(wheel, [], {}) == [f'{wheel.name}: unexpected calibration archive: {name}']
+
+    sdist = tmp_path / 'kpex-test.tar.gz'
+    with tarfile.open(sdist, 'w:gz') as archive:
+        archive.addfile(tarfile.TarInfo('kpex-test/' + name))
+    assert verifier.verify_sdist(sdist, []) == [f'{sdist.name}: unexpected calibration archive: kpex-test/{name}']

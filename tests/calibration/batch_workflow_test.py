@@ -37,6 +37,7 @@ from kpex.common.artifacts import ArtifactError, read_message, sha256_file, writ
 from kpex.pex25d.diagnostics import ExitCode
 from kpex_protobuf.kpex.calibration.patterns_pb2 import TRAINING, VALIDATION
 from kpex_protobuf.kpex.calibration.workflow_pb2 import CalibrationWorkflowSpecification
+from tests.common.calibration_study_evidence import STUDY_ROOT
 from tests.common.calibration_study import mock_solver
 from tests.common.numeric_assertions import approx
 
@@ -170,7 +171,7 @@ def test_resume_rejects_changed_inputs_before_solving(tmp_path: Path, native: Mo
 @pytest.mark.parametrize('failed_stage', ['qualify', 'fit-sidewall'])
 def test_analysis_propagates_diagnostics_and_requires_qualification(tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
                                                                    failed_stage: str):
-    source = EXAMPLES / 'sky130-sidewall/workflow-fastercap.pb.json'
+    source = STUDY_ROOT / 'sidewall/workflow-fastercap.pb.json'
     workflow = read_message(source, CalibrationWorkflowSpecification())
     study, _ = batch_workflow.plan(workflow)
     # The analysis subprocesses are tested separately. Here the worker must

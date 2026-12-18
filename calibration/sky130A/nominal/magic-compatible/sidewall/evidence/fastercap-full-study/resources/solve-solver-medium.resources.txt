@@ -1,0 +1,28 @@
+UTC 2026-12-13T00:18:21.228830+00:00
+Command make -j1 -C wf PYTHON=/tmp/kpex-substrate-study-source/.venv/bin/python SOLVER_EXE=/foss/tools/bin/FasterCap solve-solver-medium
+Hard cgroup memory.max=5368709120; memory.swap.max=0
+Exit 0
+Elapsed 3084.298s
+Peak sampled process-tree RSS 1981.2 MiB
+Peak sampled cgroup memory 5119.5 MiB
+Peak sampled cgroup working set 3883.1 MiB
+Whole-tree cgroup membership 0::/
+Observed native PIDs 16
+Native samples 14536, peak native processes 1, peak native threads 1
+Guard none
+Before:
+low 0
+high 0
+max 5578146
+oom 2
+oom_kill 2
+oom_group_kill 0
+sock_throttled 4
+After:
+low 0
+high 0
+max 5578612
+oom 2
+oom_kill 2
+oom_group_kill 0
+sock_throttled 4

@@ -1,0 +1,90 @@
+{
+  "cases": [
+    {
+      "case_id": "plate_6x8",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "coarse-28",
+      "refinements": [
+        {
+          "axis": "INITIAL_MESH_SIZE",
+          "collection_ids": [
+            "plate_6x8--mesh-coarse",
+            "plate_6x8--mesh-medium",
+            "coarse-28"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "p3-mesh-coarse",
+            "coarse-20",
+            "coarse-24",
+            "coarse-28"
+          ]
+        }
+      ]
+    }
+  ],
+  "collections": [
+    {
+      "collection": {
+        "path": "collected/plate_6x8--mesh-coarse/collection.pb.json",
+        "sha256": "c35e14808e31f416105bcbca5894c10edfeb61c6bc58c3c2a58d35155762662d"
+      },
+      "id": "plate_6x8--mesh-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x8--mesh-medium/collection.pb.json",
+        "sha256": "52c17b35ebd2bde09217c0efdb7f58db0017d3d4036464cc4b626008fcff2ee5"
+      },
+      "id": "plate_6x8--mesh-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/coarse-28/collection.pb.json",
+        "sha256": "f326e44c149baebc727f4f69cbff9c8c15fb7cb23c4479b897a5494a5c69401f"
+      },
+      "id": "coarse-28"
+    },
+    {
+      "collection": {
+        "path": "collected/p3-mesh-coarse/collection.pb.json",
+        "sha256": "ad984ca1dad921e179a36b7c179f4ef89def779a96710ff8e9f017dfd8c46a4c"
+      },
+      "id": "p3-mesh-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/coarse-20/collection.pb.json",
+        "sha256": "6ed105ac72436310444309ee5a5644bad487f2eda98671fe9bf9dd08dfb01835"
+      },
+      "id": "coarse-20"
+    },
+    {
+      "collection": {
+        "path": "collected/coarse-24/collection.pb.json",
+        "sha256": "d104e46e4ea403a5457f5481d63949805ebebab191213e4ae00557db26d1f2f5"
+      },
+      "id": "coarse-24"
+    }
+  ],
+  "schema_version": 1,
+  "tolerance": {
+    "absolute_floor_f": 2e-18,
+    "relative_tolerance": 0.02
+  }
+}

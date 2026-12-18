@@ -38,8 +38,9 @@ from kpex_protobuf.kpex.calibration.patterns_pb2 import (
 from kpex_protobuf.kpex.calibration.workflow_pb2 import CalibrationWorkflowSpecification
 from kpex_protobuf.kpex.calibration.qualification_pb2 import CalibrationRefinementAxis as Axis
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import ElectrostaticBoundaryConditions as Boundary
+from tests.common.calibration_study_evidence import STUDY_ROOT
 
-ROOT = Path(__file__).resolve().parents[2] / 'examples/calibration/sky130-overlap'
+ROOT = STUDY_ROOT / 'overlap'
 
 
 def rectangle_sizes(patterns: Iterable[PatternSpecification]) -> Set[Tuple[float, float]]:

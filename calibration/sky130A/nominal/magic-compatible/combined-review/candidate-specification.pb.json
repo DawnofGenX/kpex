@@ -1,0 +1,25 @@
+{
+  "fits": [
+    {
+      "overlap_fit_path": "../overlap/fit-overlap.pb.json",
+      "qualification_path": "../overlap/qualification.pb.json",
+      "study_path": "../overlap/study.pb.json"
+    },
+    {
+      "qualification_path": "../sidewall/qualification/qualification.pb.json",
+      "sidewall_fit_path": "../sidewall/fit/fit-sidewall.pb.json",
+      "study_path": "../sidewall/study.pb.json"
+    },
+    {
+      "qualification_path": "qualification.pb.json",
+      "study_path": "study.pb.json",
+      "substrate_fit_path": "fit-substrate.pb.json"
+    },
+    {
+      "fringe_fit_path": "../fringe/refitted/fit-fringe.pb.json",
+      "qualification_path": "../fringe/qualification/qualification.pb.json",
+      "study_path": "../fringe/study-144.pb.json"
+    }
+  ],
+  "schema_version": 1
+}
