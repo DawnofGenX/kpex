@@ -273,40 +273,28 @@ def test_geometry_check_resolves_many_t_junctions_on_an_edge_quickly():
     assert time.perf_counter() - start < 1.0
 
 
-@pytest.mark.parametrize('offset,refine', [((0, 0), False), ((600000, 600000), False),
-                                            ((-810000, 1200000), False), ((600000, 600000), True)])
-@pytest.mark.parametrize('dielectric', [False, True])
-def test_exported_oblique_prism_preserves_its_outline_and_volume(
-        tmp_path: Path, offset: Tuple[int, int], refine: bool, dielectric: bool):
-    # A translated, faceted bore has the same volume at every location.
-    # Non-integral chord lengths exercise the return from the integer mesh.
-    x, y = offset
-    bore = [(round(200000 * math.cos(i * math.pi / 16)), round(200000 * math.sin(i * math.pi / 16)))
-            for i in range(32)]
-    shape = kdb.Polygon(kdb.Box(x - 330000, y - 330000, x + 330000, y + 330000))
-    shape.insert_hole([kdb.Point(x + dx, y + dy) for dx, dy in bore])
-    builder = FasterCapModelBuilder(dbu=0.001, k_void=1.0, delaunay_b=0.5 if refine else 0.0,
-                                    delaunay_amax=300 if refine else 0.0)
-    # A separate reference electrode leaves a gap to the test prism.
-    reference = kdb.Box(x + 400000, y - 50000, x + 450000, y + 50000)
-    builder.add_conductor('reference', kdb.Region(reference), z=-40, height=160)
+def extruded_prism(builder: FasterCapModelBuilder, shape: kdb.Polygon, reference: kdb.Box,
+                   dielectric: bool, z: float, height: float) -> FasterCapModelGenerator:
+    builder.add_conductor('reference', kdb.Region(reference), z=z, height=height)
     if dielectric:
         builder.add_material('core', 4.5)
-        builder.add_dielectric('core', kdb.Region(shape), z=-40, height=160)
+        builder.add_dielectric('core', kdb.Region(shape), z=z, height=height)
     else:
-        builder.add_conductor('pad', kdb.Region(shape), z=-40, height=160)
-    generator = builder.generate()
+        builder.add_conductor('pad', kdb.Region(shape), z=z, height=height)
+    return builder.generate()
+
+
+def prism_deck(generator: FasterCapModelGenerator, tmp_path: Path) -> str:
     paths = generator.write_fastcap(str(tmp_path), 'oblique')
     panel, = [Path(p) for p in paths if p.endswith('.geo') and '_net=reference' not in p]
-    text = panel.read_text(encoding='utf-8')
-    summary = exported_surface_summary({panel.name: text})[panel.name]
-    adjacent = list(zip(bore, bore[1:] + bore[:1]))
-    area = 660**2 - sum(ax * by - ay * bx for (ax, ay), (bx, by) in adjacent) / 2e6
-    perimeter = 4 * 660 + sum(math.dist(a, b) for a, b in adjacent) / 1000
-    assert abs(summary[7]) == pytest.approx(area * 160, rel=1e-11)
-    assert summary[6] == pytest.approx(2 * area + perimeter * 160, rel=1e-11)
-    # Verify both rims directly in the solver deck. No volume agreement can
-    # compensate for a gap where a sidewall should meet a horizontal face.
+    return panel.read_text(encoding='utf-8')
+
+
+Vertex = Tuple[float, float, float]
+Segment = Tuple[Vertex, Vertex]
+
+
+def panel_boundaries(text: str) -> Tuple[Set[Vertex], Set[Segment], Set[Segment]]:
     walls = set()
     horizontal, vertical = set(), set()
     for line in text.splitlines():
@@ -322,6 +310,35 @@ def test_exported_oblique_prism_preserves_its_outline_and_volume(
                     edges.remove((b, a))
                 else:
                     edges.add((a, b))
+    return walls, horizontal, vertical
+
+
+@pytest.mark.parametrize('offset,refine', [((0, 0), False), ((600000, 600000), False),
+                                            ((-810000, 1200000), False), ((600000, 600000), True)])
+@pytest.mark.parametrize('dielectric', [False, True])
+def test_exported_oblique_prism_preserves_its_outline_and_volume(
+        tmp_path: Path, offset: Tuple[int, int], refine: bool, dielectric: bool):
+    # A translated, faceted bore has the same volume at every location.
+    # Non-integral chord lengths exercise the return from the integer mesh.
+    x, y = offset
+    bore = [(round(200000 * math.cos(i * math.pi / 16)), round(200000 * math.sin(i * math.pi / 16)))
+            for i in range(32)]
+    shape = kdb.Polygon(kdb.Box(x - 330000, y - 330000, x + 330000, y + 330000))
+    shape.insert_hole([kdb.Point(x + dx, y + dy) for dx, dy in bore])
+    builder = FasterCapModelBuilder(dbu=0.001, k_void=1.0, delaunay_b=0.5 if refine else 0.0,
+                                    delaunay_amax=300 if refine else 0.0)
+    reference = kdb.Box(x + 400000, y - 50000, x + 450000, y + 50000)
+    generator = extruded_prism(builder, shape, reference, dielectric, z=-40, height=160)
+    text = prism_deck(generator, tmp_path)
+    summary = exported_surface_summary({'prism.geo': text})['prism.geo']
+    adjacent = list(zip(bore, bore[1:] + bore[:1]))
+    area = 660**2 - sum(ax * by - ay * bx for (ax, ay), (bx, by) in adjacent) / 2e6
+    perimeter = 4 * 660 + sum(math.dist(a, b) for a, b in adjacent) / 1000
+    assert abs(summary[7]) == pytest.approx(area * 160, rel=1e-11)
+    assert summary[6] == pytest.approx(2 * area + perimeter * 160, rel=1e-11)
+    # Verify both rims directly in the solver deck. No volume agreement can
+    # compensate for a gap where a sidewall should meet a horizontal face.
+    walls, horizontal, vertical = panel_boundaries(text)
     for dx, dy in bore:
         for z in (-40, 120):
             assert ((x + dx) / 1000, (y + dy) / 1000, z) in walls
@@ -385,7 +402,6 @@ def test_refined_oblique_wall_follows_clipped_conductor_at_every_height():
     }
 
 
-
 @pytest.mark.parametrize('scale', [429496728, 429496730])
 @pytest.mark.parametrize('dielectric', [False, True])
 def test_long_oblique_wall_spans_both_sides_of_origin(scale: int, dielectric: bool):
@@ -393,16 +409,10 @@ def test_long_oblique_wall_spans_both_sides_of_origin(scale: int, dielectric: bo
     # All original corners and both Cartesian extents fit the integer grid.
     corners = [(-2 * scale, -3 * scale // 2), (2 * scale, 3 * scale // 2), (2 * scale, -3 * scale // 2)]
     builder = FasterCapModelBuilder(dbu=0.0001, k_void=1.0, delaunay_b=0.0)
-    builder.add_conductor('ref', kdb.Region(kdb.Box(-6000, 10000, -5000, 13500)), 0, 1)
-    region = kdb.Region(kdb.Polygon([kdb.Point(x, y) for x, y in corners]))
-    if dielectric:
-        builder.add_material('core', 4.5)
-        builder.add_dielectric('core', region, 0, 1)
-    else:
-        builder.add_conductor('wire', region, 0, 1)
-    generator = builder.generate()
-    panels = (generator.diel_data if dielectric else generator.cond_data)
-    vertices = {p for k, triangles in panels.items() if dielectric or k.net_name == 'wire'
+    shape = kdb.Polygon([kdb.Point(x, y) for x, y in corners])
+    generator = extruded_prism(builder, shape, kdb.Box(-6000, 10000, -5000, 13500), dielectric, 0, 1)
+    panels = generator.diel_data if dielectric else generator.cond_data
+    vertices = {p for k, triangles in panels.items() if dielectric or k.net_name == 'pad'
                 for tri in triangles for p in tri}
     assert vertices == {Point(x * builder.dbu, y * builder.dbu, z) for x, y in corners for z in (0, 1)}
     assert_closed_panels(generator)
@@ -424,3 +434,58 @@ def test_distant_collinear_walls_retain_two_disjoint_segments(offset: int):
     assert {p for tri in triangles for p in tri} == expected
     assert all(max(p.x for p in tri) - min(p.x for p in tri) < 1 for tri in triangles)
     assert_closed_panels(generator)
+
+
+@pytest.mark.parametrize('width,rise,area,dielectric', [
+    (4001, 301, 0.0, False), (4001, 301, 0.0, True), (4001, 301, 0.1, False),
+    # These consecutive heights straddle sin(min_angle) = 0.5 / 2.
+    (4000, 1032, 0.0, False), (4000, 1033, 0.0, False)
+])
+def test_acute_prism_preserves_unavoidable_corner(
+        tmp_path: Path, width: int, rise: int, area: float, dielectric: bool):
+    builder = FasterCapModelBuilder(dbu=0.001, k_void=1.0, delaunay_b=0.5, delaunay_amax=area)
+    shape = kdb.Polygon([kdb.Point(0, 0), kdb.Point(width, rise), kdb.Point(width, 0)])
+    generator = extruded_prism(builder, shape, kdb.Box(5000, 0, 6000, 3000), dielectric, 0, 3)
+    text = prism_deck(generator, tmp_path)
+    summary = exported_surface_summary({'prism.geo': text})['prism.geo']
+    assert abs(summary[7]) == pytest.approx(width * rise * 3 / 2e6, rel=1e-11)
+    assert_closed_panels(generator)
+    if area:
+        # The corner cannot meet the angle request. The area limit still applies.
+        for a, b, c in generator.cond_data[HCondKey('pad', None)]:
+            if a.z == b.z == c.z:
+                assert abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) / 2 <= area
+
+
+@pytest.mark.parametrize('scale', [1073741820, 1073741830])
+@pytest.mark.parametrize('dielectric', [False, True])
+def test_oblique_wall_winding_across_signed_coordinate_limit(scale: int, dielectric: bool):
+    # The long wall crosses the origin. Its volume integral vanishes even
+    # with a reversed normal, so check the directed edges of the surface.
+    builder = FasterCapModelBuilder(dbu=0.0001, k_void=1.0, delaunay_b=0.0)
+    shape = kdb.Polygon([kdb.Point(-scale, -10000000), kdb.Point(scale, 10000000), kdb.Point(0, -110000000)])
+    generator = extruded_prism(builder, shape, kdb.Box(0, 20000000, 1000, 20100000), dielectric, 0, 1)
+    assert_closed_panels(generator)
+
+
+@pytest.mark.parametrize('offset', [(0, 0), (1600000001, 1600000000)])
+def test_serialized_oblique_subdivisions_match_after_translation(tmp_path: Path, offset: Tuple[int, int]):
+    # With unequal refinement, a horizontal rim vertex lies inside a wall
+    # segment. A fixed number of significant digits can displace the split.
+    x, y = offset
+    builder = FasterCapModelBuilder(dbu=0.001, k_void=1.0, delaunay_b=0.5, delaunay_amax=0.1)
+    shape = kdb.Polygon([kdb.Point(x, y), kdb.Point(x + 4003, y + 3000), kdb.Point(x + 4003, y)])
+    reference = kdb.Box(x + 5000, y, x + 6000, y + 3000)
+    generator = extruded_prism(builder, shape, reference, False, 0, 3)
+    _, horizontal, vertical = panel_boundaries(prism_deck(generator, tmp_path))
+    for z in (0, 3):
+        rims = [[(a, b) for a, b in edges if a[2] == b[2] == z and a[0] != b[0] and a[1] != b[1]]
+                for edges in (horizontal, vertical)]
+        assert all(len(rim) > 1 for rim in rims)
+        # Interpolation after subtracting large offsets incurs a few ulps.
+        tolerance = 4 * math.ulp((x + 4003) * builder.dbu)
+        for rim, other in (rims, rims[::-1]):
+            for px, py, _ in {p for edge in rim for p in edge}:
+                assert any(min(a[1], b[1]) <= py <= max(a[1], b[1]) and
+                           abs(px - (a[0] + (b[0] - a[0]) * (py - a[1]) / (b[1] - a[1]))) <= tolerance
+                           for a, b in other)

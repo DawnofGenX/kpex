@@ -263,8 +263,16 @@ class Point:
     def __sub__(self, other: Point) -> Point:
         return Point(self.x - other.x, self.y - other.y, self.z - other.z)
 
+    @staticmethod
+    def _coordinate(value: float) -> str:
+        # Keep simple grid decimals when the only difference is the last
+        # bit of the DBU conversion. A translated subdivision can need
+        # more digits to remain on the segment shared by adjacent panels.
+        compact = '%.12g' % value
+        return compact if abs(float(compact) - value) <= math.ulp(value) else str(value)
+
     def to_fastcap(self) -> str:
-        return '%.12g %.12g %.12g' % (self.x, self.y, self.z)
+        return ' '.join(map(self._coordinate, (self.x, self.y, self.z)))
 
 
 @dataclass(frozen=True)
@@ -596,13 +604,37 @@ class FasterCapModelGenerator:
             data.append(triangle)
             debug(f"  {triangle}")
 
+    def _attainable_delaunay_b(self, polygon: kdb.Polygon) -> float:
+        # A constrained mesh cannot widen an input corner. Asking for a
+        # larger minimum angle can make refinement split it indefinitely.
+        # KLayout winds the hull clockwise and holes counterclockwise, so a
+        # positive cross product of the rays marks a convex interior angle.
+        bound = self.delaunay_b
+        if not bound:
+            return bound
+        for ring in range(-1, polygon.holes()):
+            points = list(polygon.each_point_hull() if ring < 0 else polygon.each_point_hole(ring))
+            for i, p in enumerate(points):
+                previous, following = points[i - 1], points[(i + 1) % len(points)]
+                ux, uy = previous.x - p.x, previous.y - p.y
+                vx, vy = following.x - p.x, following.y - p.y
+                cross = ux * vy - uy * vx
+                if cross > 0 and ux * vx + uy * vy > 0:
+                    # b = 2 sin(min_angle). Round toward the feasible side.
+                    limit = 2 * cross / (math.hypot(ux, uy) * math.hypot(vx, vy))
+                    bound = min(bound, math.nextafter(limit, 0.0))
+        return bound
+
     def _horizontal_triangles(self, layer: kdb.Region) -> Iterator[Triangle]:
         # Region.delaunay rounds newly inserted midpoints to the nearest
         # database unit, moving them off sloping edges. DPolygon preserves
         # these subdivisions on the original line, including hole rims.
         for polygon in layer.each_merged():
-            surface = kdb.Region(polygon) if polygon.is_rectilinear() else polygon.to_dtype(1.0)
-            for t in surface.delaunay(self.delaunay_amax / self.dbu ** 2, self.delaunay_b):
+            if polygon.is_rectilinear():
+                surface, bound = kdb.Region(polygon), self.delaunay_b
+            else:
+                surface, bound = polygon.to_dtype(1.0), self._attainable_delaunay_b(polygon)
+            for t in surface.delaunay(self.delaunay_amax / self.dbu ** 2, bound):
                 yield Triangle(*(Point(p.x * self.dbu, p.y * self.dbu, self.z) for p in t.each_point_hull()))
 
     def generate_hdiel(self,
@@ -622,9 +654,12 @@ class FasterCapModelGenerator:
                            edge: kdb.Edge) -> Tuple[VKey, kdb.Box]:
         debug(f"Generating vertical {kk.topic} surface {kk}  with edge {edge}")
 
-        el = math.sqrt(edge.sq_length())
-        de = kdb.DVector(edge.d().x / el, edge.d().y / el)
-        ne = kdb.DVector(edge.d().y / el, -edge.d().x / el)
+        # The difference of two valid grid coordinates can overflow
+        # Edge.d() and reverse the panel normal. Subtract as Python ints.
+        dx, dy = edge.p2.x - edge.p1.x, edge.p2.y - edge.p1.y
+        length = math.hypot(dx, dy)
+        de = kdb.DVector(dx / length, dy / length)
+        ne = kdb.DVector(de.y, -de.x)
         p0 = ne * ne.sprod(kdb.DPoint(edge.p1) - kdb.DPoint()) + kdb.DPoint()
         key = VKey(kk, p0, de)
 
