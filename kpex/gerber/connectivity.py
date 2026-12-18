@@ -124,11 +124,14 @@ def _wall_geometry(plated: kdb.Region, nonplated: kdb.Region, board: BoardArtwor
                (box.left - grid, box.bottom - grid, box.right + grid, box.top + grid)):
         raise GerberError('Plated wall extends outside the supported artwork grid')
     outer = plated.sized(int(grid))
-    if not (outer - board.profile).is_empty():
+    # A cutout already in the profile can lie inside the routed opening.
+    # Only the surviving wall needs support from the laminate.
+    walls = (outer - plated).merged()
+    if not (walls - board.profile).is_empty():
         raise GerberError('Plated wall falls outside the board profile')
     if not outer.interacting(nonplated).is_empty():
         raise GerberError('Plated bore/wall touches a nonplated bore')
-    return (outer - plated).merged()
+    return walls
 
 
 def _ipc_names(path: Path, board: BoardArtwork, graph: _Components, plated: kdb.Region,

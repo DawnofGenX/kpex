@@ -29,6 +29,7 @@ The kpex command line tool, run more than once in a process (e.g. by tests or by
 from __future__ import annotations
 
 import contextlib
+import gzip
 import json
 import logging
 import os
@@ -483,6 +484,36 @@ def test_pex25d_outputs_are_named_as_their_kind(tmp_path):
             "name a file with one of: .pex25d, .pex25d.pb, .pex25d.textpb") in output
     assert ("--out-scene x.scene.pex25d.pb is named as a PEX25D file (.pex25d.pb), which pex25d would read it as; "
             "name a scene with one of: .pex25d.scene.pb, .pex25d.scene.textpb") in output
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "PEX25D", "LVS")
+@pytest.mark.parametrize('option', ['--out-file', '--out-scene'])
+def test_pex25d_rechecks_links_created_during_lvs(tmp_path: Path, option: str):
+    # Both destinations were free at validation. A link at the second must also
+    # prevent the first artifact from being written before the error.
+    saved = tmp_path / 'earlier.pb'
+    saved.write_bytes(b'earlier result')
+    file = tmp_path / 'file.pex25d.pb'
+    scene = tmp_path / 'scene.pex25d.scene.pb'
+    linked, other = (file, scene) if option == '--out-file' else (scene, file)
+    database = lvsdb_fixture_path('sky130A', NFET_GDS_PATH)
+
+    def simulate_lvs(*, lvsdb_path: str, **kwargs: Any):
+        linked.hardlink_to(saved)
+        shutil.copyfile(database, lvsdb_path)
+
+    with mock.patch.dict(os.environ, KPEX_KLAYOUT_EXE=sys.executable), \
+            mock.patch('kpex.kpex_cli.check_tool_versions', return_value=True), \
+            mock.patch('kpex.kpex_cli.LVSRunner.run_klayout_lvs', side_effect=simulate_lvs) as lvs:
+        code, output = run_cli(KpexCLI().main, ['kpex', 'pex25d', '--pdk', 'sky130A', '--layout', NFET_GDS_PATH,
+                                                '--cache-lvs', 'n', '--out-dir', str(tmp_path),
+                                                '--out-file', str(file), '--out-scene', str(scene)])
+    lvs.assert_called_once()
+    assert linked.samefile(saved) and saved.read_bytes() == b'earlier result'
+    assert not other.exists()
+    assert code == ExitCode.DIAGNOSTIC_ERRORS, output
+    assert f'{option} {linked}' in ' '.join(output.split())
 
 
 @allure.parent_suite("Unit Tests")
@@ -1169,7 +1200,9 @@ def run_to_engine_validation(out_dir: Path, engine: str, *options: str) -> Tuple
     if engine == '--magic':
         magicrc = out_dir / 'magicrc'
         magicrc.touch()
-        args += ['--layout', NFET_GDS_PATH, '--magicrc', str(magicrc), '--magic-mode', 'CC']
+        args += ['--layout', NFET_GDS_PATH, '--magicrc', str(magicrc)]
+        if '--magic-mode' not in options:
+            args += ['--magic-mode', 'CC']
     else:
         args += ['--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH)]
     with mock.patch.dict(os.environ, {'KPEX_MAGIC_EXE': sys.executable, 'KPEX_FASTCAP_EXE': sys.executable,
@@ -1377,19 +1410,200 @@ def test_unresolvable_panel_link_keeps_both_results_unwritten(tmp_path: Path):
 
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File")
-@pytest.mark.parametrize('name, loop', [('1_outside=(void)_inside=oxide.geo', False),
-                                        ('diel_oxide.stl', False), ('diel_oxide.stl', True)])
-def test_solver_output_linked_during_export_cannot_truncate_metadata(tmp_path: Path, name: str, loop: bool):
+@pytest.mark.parametrize('engine, relative', [
+    ('--fastercap', 'nfet_li1_FasterCap_Result_Matrix_Raw.csv'),
+    ('--fastercap', 'nfet_li1_FasterCap_Result_Matrix_Avg.csv'),
+    ('--fastercap', 'nfet_li1_FasterCap_Expanded_Netlist.csv'),
+    ('--fastcap', 'nfet_li1_FastCap2_Result_Matrix_Raw.csv'),
+    ('--fastcap', 'nfet_li1_FastCap2_Result_Matrix_Avg.csv'),
+    ('--fastcap', 'nfet_li1_FastCap2_Output.txt'),
+    ('--magic', 'magic_CC/nfet_li1_MAGIC_CC_Script.tcl'),
+    ('--magic', 'magic_CC/nfet_li1_MAGIC_CC_Output.txt'),
+    ('--magic', 'magic_CC/nfet_li1.pex.spice'),
+    ('--magic', 'magic_CC/nfet_li1.ext'),
+    ('--magic', 'magic_R/nfet_li1.res.ext'),
+    ('--magic', 'magic_RC/nfet_li1.res.ext'),
+    ('--magic', 'magic_CC/nfet_li1_MAGIC_report.rdb.gz'),
+    ('--magic', 'copy.spice'),
+])
+def test_engine_output_link_cannot_destroy_an_earlier_result(tmp_path: Path, engine: str, relative: str):
+    # An unrelated saved result isn't among the inputs or metadata of this run.
+    saved = tmp_path / 'earlier.pb'
+    saved.write_bytes(b'earlier result')
+    path = tmp_path / 'nfet_li1__nfet_li1' / relative
+    path.parent.mkdir(parents=True)
+    path.hardlink_to(saved)
+    options = ['--magic-analyze', 'y'] if engine == '--magic' else []
+    if relative == 'copy.spice':
+        options += ['--out-netlist', str(path)]
+    elif relative.endswith('.res.ext'):
+        options += ['--magic-mode', relative.split('/')[0].removeprefix('magic_')]
+    code, output = run_to_engine_validation(tmp_path, engine, *options)
+    assert code == 1, output
+    assert f'Unsafe output file {path}' in ' '.join(output.split())
+    if relative == 'copy.spice':
+        assert '--out-netlist' in output
+    assert path.samefile(saved) and saved.read_bytes() == b'earlier result'
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('engine', ['--fastercap', '--fastcap'])
+def test_solver_netlist_must_not_follow_a_symlink(tmp_path: Path, engine: str):
+    # KLayout replaces hard links safely but can follow a symbolic link to its target.
+    saved = tmp_path / 'earlier.pb'
+    saved.write_bytes(b'earlier result')
+    path = tmp_path / 'copy.spice'
+    path.symlink_to(saved)
+    code, output = run_to_engine_validation(tmp_path, engine, '--out-netlist', str(path))
+    assert code == 1, output
+    assert str(path) in ' '.join(output.split())
+    assert path.is_symlink() and saved.read_bytes() == b'earlier result'
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File", "MAGIC")
+@pytest.mark.parametrize('linked', ['nfet_li1_MAGIC_CC_Script.tcl', 'copy.spice', 'subcell.ext'])
+def test_magic_rechecks_links_before_writing(tmp_path: Path, linked: str):
+    saved = tmp_path / 'earlier.pb'
+    saved.write_bytes(b'earlier result\xff')
+    directory = tmp_path / 'nfet_li1__nfet_li1' / 'magic_CC'
+    directory.mkdir(parents=True)
+    copy = tmp_path / 'copy.spice'
+
+    def after_validation(**kwargs: Any) -> bool:
+        # The script writes the flattened top cell only. An unrelated .ext file is harmless.
+        if linked != 'copy.spice':
+            (directory / linked).hardlink_to(saved)
+        return True
+
+    def simulate_magic(**kwargs: str):
+        assert not linked.endswith('.tcl'), 'the script already overwrote the saved result'
+        (directory / 'nfet_li1.ext').write_text('timestamp 1\n', encoding='utf-8')
+        (directory / 'nfet_li1.pex.spice').write_text('.subckt nfet_li1 D S\n.ends\n', encoding='utf-8')
+        if linked == 'copy.spice':
+            copy.hardlink_to(saved)
+
+    magicrc = tmp_path / 'magicrc'
+    magicrc.touch()
+    with mock.patch.dict(os.environ, KPEX_MAGIC_EXE=sys.executable), \
+            mock.patch('kpex.kpex_cli.check_tool_versions', side_effect=after_validation), \
+            mock.patch('kpex.kpex_cli.run_magic', side_effect=simulate_magic):
+        code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--magic',
+                                                '--layout', NFET_GDS_PATH, '--magicrc', str(magicrc),
+                                                '--magic-mode', 'CC', '--out-dir', str(tmp_path),
+                                                '--out-netlist', str(copy)])
+    assert saved.read_bytes() == b'earlier result\xff'
+    if linked == 'subcell.ext':
+        assert code == 0 and copy.is_file(), output
+    else:
+        assert code == 1 and linked in output, output
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File", "FastCap2")
+@pytest.mark.parametrize('phase', ['log', 'matrix'])
+def test_fastcap_rechecks_outputs_before_and_after_launch(tmp_path: Path, phase: str):
+    from argparse import Namespace
+    from kpex.common.artifacts import ArtifactError
+
+    args = Namespace(output_dir_path=str(tmp_path), effective_cell_name='cell', fastcap_exe_path=sys.executable)
+    saved = tmp_path / 'earlier.pb'
+    saved.write_bytes(b'earlier result')
+    log = tmp_path / 'cell_FastCap2_Output.txt'
+    matrix = tmp_path / 'cell_FastCap2_Result_Matrix_Raw.csv'
+    if phase == 'log':
+        log.hardlink_to(saved)
+
+    def simulate_fastcap(**kwargs: str):
+        assert phase == 'matrix', 'FastCap2 would overwrite its linked log'
+        matrix.hardlink_to(saved)
+
+    with mock.patch('kpex.kpex_cli.run_fastcap', side_effect=simulate_fastcap) as launch, \
+            pytest.raises(ArtifactError) as failure:
+        KpexCLI().run_fastcap_extraction(args, mock.Mock(), 'unused.lst', None)
+    assert launch.called == (phase == 'matrix')
+    assert str(log if phase == 'log' else matrix) in str(failure.value)
+    assert saved.read_bytes() == b'earlier result'
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File", "FasterCap")
+def test_fastercap_rechecks_matrix_link_created_during_solve(tmp_path: Path):
+    from packaging.version import Version
+    from kpex.common.artifacts import ArtifactError
+    from kpex.tool_version_constraints import Tool
+    from tests.common.saved_fastercap_result import (
+        CELL_NAME, fastercap_console, fastercap_extraction_args, fastercap_process, write_fastercap_deck,
+    )
+
+    saved = tmp_path / 'earlier.pb'
+    saved.write_bytes(b'earlier result')
+    matrix = tmp_path / f'{CELL_NAME}_FasterCap_Result_Matrix_Raw.csv'
+    files = write_fastercap_deck(tmp_path / 'deck')
+    console = fastercap_console(['g1_A', 'g2_B'], [[3e-9, -1e-9], [-1e-9, 2e-9]])
+    with mock.patch.object(Tool, 'detect_version', return_value=Version('6.2.1')), \
+            fastercap_process(console, None) as launch:
+        process = launch.side_effect
+
+        def link_matrix(*args: Any, **kwargs: Any) -> mock.Mock:
+            matrix.hardlink_to(saved)
+            return process(*args, **kwargs)
+
+        launch.side_effect = link_matrix
+        with pytest.raises(ArtifactError) as failure:
+            KpexCLI().run_fastercap_extraction(fastercap_extraction_args(tmp_path), mock.Mock(),
+                                               files.deck(['A', 'B']), str(files.scene), None, mock.Mock())
+    assert str(matrix) in str(failure.value)
+    assert matrix.samefile(saved) and saved.read_bytes() == b'earlier result'
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File", "PEX25D")
+@pytest.mark.parametrize('name', ['nfet_li1_lvs.log', 'nfet_li1_dummy_schematic.spice', 'nfet_li1.lvsdb.gz',
+                                  'file.pex25d.pb', 'scene.pex25d.scene.pb'])
+def test_pex25d_preserves_earlier_results_behind_output_links(tmp_path: Path, name: str):
+    saved = tmp_path / 'earlier.pb'
+    saved.write_bytes(b'earlier result')
+    run = tmp_path / 'nfet_li1__nfet_li1'
+    run.mkdir()
+    path = run / name
+    path.hardlink_to(saved)
+    options = ['--out-file', str(run / 'file.pex25d.pb'), '--out-scene', str(run / 'scene.pex25d.scene.pb')]
+    if name.endswith('.pb'):
+        options += ['--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH)]
+    else:
+        options += ['--layout', NFET_GDS_PATH, '--cache-lvs', 'n']
+    with mock.patch.dict(os.environ, KPEX_KLAYOUT_EXE=sys.executable), \
+            mock.patch('kpex.kpex_cli.check_tool_versions', return_value=True), \
+            mock.patch('kpex.kpex_cli.LVSRunner.run_klayout_lvs', side_effect=AssertionError('starts LVS')):
+        code, output = run_cli(KpexCLI().main, ['kpex', 'pex25d', '--pdk', 'sky130A',
+                                                '--out-dir', str(tmp_path), *options])
+    assert saved.read_bytes() == b'earlier result'
+    assert code == 1 and str(path) in ' '.join(output.split()), output
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('name, target', [('1_outside=(void)_inside=oxide.geo', 'metadata'),
+                                          ('diel_oxide.stl', 'metadata'), ('diel_oxide.stl', 'loop'),
+                                          ('1_outside=(void)_inside=oxide.geo', 'earlier')])
+def test_solver_output_linked_during_export_cannot_truncate_files(tmp_path: Path, name: str, target: str):
     from kpex.fastercap.fastercap_model_generator import FasterCapModelGenerator, HDielKey, Point, Triangle
 
     run = tmp_path / 'nfet_li1__nfet_li1'
     path = run / 'FasterCap_Input_Files' / f'FasterCap_Input_{name}'
     metadata = run / RESULT_FILE_NAME
+    saved = tmp_path / 'earlier.pb'
+    saved.write_bytes(b'earlier result')
 
     def build(*args: Any) -> FasterCapModelGenerator:
         # Enter the real writers with one triangle and a link that appeared after argument validation.
         path.parent.mkdir(exist_ok=True)
-        path.symlink_to(path.name if loop else metadata)
+        if target == 'earlier':
+            path.hardlink_to(saved)
+        else:
+            path.symlink_to(path.name if target == 'loop' else metadata)
         generator = FasterCapModelGenerator(0.001, 1.0, 0.1, 0.5, {'oxide': 4.0}, [])
         generator.diel_data[HDielKey(None, 'oxide')] = [Triangle(Point(0, 0, 0), Point(1, 0, 0), Point(0, 1, 0))]
         return generator
@@ -1402,7 +1616,9 @@ def test_solver_output_linked_during_export_cannot_truncate_metadata(tmp_path: P
                                                 '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
                                                 '--out-dir', str(tmp_path)])
     assert code == 1, output
-    problem = f'Cannot check solver output {path}' if loop else f'{path} would overwrite'
+    assert saved.read_bytes() == b'earlier result'
+    problem = {'loop': f'Cannot check solver output {path}', 'metadata': f'{path} would overwrite',
+               'earlier': f'Unsafe output file {path}'}[target]
     assert problem in ' '.join(output.split())
     assert run_result(run)['exit_code'] == 1
 
@@ -1804,6 +2020,105 @@ def test_lvsdb_input_checks_python_module_without_needing_executable(version: st
                 KpexCLI.validate_args(args)
     messages = [call.args[0] for call in error.call_args_list]
     assert any('KLayout Python module' in message and '0.30.14' in message for message in messages) == (not accepted)
+
+
+def magic_layout_input(path: Path, out: Path, *options: str) -> Tuple[int, str, Optional[Path]]:
+    magicrc = path.parent / 'magicrc'
+    magicrc.touch()
+    argv = ['kpex', 'extract', '--pdk', 'sky130A', '--magic', '--layout', str(path),
+            '--magicrc', str(magicrc), '--out-dir', str(out), *options]
+    with mock.patch.dict(os.environ, KPEX_MAGIC_EXE=sys.executable), \
+            mock.patch('kpex.kpex_cli.check_tool_versions', return_value=True), \
+            mock.patch('kpex.kpex_cli.run_magic') as launch, mock.patch('kpex.kpex_cli.parse_magic_pex_run'):
+        code, output = run_cli(KpexCLI().main, argv)
+    if not launch.called:
+        return code, output, None
+    launch.assert_called_once()
+    script = Path(launch.call_args.kwargs['script_path']).read_text(encoding='utf-8')
+    command, = (line for line in script.splitlines() if line.startswith('gds read '))
+    return code, output, Path(command.removeprefix('gds read '))
+
+
+@pytest.mark.parametrize('extension,mode', [
+    ('oas', 'auto'), ('oas.gz', 'auto'), ('oas', 'renamed'), ('oas', 'flatten'),
+    ('oas', 'explicit'), ('oas', 'multiple'), ('gds', 'multiple'),
+    ('gds', 'auto'), ('gds.gz', 'auto'),
+])
+def test_magic_checks_the_actual_input_format(tmp_path: Path, extension: str, mode: str):
+    # Labels in child cells must reach MAGIC in their original hierarchy. Pre-flattening
+    # changes the extracted devices and capacitances and must remain a separate request.
+    layout = kdb.Layout()
+    layout.read(NFET_IN_SUBCELL_GDS_PATH)
+    top = layout.top_cell().name
+    options = []
+    if mode == 'multiple':
+        layout.create_cell('OTHER')
+    if mode in ('explicit', 'multiple'):
+        options += ['--cell', top]
+    if mode == 'flatten':
+        options.append('--magic-pre-flatten')
+    path = tmp_path / f'input.{extension}'
+    layout.write(str(path))
+    if mode == 'renamed':
+        path = path.rename(tmp_path / 'renamed.gds')
+    original = path.read_bytes()
+    code, output, actual = magic_layout_input(path, tmp_path / 'out', *options)
+    assert code == 0 and actual is not None, output
+    assert path.read_bytes() == original
+    assert actual.samefile(path) == (extension.startswith('gds') and mode == 'auto')
+    with (gzip.open if actual.suffix == '.gz' else open)(actual, 'rb') as stream:
+        assert stream.read(4) == b'\x00\x06\x00\x02'
+    exported = kdb.Layout()
+    exported.read(str(actual))
+    assert exported.top_cell().name == top
+    if mode == 'flatten':
+        assert exported.top_cell().is_leaf()
+    else:
+        expected = kdb.Layout()
+        # Compare with the input as written. OASIS can normalize the source GDS2 representation.
+        expected.read(str(path))
+        assert kdb.LayoutDiff().compare(expected.cell(top), exported.top_cell(), 0)
+
+
+@pytest.mark.parametrize('options,problem', [
+    ([], 'Could not determine the default top cell'),
+    (['--cell', 'missing'], 'Could not find cell missing'),
+])
+def test_magic_conversion_requires_a_valid_top_cell(tmp_path: Path, options: List[str], problem: str):
+    layout = kdb.Layout()
+    layout.read(NFET_GDS_PATH)
+    layout.create_cell('OTHER')
+    source = tmp_path / 'input.oas'
+    layout.write(str(source))
+    code, output, actual = magic_layout_input(source, tmp_path / 'out', *options)
+    assert code == 1 and actual is None, output
+    assert problem in ' '.join(output.split())
+    assert 'Exporting cell' not in ' '.join(output.split())
+    assert not list(tmp_path.rglob('*_exported.gds.gz'))
+
+
+@pytest.mark.parametrize('collision', ['symlink', 'hardlink', '--out-result', '--out-netlist'])
+def test_magic_layout_export_protects_existing_files(tmp_path: Path, collision: str):
+    source = tmp_path / 'input.oas'
+    layout = kdb.Layout()
+    layout.read(NFET_GDS_PATH)
+    layout.write(str(source))
+    out = tmp_path / 'out'
+    exported = out / 'input__nfet_li1' / 'nfet_li1_exported.gds.gz'
+    exported.parent.mkdir(parents=True)
+    previous = tmp_path / 'saved.pb'
+    previous.write_bytes(b'earlier result')
+    options = []
+    if collision == 'symlink':
+        exported.symlink_to(previous)
+    elif collision == 'hardlink':
+        exported.hardlink_to(previous)
+    else:
+        options += [collision, str(exported)]
+    code, output, actual = magic_layout_input(source, out, *options)
+    assert previous.read_bytes() == b'earlier result'
+    assert code == 1 and actual is None and str(exported) in ' '.join(output.split()), output
+    assert exported.samefile(previous) if not options else not exported.exists()
 
 
 @allure.parent_suite("Unit Tests")
