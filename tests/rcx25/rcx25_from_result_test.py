@@ -713,9 +713,13 @@ def test_linked_files_safe_for_lvs_cache(tmp_path: Path, name: str, hit: bool):
     read_pex_result(run.result_path)
 
 
-@pytest.mark.parametrize('case', ['database-directory', 'fingerprint-directory', 'same-database',
-                                  'same-directory', 'fingerprint-pipe', 'linked-pipe'])
-def test_reject_unsafe_lvs_cache_entry(tmp_path: Path, case: str):
+@pytest.mark.parametrize('case,created_by', [
+    ('database-directory', None), ('fingerprint-directory', None), ('same-database', None),
+    ('same-directory', None), ('fingerprint-pipe', None), ('linked-pipe', None),
+    ('database-directory', 'metadata'), ('fingerprint-directory', 'metadata'), ('fingerprint-pipe', 'metadata'),
+    ('database-directory', 'cache'), ('fingerprint-directory', 'cache'),
+])
+def test_reject_unsafe_lvs_cache_entry(tmp_path: Path, case: str, created_by: Optional[str]):
     pipe = case.endswith('-pipe')
     if pipe and os.name != 'posix':
         pytest.skip('POSIX named pipe')
@@ -747,6 +751,14 @@ def test_reject_unsafe_lvs_cache_entry(tmp_path: Path, case: str):
         path.unlink()
         path.mkdir()
 
+    if created_by:
+        # Metadata or the cache writer can create 'new' after validation. On POSIX that
+        # makes an existing special file behind 'new/..' reachable for the first time.
+        new = tmp_path / 'new'
+        options += ('--cache-dir', str(new / '..' / cache.name))
+        if created_by == 'metadata':
+            options += ('--out-result', str(new / 'metadata.json'))
+
     def deadline(signum: int, frame: object):
         raise AssertionError('opening the fingerprint waited for a pipe writer')
 
@@ -761,8 +773,28 @@ def test_reject_unsafe_lvs_cache_entry(tmp_path: Path, case: str):
             signal.alarm(0)
             signal.signal(signal.SIGALRM, original_handler)
     assert retry.code == ExitCode.DIAGNOSTIC_ERRORS, retry.output
-    assert str(directory) in ' '.join(retry.output.split()), retry.output
+    diagnostic = ' '.join(retry.output.split())
+    assert 'Unsafe preparation file' in diagnostic or "also the run's database" in diagnostic, retry.output
+    if created_by:
+        assert not new.exists()
+    else:
+        assert str(directory) in diagnostic, retry.output
     assert seed.result_path.read_bytes() == previous
+
+
+@pytest.mark.parametrize('exists', [True, False])
+def test_cache_parent_with_regular_entries(tmp_path: Path, exists: bool):
+    # Missing parents before '..' are safe when creating them exposes ordinary cache files.
+    parent = tmp_path / 'parent'
+    if exists:
+        parent.mkdir()
+    cache = parent / '..' / 'cache'
+    options = ('--mode', 'CC', '--cache-lvs', 'y', '--cache-dir', str(cache))
+    first = extract_with_its_lvs(tmp_path / 'first', '--mode', 'CC', '--cache-lvs', 'y',
+                                 '--cache-dir', str(tmp_path / 'cache'))
+    assert first.code == 0 and 'Cache miss' in first.output, first.output
+    second = extract_with_its_lvs(tmp_path / 'second', *options, '--out-result', str(parent / 'metadata.json'))
+    assert second.code == 0 and 'Cache hit' in second.output, second.output
 
 
 def test_binary_lvs_fingerprint_is_a_cache_miss(tmp_path: Path):
