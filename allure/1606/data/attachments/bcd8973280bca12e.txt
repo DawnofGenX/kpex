@@ -1,0 +1,2 @@
+INFO     __kpex__:kpex_cli.py:3080 Cache miss: there is no cached LVSDB
+SUBPROCESS __kpex__:kpex_cli.py:3081 /var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/lvs_run_elrlro4i/.kpex_cache/ihp-sg13cmos5l/var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/lvs_run_elrlro4i/cell.gds/cell.lvsdb.gz

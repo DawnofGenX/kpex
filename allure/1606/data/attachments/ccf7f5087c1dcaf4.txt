@@ -1,0 +1,2 @@
+/tmp/lvs_cache__goysz3v/output/.kpex_cache/ihp-sg13g2/tmp/lvs_cache__goysz3v/rfn
+mos_w1u_l0u72.gds/rfnmos_w1u_l0u72.lvsdb.gz                                     
