@@ -140,40 +140,6 @@ def _via_ports(cuts: kdb.Region, scale: int) -> kdb.Region:
     return ports
 
 
-def _bent_wire(metal: kdb.Region, pins: List[kdb.Point]) -> bool:
-    """A right-angle bend has two straight, constant-width arms meeting at one corner."""
-    if len(pins) < 2 or metal.is_box():
-        return False
-    points = kdb.Shapes()
-    for pin in pins:
-        points.insert(kdb.Box(pin, pin))
-    for sheet in metal.each_merged():
-        if sheet.is_box():
-            continue
-        # The missing corner is one rectangle. This excludes branched
-        # conductors, coils and holes, even with pins on different arms.
-        bounds = sheet.bbox()
-        missing = kdb.Region(bounds) - kdb.Region(sheet.downcast())
-        if not missing.is_box():
-            continue
-        corner = missing.bbox()
-        if ((corner.left != bounds.left and corner.right != bounds.right)
-                or (corner.bottom != bounds.bottom and corner.top != bounds.top)):
-            continue
-        # A tap at the turn does not prove a path around it. Require a pin
-        # beyond the corner on each arm of this same conducting sheet.
-        horizontal = vertical = False
-        for shape in points.each_touching(bounds):
-            p = shape.box.p1
-            if not sheet.inside(p):
-                continue
-            horizontal |= p.x < corner.right if corner.left == bounds.left else p.x > corner.left
-            vertical |= p.y < corner.top if corner.bottom == bounds.bottom else p.y > corner.bottom
-            if horizontal and vertical:
-                return True
-    return False
-
-
 @dataclass(frozen=True)
 class _TerminalNode:
     node: klp.RNode
@@ -327,18 +293,26 @@ def extract_resistor_network(tech: pb_RExtractorTech,
         dbu /= scale
     vertex_ports, polygon_ports = dict(vertex_ports), dict(polygon_ports)
     terminals: Dict[Tuple[int, int], Tuple[int, kdb.DBox]] = {}
-
-    def tessellate(conductor: pb_RExtractorTech.Conductor):
+    automatic: List[str] = []
+    for conductor in net_tech.conductors:
+        if conductor.algorithm != pb_RExtractorTech.ALGORTTHM_UNSPECIFIED:
+            continue
+        conductor.algorithm = pb_RExtractorTech.ALGORITHM_SQUARE_COUNTING
         layer = conductor.layer.id
-        metal = net_regions[layer]
+        metal = net_regions.get(layer)
+        if metal is None or conductor.resistance == 0 or metal.non_rectilinear().is_empty():
+            continue
+        # Axial square counting halves the number of squares in a 45° strip.
         conductor.algorithm = pb_RExtractorTech.ALGORITHM_TESSELATION
+        name = conductor.layer.canonical_layer_name
+        automatic.append(f"{name} (ID {layer})" if name else f"ID {layer}")
         # A long strip's width approaches twice the area divided by the perimeter.
         # Resolve bends on that scale, without forcing a fine mesh on large plates.
         if not conductor.triangulation_max_area and any(not p.is_convex() for p in metal.each_merged()):
             width = 2 * metal.area() / metal.perimeter()
             conductor.triangulation_max_area = max(width ** 2 / 10, metal.area() / 4096) * dbu ** 2
         if not polygon_ports.get(layer):
-            return
+            continue
         # Square counting uses the center of the terminal box. Passing
         # the polygon to KLayout's tessellator would instead remove the
         # entire area, and can fail where rounded terminal edges cross.
@@ -355,19 +329,13 @@ def extract_resistor_network(tech: pb_RExtractorTech,
                 projected.append(position)
         vertex_ports[layer] = projected
 
-    for conductor in net_tech.conductors:
-        if conductor.algorithm != pb_RExtractorTech.ALGORTTHM_UNSPECIFIED:
-            continue
-        conductor.algorithm = pb_RExtractorTech.ALGORITHM_SQUARE_COUNTING
-        layer = conductor.layer.id
-        metal = net_regions.get(layer)
-        if metal is None or conductor.resistance == 0:
-            continue
-        # Axial square counting halves the number of squares in a 45° strip.
-        # It also cannot follow current around a bend between point pins.
-        if not metal.non_rectilinear().is_empty() or _bent_wire(metal, vertex_ports.get(layer, [])):
-            tessellate(conductor)
-
-    network = klp.RNetExtractor(dbu).extract(klayout_r_extractor_tech(net_tech), net_regions,
-                                             vertex_ports, polygon_ports)
+    native_tech = klayout_r_extractor_tech(net_tech)
+    try:
+        network = klp.RNetExtractor(dbu).extract(native_tech, net_regions, vertex_ports, polygon_ports)
+    except RuntimeError as exc:
+        if not automatic:
+            raise
+        # KLayout extracts all layers together. Report the choices without
+        # attributing the failure to a particular layer or changing the model.
+        raise RuntimeError(f"{exc}. Layers selected for automatic tessellation: {', '.join(automatic)}") from exc
     return _TerminalNetwork(network, terminals) if terminals else network
