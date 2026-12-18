@@ -243,7 +243,7 @@ jobs:
       timeout-minutes: 5
       run: |
         sudo apt-get update
-        sudo apt-get install --yes libgl1 libglu1-mesa libgomp1 libxcursor1 libxft2 libxinerama1 libxrender1
+        sudo apt-get install --yes --no-upgrade libgl1 libglu1-mesa libgomp1 libxcursor1 libxft2 libxinerama1 libxrender1
 
     # --no-deps: test this checkout without installing a released core alongside it
     - name: "[🐍] Install plugins"
@@ -259,9 +259,15 @@ jobs:
       timeout-minutes: 5
       if: matrix.plugin == 'elmer'
       run: |
-        sudo add-apt-repository --yes ppa:elmer-csc-ubuntu/elmer-csc-ppa
-        sudo apt-get update
-        sudo apt-get install --yes elmerfem-csc
+        # The PPA has no fallback mirror. Retry acquisition in a fresh
+        # process so mirror failover still runs with Acquire::Retries=0.
+        fetch_packages() {
+          sudo apt-get "$@" || { sleep 3; sudo apt-get "$@"; }
+        }
+        sudo add-apt-repository --yes --no-update ppa:elmer-csc-ubuntu/elmer-csc-ppa
+        fetch_packages update
+        fetch_packages install --download-only --yes elmerfem-csc
+        sudo apt-get install --no-download --yes elmerfem-csc
 
     - name: "[🐍] Run plugin tests"
       run: >

@@ -22,7 +22,7 @@
 # --------------------------------------------------------------------------------
 #
 
-"""Fit line capacitance, retaining directional error and an independent 30 mm holdout."""
+"""Fit capacitance per unit length, retaining directional error and an independent 30 mm holdout."""
 
 import argparse
 from pathlib import Path
@@ -132,8 +132,8 @@ def print_diagnostics(matrices: Sequence[Matrix], grounded: bool):
         discrepancy = f'{error * 100:.3f}' if error is not None else 'n/a'
         fields = [str(length), discrepancy]
         if grounded:
-            load = charges[signal, signal]
-            fields.append(f'{100 * sum(charges[:, signal]) / load:+.3f}' if load else 'n/a')
+            total = charges[signal, signal]
+            fields.append(f'{100 * sum(charges[:, signal]) / total:+.3f}' if total else 'n/a')
         print(','.join(fields))
 
 
@@ -164,8 +164,7 @@ def summarize(args: argparse.Namespace, coupon: Coupon):
     for label, result in results:
         print_fit(label, result)
     print_diagnostics(fine, coupon.grounded_box)
-    load = results[0][1]
-    slope = load.distributed_coupling_f_per_um * 1e18
+    slope = results[0][1].distributed_coupling_f_per_um * 1e18
     print('\nHoldout target = 1% of the distributed contribution')
     if not slope:
         print('Zero signal slope. Relative slope and holdout checks are undefined.')

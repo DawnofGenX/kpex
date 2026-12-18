@@ -94,7 +94,8 @@ def test_asymmetric_charge_directions_survive_schur_and_cli(tmp_path: Path, caps
     assert main([str(scene_path), str(report), '--net', 'drive/A', '--input-list', 'archive-via.lst',
                  '--native-matrix', str(full)]) == 0
     display = capsys.readouterr().out
-    assert "Cii on 'drive/A' = 8.625 pF" in display
+    assert "Total capacitance Cii on 'drive/A' = 9 pF" in display
+    assert "Total capacitance Cii on 'drive/A' = 8.625 pF" in display
     assert '3.5' in display and '5.75' in display
     restored = Parse(full.read_text(encoding='utf-8'), MaxwellCapacitanceMatrix())
     assert restored.index_convention == restored.EXCITATION_ROWS
@@ -150,7 +151,8 @@ def test_two_mutually_coupled_floating_islands(tmp_path: Path):
     assert result.zero_floating_charge.couplings[0].driven_net_to_body_f == approx(2e-12)
 
 
-def test_masked_board_finite_load_and_neighbor_with_floating_copper(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+def test_masked_board_total_capacitance_and_neighbor_with_floating_copper(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     board = Path(__file__).resolve().parents[2] / 'examples' / 'pcb' / 'board'
     source = pex25d.import_file(str(board / 'artwork'), 'gerber', supporting_files={
         'settings': str(board / 'settings.pb.json')})
