@@ -243,7 +243,7 @@ jobs:
       timeout-minutes: 5
       run: |
         sudo apt-get update
-        sudo apt-get install --yes libgl1 libglu1-mesa libgomp1 libxcursor1 libxft2 libxinerama1 libxrender1
+        sudo apt-get install --yes --no-upgrade libgl1 libglu1-mesa libgomp1 libxcursor1 libxft2 libxinerama1 libxrender1
 
     # --no-deps: test this checkout without installing a released core alongside it
     - name: "[🐍] Install plugins"

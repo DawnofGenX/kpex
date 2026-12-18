@@ -180,6 +180,16 @@ def test_missing_mirror_list_fails_without_configuration(apt_dir: Path):
     assert not (apt_dir / "apt.conf.d/zzz-kpex-network").exists()
 
 
+def test_gmsh_install_keeps_installed_libraries():
+    workflow = (SCRIPT.parents[2] / "workflows/ci-cd.yml").read_text(encoding="utf-8")
+    install, = (line.split() for line in workflow.splitlines()
+                if "apt-get install" in line and "libglu1-mesa" in line)
+    # Dropping libgomp1 would break a fresh image. Request it without
+    # pulling in the GCC upgrade chain on runners where it is present.
+    assert "libgomp1" in install
+    assert "--no-upgrade" in install
+
+
 def test_downloads_are_bounded_and_update_errors_fail(apt_dir: Path):
     configure_apt(apt_dir)
     config = (apt_dir / "apt.conf.d/zzz-kpex-network").read_text(encoding="utf-8")
