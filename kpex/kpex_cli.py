@@ -266,6 +266,12 @@ class _FieldSolverOutputPaths(NamedTuple):
     expanded_netlist_csv: Optional[str]
     report: Optional[str]
 
+    def in_place_files(self) -> Iterator[Path]:
+        # KLayout replaces the SPICE netlists. The runner unlinks the numerical report.
+        for path in (self.log, self.raw_csv, self.average_csv, self.expanded_netlist_csv):
+            if path is not None:
+                yield Path(path)
+
     @classmethod
     def of(cls, args: argparse.Namespace, engine: ExtractionEngine) -> _FieldSolverOutputPaths:
         match engine:
@@ -1510,7 +1516,7 @@ class KpexCLI:
                 problems.extend(output_alias_problems(pex_input, inputs + protected + directories))
                 problems.extend(output_alias_problems(KpexCLI.required_directories(pex_input),
                                                       inputs + protected + outputs))
-            if args.run_2_5D and args.saved_result is None:
+            if args.command == 'extract' and args.saved_result is None:
                 problems.extend(KpexCLI.unsafe_preparation_files(KpexCLI.gds_preparation_files(args)))
                 if needs_lvs:
                     database = Path(KpexCLI.run_lvs_database_path(args))
@@ -1520,6 +1526,14 @@ class KpexCLI:
                     if previous_database is not None:
                         problems.append(f"Preparing here could replace the LVS database {previous_database} of an "
                                         "earlier result, choose a different --out-dir")
+            if args.run_magic:
+                problems.extend(KpexCLI.unsafe_preparation_files(KpexCLI.magic_outputs(args)))
+            if args.run_fastercap:
+                solver_paths = _FieldSolverOutputPaths.of(args, ExtractionEngine.FASTERCAP)
+                problems.extend(KpexCLI.unsafe_solver_outputs(solver_paths, args.output_netlist_path))
+            if args.run_fastcap:
+                solver_paths = _FieldSolverOutputPaths.of(args, ExtractionEngine.FASTCAP2)
+                problems.extend(KpexCLI.unsafe_solver_outputs(solver_paths, args.output_netlist_path))
             if args.run_2_5D and not args.prepare_only:
                 problems.extend(KpexCLI.unsafe_2_5d_outputs(args))
             if replay_path is not None:
@@ -1632,6 +1646,7 @@ class KpexCLI:
                         raise FasterCapError(f'{path} would overwrite {reserved}')
             except (OSError, RuntimeError) as exc:
                 raise FasterCapError(f'Cannot check solver output {path}: {exc}') from exc
+            self.require_unlinked_outputs([path])
 
         rule('FasterCap Input File Generation')
         try:
@@ -1707,6 +1722,8 @@ class KpexCLI:
         self.run_result.add_file(FileKind.PEX_RESULT, result_path, engine=ExtractionEngine.FASTERCAP)
         native_matrix = result.top_cell_extraction_result.c_result.field_solver_result.native_matrix
 
+        # The solver can run for hours after argument validation.
+        self.require_safe_outputs(self.unsafe_solver_outputs(paths, getattr(args, 'output_netlist_path', None)))
         # NOTE: the CSV files have the native labels, in the native order
         native_labels = list(native_matrix.native_labels)
         CapacitanceMatrix(conductor_names=native_labels,
@@ -1777,6 +1794,10 @@ class KpexCLI:
         magic_run_dir = os.path.dirname(paths.script)
         output_netlist_path = paths.netlist
         os.makedirs(magic_run_dir, exist_ok=True)
+        self.require_unlinked_outputs(self.magic_outputs(args))
+        # extract all writes a file per cell, including cells not named on the command line.
+        self.require_unlinked_outputs(path for path in Path(magic_run_dir).iterdir()
+                                      if path.name.rstrip('. ').casefold().endswith('.ext'))
 
         layout = kdb.Layout()
         layout.read(args.effective_gds_path)
@@ -1815,6 +1836,7 @@ class KpexCLI:
                   log_path=paths.log)
         self.run_result.add_file(FileKind.LOG, paths.log, engine=ExtractionEngine.MAGIC)
 
+        self.require_unlinked_outputs(self.magic_outputs(args))
         magic_pex_run = parse_magic_pex_run(Path(magic_run_dir))
 
         if paths.report is not None:
@@ -1856,11 +1878,13 @@ class KpexCLI:
         log_path, raw_csv_path, avg_csv_path = paths.log, paths.raw_csv, paths.average_csv
         expanded_netlist_path, reduced_netlist_path = paths.expanded_netlist, paths.reduced_netlist
 
+        self.require_unlinked_outputs([Path(paths.log)])
         run_fastcap(exe_path=args.fastcap_exe_path,
                     lst_file_path=lst_file,
                     log_path=log_path)
         self.run_result.add_file(FileKind.LOG, log_path, engine=ExtractionEngine.FASTCAP2)
 
+        self.require_safe_outputs(self.unsafe_solver_outputs(paths, getattr(args, 'output_netlist_path', None)))
         cap_matrix = fastcap_parse_capacitance_matrix(log_path)
         cap_matrix.write_csv(raw_csv_path)
 
@@ -2339,6 +2363,30 @@ class KpexCLI:
                     expected = 'a regular file' if allow_hardlinks else 'an unlinked regular file'
                     yield f"Unsafe preparation file {path}, expected {expected}"
 
+    @staticmethod
+    def require_safe_outputs(problems: Iterator[str]):
+        problem = next(problems, None)
+        if problem:
+            raise ArtifactError(problem)
+
+    @classmethod
+    def require_unlinked_outputs(cls, paths: Iterable[Path]):
+        cls.require_safe_outputs(cls.unsafe_preparation_files(paths))
+
+    @classmethod
+    def unsafe_solver_outputs(cls, paths: _FieldSolverOutputPaths, requested: Optional[str]) -> Iterator[str]:
+        yield from cls.unsafe_preparation_files(paths.in_place_files())
+        # KLayout replaces regular netlists but may follow a symbolic link before replacement.
+        netlists = (paths.expanded_netlist, paths.reduced_netlist, requested)
+        yield from cls.unsafe_preparation_files((Path(path) for path in netlists if path is not None),
+                                                 allow_hardlinks=True)
+
+    @staticmethod
+    def magic_outputs(args: argparse.Namespace) -> Iterator[Path]:
+        for path in (*_MagicOutputPaths.of(args), args.output_netlist_path):
+            if path is not None:
+                yield Path(path)
+
     @classmethod
     def lvs_output_files(cls, args: argparse.Namespace) -> Iterator[Path]:
         """LVS outputs apart from the run's database, which a saved result refers to."""
@@ -2812,9 +2860,7 @@ class KpexCLI:
 
         # Log rotation and newly created input directories can expose links that were absent
         # during argument validation. Check all destinations together before the first netlist.
-        problem = next(self.unsafe_2_5d_outputs(args), None)
-        if problem:
-            raise ArtifactError(problem)
+        self.require_safe_outputs(self.unsafe_2_5d_outputs(args))
         if netlist_csv_path is not None:
             # TODO: merge this with kpex/klayout/netlist_csv.py
 
@@ -3103,11 +3149,8 @@ class KpexCLI:
                         lvs_needed = False
 
                 if lvs_needed:
-                    if getattr(args, 'run_2_5D', False):
-                        outputs = [Path(lvs_log_path), Path(lvs_netlist_path)]
-                        problem = next(self.unsafe_preparation_files(outputs), None)
-                        if problem:
-                            raise ArtifactError(problem)
+                    if getattr(args, 'command', None) == 'extract':
+                        self.require_unlinked_outputs([Path(lvs_log_path), Path(lvs_netlist_path)])
                     lvs_runner = LVSRunner()
                     try:
                         lvs_runner.run_klayout_lvs(exe_path=args.klayout_exe_path,
@@ -3484,9 +3527,7 @@ class KpexCLI:
                         layers: List[KLayoutExtractedLayerInfo],
                         layout_dump_path: str):
             # Only the compressed dumps actually requested by this layout use the gzip writer.
-            problem = next(self.unsafe_preparation_files([Path(layout_dump_path)]), None)
-            if problem:
-                raise ArtifactError(problem)
+            self.require_unlinked_outputs([Path(layout_dump_path)])
             layout = kdb.Layout()
             layout.dbu = lvsdb.internal_layout().dbu
 

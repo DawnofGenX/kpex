@@ -1191,19 +1191,103 @@ def test_unresolvable_panel_link_keeps_both_results_unwritten(tmp_path: Path):
 
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File")
-@pytest.mark.parametrize('name, loop', [('1_outside=(void)_inside=oxide.geo', False),
-                                        ('diel_oxide.stl', False), ('diel_oxide.stl', True)])
-def test_solver_output_linked_during_export_cannot_truncate_metadata(tmp_path: Path, name: str, loop: bool):
+@pytest.mark.parametrize('engine, relative', [
+    ('--fastercap', 'nfet_li1_FasterCap_Result_Matrix_Raw.csv'),
+    ('--fastercap', 'nfet_li1_FasterCap_Result_Matrix_Avg.csv'),
+    ('--fastercap', 'nfet_li1_FasterCap_Expanded_Netlist.csv'),
+    ('--fastcap', 'nfet_li1_FastCap2_Result_Matrix_Raw.csv'),
+    ('--fastcap', 'nfet_li1_FastCap2_Result_Matrix_Avg.csv'),
+    ('--fastcap', 'nfet_li1_FastCap2_Output.txt'),
+    ('--magic', 'magic_CC/nfet_li1_MAGIC_CC_Script.tcl'),
+    ('--magic', 'magic_CC/nfet_li1_MAGIC_CC_Output.txt'),
+    ('--magic', 'magic_CC/nfet_li1.pex.spice'),
+    ('--magic', 'magic_CC/nfet_li1_MAGIC_report.rdb.gz'),
+    ('--magic', 'copy.spice'),
+])
+def test_engine_output_link_cannot_destroy_an_earlier_result(tmp_path: Path, engine: str, relative: str):
+    # An unrelated saved result isn't among the inputs or metadata of this run.
+    saved = tmp_path / 'earlier.pb'
+    saved.write_bytes(b'earlier result')
+    path = tmp_path / 'nfet_li1__nfet_li1' / relative
+    path.parent.mkdir(parents=True)
+    path.hardlink_to(saved)
+    options = ['--magic-analyze', 'y'] if engine == '--magic' else []
+    if relative == 'copy.spice':
+        options += ['--out-netlist', str(path)]
+    code, output = run_to_engine_validation(tmp_path, engine, *options)
+    assert code == 1, output
+    assert str(path) in ' '.join(output.split())
+    assert path.samefile(saved) and saved.read_bytes() == b'earlier result'
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('engine', ['--fastercap', '--fastcap'])
+def test_solver_netlist_must_not_follow_a_symlink(tmp_path: Path, engine: str):
+    # KLayout replaces hard links safely but can follow a symbolic link to its target.
+    saved = tmp_path / 'earlier.pb'
+    saved.write_bytes(b'earlier result')
+    path = tmp_path / 'copy.spice'
+    path.symlink_to(saved)
+    code, output = run_to_engine_validation(tmp_path, engine, '--out-netlist', str(path))
+    assert code == 1, output
+    assert str(path) in ' '.join(output.split())
+    assert path.is_symlink() and saved.read_bytes() == b'earlier result'
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File", "MAGIC")
+@pytest.mark.parametrize('linked', ['subcell.ext', 'copy.spice'])
+def test_magic_rechecks_links_before_writing(tmp_path: Path, linked: str):
+    saved = tmp_path / 'earlier.pb'
+    saved.write_bytes(b'earlier result')
+    directory = tmp_path / 'nfet_li1__nfet_li1' / 'magic_CC'
+    directory.mkdir(parents=True)
+    copy = tmp_path / 'copy.spice'
+    if linked == 'subcell.ext':
+        (directory / linked).hardlink_to(saved)
+
+    def simulate_magic(**kwargs: str):
+        # The link at the requested destination appears while MAGIC is running.
+        assert linked == 'copy.spice', 'MAGIC would overwrite the linked extraction file'
+        (directory / 'nfet_li1.pex.spice').write_text('.subckt nfet_li1 D S\n.ends\n', encoding='utf-8')
+        copy.hardlink_to(saved)
+
+    magicrc = tmp_path / 'magicrc'
+    magicrc.touch()
+    with mock.patch.dict(os.environ, KPEX_MAGIC_EXE=sys.executable), \
+            mock.patch('kpex.kpex_cli.check_tool_versions', return_value=True), \
+            mock.patch('kpex.kpex_cli.run_magic', side_effect=simulate_magic), \
+            mock.patch('kpex.kpex_cli.parse_magic_pex_run'):
+        code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--magic',
+                                                '--gds', NFET_GDS_PATH, '--magicrc', str(magicrc),
+                                                '--magic-mode', 'CC', '--out-dir', str(tmp_path),
+                                                '--out-netlist', str(copy)])
+    assert saved.read_bytes() == b'earlier result'
+    assert code == 1 and linked in output, output
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('name, target', [('1_outside=(void)_inside=oxide.geo', 'metadata'),
+                                          ('diel_oxide.stl', 'metadata'), ('diel_oxide.stl', 'loop'),
+                                          ('1_outside=(void)_inside=oxide.geo', 'earlier')])
+def test_solver_output_linked_during_export_cannot_truncate_files(tmp_path: Path, name: str, target: str):
     from kpex.fastercap.fastercap_model_generator import FasterCapModelGenerator, HDielKey, Point, Triangle
 
     run = tmp_path / 'nfet_li1__nfet_li1'
     path = run / 'FasterCap_Input_Files' / f'FasterCap_Input_{name}'
     metadata = run / RESULT_FILE_NAME
+    saved = tmp_path / 'earlier.pb'
+    saved.write_bytes(b'earlier result')
 
     def build(*args: Any) -> FasterCapModelGenerator:
         # Enter the real writers with one triangle and a link that appeared after argument validation.
         path.parent.mkdir(exist_ok=True)
-        path.symlink_to(path.name if loop else metadata)
+        if target == 'earlier':
+            path.hardlink_to(saved)
+        else:
+            path.symlink_to(path.name if target == 'loop' else metadata)
         generator = FasterCapModelGenerator(0.001, 1.0, 0.1, 0.5, {'oxide': 4.0}, [])
         generator.diel_data[HDielKey(None, 'oxide')] = [Triangle(Point(0, 0, 0), Point(1, 0, 0), Point(0, 1, 0))]
         return generator
@@ -1216,7 +1300,9 @@ def test_solver_output_linked_during_export_cannot_truncate_metadata(tmp_path: P
                                                 '--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH),
                                                 '--out-dir', str(tmp_path)])
     assert code == 1, output
-    problem = f'Cannot check solver output {path}' if loop else f'{path} would overwrite'
+    assert saved.read_bytes() == b'earlier result'
+    problem = {'loop': f'Cannot check solver output {path}', 'metadata': f'{path} would overwrite',
+               'earlier': f'Unsafe preparation file {path}'}[target]
     assert problem in ' '.join(output.split())
     assert run_result(run)['exit_code'] == 1
 
