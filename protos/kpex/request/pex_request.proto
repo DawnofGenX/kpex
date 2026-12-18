@@ -24,9 +24,9 @@ syntax = "proto3";
 package kpex.request;
 
 import "kpex/layout/device.proto";
+import "kpex/layout/layer_ref.proto";
 import "kpex/layout/pin.proto";
 import "kpex/layout/layer_region.proto";
-import "kpex/klayout/r_extractor_tech.proto";
 
 message RNetExtractionRequest { // for a single net
     string net_name = 10;
@@ -35,8 +35,47 @@ message RNetExtractionRequest { // for a single net
     repeated kpex.layout.LayerRegion region_by_layer = 40;   // wires, vias
 }
 
+// The conductor and via layers of a resistance extraction with their resistances,
+// independently of the algorithm that extracts the networks and its numerical settings.
+// A layer ID is assigned by the producer, unique among the conductors and vias and below 2^24.
+message RExtractionLayers {
+    message Conductor {
+        enum Kind {
+            KIND_UNSPECIFIED = 0;
+            // A routing layer, e.g. a metal, poly or the top plate of a MIM capacitor
+            KIND_WIRE = 1;
+            // A well, joined to its net through the substrate and taps (see RNetwork.substrate_joined_node_ids)
+            KIND_WELL = 2;
+            // An implant, which only locates device terminals, with a sheet resistance of zero
+            KIND_IMPLANT = 3;
+            // The substrate, where the technology describes it as a conducting layer
+            KIND_SUBSTRATE = 4;
+        }
+
+        kpex.layout.LayerRef layer = 10;
+        Kind kind = 20;
+        // In Ω per square, finite and ≥ 0. Zero for an ideal conductor, whose shapes join without resistance
+        double sheet_resistance_ohm_per_square = 30;
+    }
+
+    // A contact or via layer, whose cuts join the conductor below them to the one above them
+    message Via {
+        kpex.layout.LayerRef layer = 10;
+        kpex.layout.LayerRef bottom_conductor = 20;
+        kpex.layout.LayerRef top_conductor = 30;
+        // The resistance of a cut times its area, in Ω·µm², finite and ≥ 0. Zero for an ideal connection
+        double resistance_ohm_um2 = 40;
+    }
+
+    repeated Conductor conductors = 10;
+    repeated Via vias = 20;
+}
+
 message RExtractionRequest { // for multiple nets
-    kpex.klayout.RExtractorTech tech = 10;
+    reserved 10;
+    reserved "tech";
+
+    RExtractionLayers layers = 11;
 
     repeated kpex.layout.Device devices = 20;
     repeated kpex.layout.Pin pins = 30;
