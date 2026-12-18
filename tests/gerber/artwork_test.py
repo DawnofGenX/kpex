@@ -373,6 +373,34 @@ def test_leading_nc_comments_do_not_hide_drill_inventory(tmp_path: Path, signatu
     assert ('holes.nc', 'Plated,1,2,PTH') in [(f.path, f.function) for f in result.files]
 
 
+@pytest.mark.parametrize('command,line', [
+    ('%LPC*%', 9), ('%LPC*%', 14), ('%LMX*%', 14), ('%TO.N,other*%', 14),
+    ('G04 #@! TO.N,other*', 14), ('G75*', 14), ('D10*', 14),
+])
+def test_region_rejects_non_contour_commands(tmp_path: Path, command: str, line: int):
+    # A polarity change on either side of the contour used to erase 4 mm²
+    # of the pad because the renderer applied the polarity at G37.
+    square = rectangle(3000000, 3000000, 5000000, 5000000)
+    top = image('Copper,L1,Top', f'D10*\nX4000000Y4000000D03*\nG36*\n{square}\nG37*',
+                definitions='%ADD10R,4X4*%').splitlines()
+    top.insert(line - 1, command)
+    with pytest.raises(GerberError, match=rf'top\.gbr:{line}: .*region'):
+        read_artwork(write_job(tmp_path, board('\n'.join(top))))
+
+
+@pytest.mark.parametrize('clear', [False, True])
+def test_polarity_before_region_applies_to_the_whole_contour(tmp_path: Path, clear: bool):
+    square = rectangle(3000000, 3000000, 5000000, 5000000)
+    polarity = '%LPC*%' if clear else '%LPD*%'
+    top = image('Copper,L1,Top', f'D10*\nX4000000Y4000000D03*\n{polarity}\nG36*\n{square}\nG37*\n%LPD*%',
+                definitions='%ADD10R,4X4*%')
+    copper = read_artwork(write_job(tmp_path, board(top))).copper[1]
+    expected = box(2, 2, 6, 6)
+    if clear:
+        expected -= box(3, 3, 5, 5)
+    assert (copper ^ expected).is_empty()
+
+
 @pytest.mark.parametrize('boundary', ['next-contour', 'end-region', 'end-file'])
 def test_region_requires_closed_contours_and_end_marker(tmp_path: Path, boundary: str):
     data = board(image('Copper,L1,Top'))

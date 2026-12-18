@@ -328,6 +328,11 @@ def normalized_artwork(text: str, filename: str, profile: bool, *,
     repeated_commands = 0
     for cmd in commands(text, filename):
         body = cmd.body
+        # Gerber §§4.10.1, 5.4. Check before skipping attributes, including
+        # comment attributes. KLayout applies the polarity at G37 to the fill.
+        comment = not cmd.extended and re.match(r'^(?:G04|G4(?!\d))', body)
+        if contours.start_line is not None and (cmd.extended or comment):
+            raise GerberError(f'{filename}:{cmd.line}: {body[:40]} is not allowed inside a region')
         attribute = cmd.attribute()
         if attribute:
             if attribute.command == 'TA' and attribute.name == '.AperFunction' and attribute.values:
@@ -335,7 +340,7 @@ def normalized_artwork(text: str, filename: str, profile: bool, *,
                 if purpose == 'NonMaterial' or (purpose == 'Profile' and not profile):
                     raise GerberError(f'{filename}:{cmd.line}: unsupported drawing aperture {purpose} in material image')
             continue
-        if not cmd.extended and re.match(r'^(?:G04|G4(?!\d))', body):
+        if comment:
             continue
         if source_lines is not None:
             source_lines.append(cmd.line)
@@ -398,9 +403,13 @@ def normalized_artwork(text: str, filename: str, profile: bool, *,
         else:
             compact = ''.join(body.split())
             for code in re.findall(r'G(\d+)', compact):
+                if contours.start_line is not None and int(code) not in (1, 2, 3, 36, 37):
+                    raise GerberError(f'{filename}:{cmd.line}: G{code} is not allowed inside a region')
                 if int(code) not in (1, 2, 3, 36, 37, 54, 74, 75):
                     raise GerberError(f'{filename}:{cmd.line}: unsupported command G{code}')
             for code in re.findall(r'D(\d+)', compact):
+                if contours.start_line is not None and int(code) not in (1, 2):
+                    raise GerberError(f'{filename}:{cmd.line}: D{code} is not allowed inside a region')
                 if int(code) >= 10 and int(code) not in apertures:
                     raise GerberError(f'{filename}:{cmd.line}: undefined aperture D{code}')
                 if int(code) == 0 or 4 <= int(code) <= 9:
