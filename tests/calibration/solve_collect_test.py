@@ -58,6 +58,10 @@ pytestmark = allure.parent_suite('Unit Tests')
 
 @pytest.fixture
 def preparation(tmp_path: Path, pattern_data: Dict[str, Any], tech_info: TechInfo) -> Path:
+    return _prepare_patterns(tmp_path, pattern_data, tech_info)
+
+
+def _prepare_patterns(tmp_path: Path, pattern_data: Dict[str, Any], tech_info: TechInfo) -> Path:
     source = tmp_path / 'patterns.json'
     source.write_text(json.dumps(pattern_data), encoding='utf-8')
     return prepare_calibration(tech_info, read_patterns(source), tmp_path / 'patterns').manifest_path
@@ -339,6 +343,37 @@ def test_parallel_results_keep_specification_order_and_thread_limits(preparation
     assert dict(os.environ) == original
     collection = read_message(result.collection_path, CalibrationCollection())
     assert [case.case_id for case in collection.cases] == ['plates', 'wires']
+
+
+@pytest.mark.parametrize('reference,valid', [
+    ('substrate', True), ('A return', False), ('substrate return', False), ('substrate\treturn', False),
+])
+def test_calibration_reference_must_be_one_native_token(tmp_path: Path, tech_info: TechInfo,
+                                                         pattern_data: Dict[str, Any], fake_solver: Callable,
+                                                         reference: str, valid: bool):
+    from kpex.common import solver_runner
+    from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunManifest
+
+    # PEX25D preserves quoted names. In an unquoted FasterCap N record the
+    # first token can even collide with a signal, as in "A return".
+    tech_info.process_substrate_layer.name = reference
+    pattern_data['patterns'] = pattern_data['patterns'][:1]
+    manifest = _prepare_patterns(tmp_path, pattern_data, tech_info)
+    measurement = read_preparation(manifest).manifest.cases[0].measurement
+    assert measurement.reference.profile == reference
+    root = tmp_path / 'runs'
+    with mock.patch.object(solver_runner, 'run_solver', wraps=solver_runner.run_solver) as launched:
+        run = solve_calibration(manifest, root)
+    case, = read_message(run.manifest_path, CalibrationRunManifest()).cases
+    if valid:
+        launched.assert_called_once()
+        assert run.successful_cases == 1
+        return
+    launched.assert_not_called()
+    assert not case.inputs and not (root / 'cases' / case.case_id / 'inputs').exists()
+    record, = read_message(run.collection_path, CalibrationCollection()).cases
+    assert record.status == CalibrationCaseResult.EXECUTION_FAILED and not record.evaluations
+    assert 'whitespace' in record.execution.diagnostic and repr(reference) in record.execution.diagnostic
 
 
 @pytest.mark.parametrize('fault', ['missing-reference', 'missing-signal', 'renamed', 'duplicate'])
