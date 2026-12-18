@@ -224,6 +224,9 @@ from .version import __version__
 
 PROGRAM_NAME = "kpex"
 CLI_LOG_NAMES: Final[Tuple[str, str]] = ('kpex_plain.log', 'kpex.log')
+_MAGIC_DIRECTORY_PREFIX: Final[str] = 'magic_'
+_SOLVER_INPUT_DIRECTORY: Final[str] = 'FasterCap_Input_Files'
+_GEOMETRY_DIRECTORY: Final[str] = 'Geometries'
 
 # The options of 'kpex pex25d' that name the files of its artifacts, '-' for standard output, and their attributes
 PEX25D_OUTPUT_OPTIONS: Final[Tuple[Tuple[str, str], ...]] = (('--out-file', 'pex25d_file_path'),
@@ -249,7 +252,7 @@ class _MagicOutputPaths(NamedTuple):
 
     @classmethod
     def of(cls, args: argparse.Namespace) -> _MagicOutputPaths:
-        directory = Path(args.output_dir_path) / f'magic_{args.magic_pex_mode}'
+        directory = Path(args.output_dir_path) / f'{_MAGIC_DIRECTORY_PREFIX}{args.magic_pex_mode}'
         cell = args.effective_cell_name
         prefix = directory / f'{cell}_MAGIC_{args.magic_pex_mode}'
         return cls(log=f'{prefix}_Output.txt', script=f'{prefix}_Script.tcl',
@@ -953,7 +956,8 @@ class KpexCLI:
         if problems:
             parser = parser_extract if args.command == 'extract' else parser_pex25d
             parser.error('\n'.join(problems))
-        args.out_result_checked = False  # NOTE: until the output directory exists, which the run lies in (see main)
+        # None until a decision is possible. False means validation rejected the destination.
+        args.out_result_checked = None
         args.default_result_checked = False
 
         # The engine switches only exist on 'extract'. Defaulting them here keeps
@@ -1490,6 +1494,7 @@ class KpexCLI:
             paths = [metadata, *(path for _, path in protected + pex_input)]
             problems.extend(KpexCLI.out_result_problems(args, paths, directories_only=True))
             if not args.out_result_checked and not problems:
+                args.out_result_checked = False  # Do not retry if creating the directory fails.
                 KpexCLI.prepare_out_result(args, create=True)
             args.out_result_checked = not problems
             default_problems = output_alias_problems([default], inputs + protected + directories)
@@ -2308,30 +2313,94 @@ class KpexCLI:
             sys.exit(ExitCode.USAGE)
 
     @staticmethod
-    def out_result_may_alias_run_files(args: argparse.Namespace) -> bool:
+    def _earlier_run_entries(out_dir: Path) -> Iterator[Path]:
+        """Inspect the output levels of earlier runs, including linked directories.
+
+        Run files are directly in <input>__<cell> or in one engine subdirectory. Do not
+        recurse into unrelated project trees, or through cycles of directory links.
+        """
+        engine_dirs = {_SOLVER_INPUT_DIRECTORY.casefold(), _GEOMETRY_DIRECTORY.casefold()}
+        engine_dirs.update(f'{_MAGIC_DIRECTORY_PREFIX}{mode}'.casefold() for mode in MagicPEXMode)
+        for run in out_dir.iterdir():
+            # A hidden layout may have an empty stem, and stems can themselves contain '__'.
+            if '__' not in run.name:
+                continue
+            yield run
+            if run.is_dir():
+                for path in run.iterdir():
+                    if not path.is_dir():
+                        yield path
+                    elif path.name.casefold() in engine_dirs:
+                        yield path
+                        yield from path.iterdir()
+
+    @classmethod
+    def out_result_may_alias_run_files(cls, args: argparse.Namespace, *, failed_early: bool = False) -> bool:
         """
         :param args: once --out-dir is created and resolved, so that its run directories can be listed (#811)
         :return: whether --out-result or a parent could name a file known only to validate_args. In an existing
                  run directory even an individual file can link outside --out-dir. Defer both creation and writing
-                 until the cell identifies those files, without scanning the contents of previous runs.
+                 until the cell identifies those files. Only inspect earlier runs if validation failed
+                 before deciding whether the destination is safe.
         """
         if args.out_result_path is None:
             return False
         if (getattr(args, 'from_result_path', None) is not None or getattr(args, 'prepare_only', False)
                 or getattr(args, 'from_pex_input_path', None) is not None):
             return True
-        # A separate cache can contain files of this cell even on the first run in --out-dir.
-        if args.cache_lvs and args.cache_dir_path is not None and args.gds_path and not args.lvsdb_path:
-            return True
         out_dir = Path(args.output_dir_base_path)
+        cache = None
+        if args.cache_lvs and args.gds_path and not args.lvsdb_path:
+            if args.cache_dir_path is not None:
+                cache = Path(args.cache_dir_path) / args.pdk
+            elif failed_early:  # Even a catalog error can precede setup of the default cache.
+                cache = out_dir / '.kpex_cache' / args.pdk
         destination = write_destination(args.out_result_path)
-        # NOTE: same_file, also for another spelling of an existing directory, e.g. its case on macOS
-        if any(same_file(parent, out_dir) for parent in destination.parents):
-            return True
         try:
-            return any(entry.is_dir() or entry.is_symlink() for entry in out_dir.iterdir())
-        except OSError:
-            return True  # NOTE: e.g. a directory that the run may write and search, but not list
+            if any(same_file(parent, out_dir) for parent in destination.parents):
+                return True
+            if not failed_early:
+                return cache is not None or any(entry.is_dir() or entry.is_symlink() for entry in out_dir.iterdir())
+            # Validation stopped before it could check all of this run's files.
+            if destination.is_symlink() or (destination.exists() and destination.stat().st_nlink > 1):
+                return True
+
+            def linked_to_result(path: Path) -> bool:
+                # A dangling link can still reserve a name. Resolve strictly first to
+                # distinguish it from a cycle, including on Python 3.13 and later.
+                with contextlib.suppress(FileNotFoundError):
+                    path.resolve(strict=True)
+                return (bool(cls.out_result_problems(args, [path]))
+                        or any(same_file(destination, parent) for parent in path.resolve().parents))
+
+            for path in cls._earlier_run_entries(out_dir):
+                if (path.is_symlink() or path.is_junction()) and linked_to_result(path):
+                    return True
+
+            if cache is not None:
+                # The default and separate caches have the same per-PDK layout. Reserve both the
+                # cache tree and all directories needed to reach it, including steps before '..'.
+                required = cls.required_directories([('LVS cache', cache)])
+                if (cls.out_result_problems(args, [cache])
+                        or output_alias_problems(cls.out_result_file(args), required)):
+                    return True
+                if cache.is_symlink() or cache.is_junction():
+                    return True
+                if cache.resolve().exists() and not cache.is_dir():
+                    # Creating a missing component before '..' could expose the entry
+                    # that made validation fail. Do not create it via --out-result.
+                    return True
+                pending = [cache] if cache.is_dir() else []
+                while pending:
+                    for path in pending.pop().iterdir():
+                        if path.is_symlink() or path.is_junction():
+                            if path.is_dir() or linked_to_result(path):
+                                return True
+                        elif path.is_dir():
+                            pending.append(path)
+            return False
+        except (OSError, RuntimeError):
+            return True  # A directory can't be listed, or a link can't be resolved.
 
     @staticmethod
     def unsafe_preparation_files(paths: Iterable[Path], *, allow_hardlinks: bool = False) -> Iterator[str]:
@@ -2483,11 +2552,11 @@ class KpexCLI:
 
     @classmethod
     def geometry_directory(cls, args: argparse.Namespace) -> Path:
-        return cls.run_directory(args) / 'Geometries'
+        return cls.run_directory(args) / _GEOMETRY_DIRECTORY
 
     @classmethod
     def field_solver_scene_path(cls, args: argparse.Namespace) -> Path:
-        return cls.run_directory(args) / 'FasterCap_Input_Files' / 'FasterCap_Input.pex25d.scene.pb'
+        return cls.run_directory(args) / _SOLVER_INPUT_DIRECTORY / 'FasterCap_Input.pex25d.scene.pb'
 
     @classmethod
     def extraction_layout_paths(cls, args: argparse.Namespace) -> Tuple[Path, Path, Path, Path]:
@@ -3288,15 +3357,23 @@ class KpexCLI:
                 for problem in problems:
                     error(problem)
                 sys.exit(ExitCode.USAGE)
-            args.out_result_checked = not self.out_result_may_alias_run_files(args)
-            self.prepare_out_result(args, create=args.out_result_checked)
+            written_early = not self.out_result_may_alias_run_files(args)
+            self.prepare_out_result(args, create=written_early)
+            if written_early:
+                args.out_result_checked = True
             self.identify_run(argv, args)
-            written_early = args.out_result_checked
             if not self.run_result.write(announce=False):
                 sys.exit(ExitCode.USAGE)
             try:
                 self.setup_logging(args, stack)
             finally:
+                if args.out_result_checked is None:
+                    args.out_result_checked = not self.out_result_may_alias_run_files(args, failed_early=True)
+                    if args.out_result_checked:
+                        self.prepare_out_result(args, create=True)
+                if args.out_result_path is not None and not args.out_result_checked:
+                    error(f"--out-result {args.out_result_path} was not updated. "
+                          "An existing file may still hold an earlier result.")
                 self.identify_run(argv, args)  # NOTE: with the cell and the run directory, as far as they are known
             if not written_early and not self.run_result.write(announce=False):
                 sys.exit(ExitCode.USAGE)
