@@ -36,7 +36,7 @@ import klayout.db as kdb
 
 from kpex.gerber.artwork import BoardArtwork, read_artwork
 from kpex.gerber.commands import GerberError
-from kpex.gerber.inventory import FileMapping
+from kpex.gerber.inventory import FileMapping, _PackageError
 from kpex.gerber.connectivity import BoardConnectivity, TerminalSeed, reconstruct_nets
 from kpex.klayout.extraction_geometry import polygon_message, simple_polygons
 from kpex.klayout.lvsdb_extractor import LVSDBError
@@ -76,7 +76,7 @@ def _validate_settings(settings: GerberCouponSettings):
 def _coupon_domain(board: BoardArtwork, stack: BoardStackup, grid: Fraction) -> DomainBox:
     bounds = board.profile.bbox()
     if board.profile.merged().count() != 1:
-        raise ImporterError('The board profile must enclose one connected outline; panels are unsupported')
+        raise GerberError('The board profile must enclose one connected outline; panels are unsupported')
     domain = DomainBox()
     low, high = domain.box.lower_left, domain.box.upper_right
     low.x, low.y = bounds.left, bounds.bottom
@@ -123,7 +123,7 @@ def _place_board_materials(file: PEX25DFile, board: BoardArtwork, connectivity: 
     for component in plated:
         laminate -= component.barrel
     if laminate.is_empty():
-        raise ImporterError('Board edges and bores leave no laminate')
+        raise GerberError('Board edges and bores leave no laminate')
     if not (laminate ^ kdb.Region(board.profile.bbox())).is_empty():
         footprint = _footprint(file, laminate)
         for slab in file.dielectrics:
@@ -133,7 +133,7 @@ def _place_board_materials(file: PEX25DFile, board: BoardArtwork, connectivity: 
         for index, (above, below) in enumerate(zip(foils, foils[1:]), 1):
             name = f'barrel.L{index}-L{index + 1}'
             if name in names:
-                raise ImporterError(f'Stack profile {name!r} collides with the through-barrel profile')
+                raise GerberError(f'Stack profile {name!r} collides with the through-barrel profile')
             file.vias.add(name=name, connects_below=below, connects_above=above)
             for component in plated:
                 _add_copper(file, component.barrel, component.name, name)
@@ -147,7 +147,7 @@ def _place_solder_masks(file: PEX25DFile, board: BoardArtwork, connectivity: Boa
             ('Top', 1, 1, stack.layers[-1], scenario.top_mask),
             ('Bot', len(board.copper), -1, stack.layers[0], scenario.bottom_mask)):
         if side not in board.masks or not mask.HasField('relative_permittivity'):
-            raise ImporterError(f'Supply Soldermask,{side} artwork and coating data or set bare_board=true')
+            raise GerberError(f'Supply Soldermask,{side} artwork and coating data or set bare_board=true')
         # A plated wall can be present at an outer foil without an annular pad.
         # No mask tenting or sidewall wrap is inferred from planar artwork.
         copper = kdb.Region()
@@ -179,7 +179,7 @@ def _place_solder_masks(file: PEX25DFile, board: BoardArtwork, connectivity: Boa
                 continue
             name = f'{side}Mask.{surface}'
             if name in names:
-                raise ImporterError(f'Stack profile {name!r} collides with the solder mask')
+                raise GerberError(f'Stack profile {name!r} collides with the solder mask')
             slab = file.dielectrics.add(name=name, kind=DIELECTRIC_KIND_SLAB,
                                         permittivity=mask.relative_permittivity.value).slab
             slab.zlow, slab.zhigh = sorted(board_grid_coordinate(origin + direction * height, grid)
@@ -226,7 +226,7 @@ def import_coupon(source: Path, settings: GerberCouponSettings, settings_data: b
         # Gerber's L1 is the top foil. Physical stack plies run from bottom to top.
         foils = [ply.name for ply in reversed(stack.layers) if ply.HasField('copper')]
         if set(board.copper) != set(range(1, len(foils) + 1)):
-            raise ImporterError(f'Artwork has {len(board.copper)} copper layers; selected stack has {len(foils)}')
+            raise GerberError(f'Artwork has {len(board.copper)} copper layers; selected stack has {len(foils)}')
         grid = Fraction(str(board.dbu_um))
         domain = _coupon_domain(board, stack, grid)
         units = Units(length=Units.LENGTH_UNIT_UM, grid_numerator=grid.numerator, grid_denominator=grid.denominator)
@@ -235,14 +235,12 @@ def import_coupon(source: Path, settings: GerberCouponSettings, settings_data: b
         connectivity = reconstruct_nets(board, seeds=seeds, drill_free=settings.hole_free,
                                         plating_um=settings.plating_um if settings.HasField('plating_um') else None,
                                         ipc356=ipc356)
-    except (GerberError, TechDefError) as exc:
-        raise ImporterError(f'{source}: {exc}') from exc
-    named_nets = {c.name for c in connectivity.components if c.named}
-    if 'FLOATING' in named_nets:
-        raise ImporterError('Gerber net FLOATING collides with the reserved PEX25D floating-body identifier')
-    if settings.electrical_reference.net and settings.electrical_reference.net not in named_nets:
-        raise ImporterError(f'Finite reference net {settings.electrical_reference.net!r} has no identified copper')
-    try:
+        named_nets = {c.name for c in connectivity.components if c.named}
+        if 'FLOATING' in named_nets:
+            raise GerberError('Gerber net FLOATING collides with the reserved PEX25D floating-body identifier')
+        reference = settings.electrical_reference.net
+        if reference and reference not in named_nets:
+            raise GerberError(f'Finite reference net {reference!r} has no identified copper')
         for component in connectivity.components:
             file.conductors.add(name=component.name, net=component.name if component.named else 'FLOATING')
             for layer, region in component.copper.items():
@@ -260,7 +258,9 @@ def import_coupon(source: Path, settings: GerberCouponSettings, settings_data: b
         top = max(layer.zhigh for layer in material)
         low.z = board_grid_coordinate(bottom * grid - Fraction(str(settings.air_below_um)), grid)
         high.z = board_grid_coordinate(top * grid + Fraction(str(settings.air_above_um)), grid)
-    except (LVSDBError, TechDefError) as exc:
+    except _PackageError as exc:
+        raise ImporterError(str(exc)) from exc
+    except (GerberError, LVSDBError, TechDefError) as exc:
         raise ImporterError(f'{source}: {exc}') from exc
     if file.vias:
         file.metadata.add(key='through_hole_plating_um', value=str(settings.plating_um))

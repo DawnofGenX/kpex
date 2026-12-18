@@ -178,15 +178,30 @@ def test_board_stack_is_selected_once_before_the_artwork_is_read(stack_options: 
 
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Gerber", "PEX25D")
-def test_gerber_job_that_cannot_be_imported_is_an_error_of_its_stage(tmp_path: Path):
+@pytest.mark.parametrize('problem, detail', [
+    # The reader names the job itself, the importer adds it to the other errors of the job (#900)
+    ('broken', 'cannot read fabrication ZIP'),
+    ('reference', "Finite reference net 'missing' has no identified copper"),
+])
+def test_gerber_job_that_cannot_be_imported_is_an_error_of_its_stage(problem: str, detail: str, tmp_path: Path):
     job = tmp_path / 'board.zip'
-    job.write_bytes(BROKEN_JOB)
-    code, output = kpex_pex25d(tmp_path, '--layout', str(job), '--gerber-settings', str(SETTINGS),
+    settings = SETTINGS
+    if problem == 'broken':
+        job.write_bytes(BROKEN_JOB)
+    else:
+        zipped(ARTWORK, job)
+        settings = settings_selecting(tmp_path, FOUR_LAYER, 'fabrication')
+        selected = parse_protobuf_json(settings.read_text(encoding='utf-8'), GerberCouponSettings())
+        selected.electrical_reference.net = 'missing'
+        settings.write_text(MessageToJson(selected), encoding='utf-8')
+    code, output = kpex_pex25d(tmp_path, '--layout', str(job), '--gerber-settings', str(settings),
                                '--out-file', str(tmp_path / 'board.pex25d'))
     assert code == ExitCode.DIAGNOSTIC_ERRORS, output
-    assert "Could not import the Gerber fabrication job: " in output
-    assert f"{job}: cannot read fabrication ZIP" in output
-    assert run_result(tmp_path / 'out' / 'board')['stage'] == 'pex25d'
+    result = run_result(tmp_path / 'out' / 'board')
+    message, = [e for e in result['errors'] if e.startswith('Could not import the Gerber fabrication job: ')]
+    assert message.startswith(f'Could not import the Gerber fabrication job: {job}: ') and detail in message
+    assert message.count(str(job)) == 1, message
+    assert result['stage'] == 'pex25d'
     assert not (tmp_path / 'board.pex25d').exists()
 
 

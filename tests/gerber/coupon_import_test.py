@@ -501,6 +501,58 @@ def import_args(source: Path, output: Path, report: Path) -> List[str]:
             '-o', str(output), '--out-diagnostics', str(report)]
 
 
+def test_cli_names_broken_fabrication_zip_once(tmp_path: Path):
+    source, output = tmp_path / 'broken.zip', tmp_path / 'board.pex25d'
+    source.write_bytes(b'PK\x03\x04 not an archive')
+    result = run_cli_process('kpex.pex25d', import_args(source, output, tmp_path / 'report.txt'), timeout=30)
+    assert result.returncode == pex25d.ExitCode.USAGE, result.stderr
+    # Count the diagnostic prefix even if the console wraps the path.
+    # The separate command echo has the filename without a colon.
+    message = ''.join((result.stdout + result.stderr).split())
+    assert message.count(f'{source.name}:') == 1 and 'cannotreadfabricationZIP' in message, result.stderr
+    assert not output.exists(), result.stderr
+
+
+@pytest.mark.parametrize('problem,detail', [
+    ('missing', 'cannot read fabrication ZIP'),
+    ('member', 'batch/top.gbr:6: unsupported command G92'),
+    ('stack', 'Artwork has 2 copper layers'),
+    ('reference', 'has no identified copper'),
+])
+def test_import_names_fabrication_job_once(tmp_path: Path, problem: str, detail: str):
+    settings = coupon_settings()
+    inputs = four_layer_job()
+    if problem == 'member':
+        inputs['top.gbr'] = image('Copper,L1,Top', 'G92*')
+    elif problem == 'stack':
+        inputs = board(image('Copper,L1,Top'))
+    elif problem == 'reference':
+        settings.electrical_reference.net = 'missing'
+    source = tmp_path / 'missing.zip' if problem == 'missing' else write_job(tmp_path, inputs, archive=True)
+    spec = tmp_path / 'settings.pb.json'
+    spec.write_text(MessageToJson(settings), encoding='utf-8')
+    with pytest.raises(ImporterError) as error:
+        pex25d.import_file(str(source), 'gerber', supporting_files={'settings': str(spec)})
+    message = str(error.value)
+    assert message.startswith(f'{source}: ') and message.count(str(source)) == 1
+    assert detail in message
+
+
+def test_import_reports_directory_member_path_once(tmp_path: Path):
+    source = tmp_path / 'artwork'
+    source.mkdir()
+    member = source / 'top.gbr'
+    try:
+        member.symlink_to(tmp_path / 'outside.gbr')
+    except OSError as exc:
+        pytest.skip(f'Cannot create a symlink: {exc}')
+    settings = tmp_path / 'settings.pb.json'
+    settings.write_text(MessageToJson(coupon_settings()), encoding='utf-8')
+    with pytest.raises(ImporterError, match='links in a fabrication directory') as error:
+        pex25d.import_file(str(source), 'gerber', supporting_files={'settings': str(settings)})
+    assert str(member) in str(error.value) and str(error.value).count(str(source)) == 1
+
+
 @pytest.mark.parametrize('existing', [False, True])
 def test_diagnostics_cannot_start_aliasing_a_member_after_mkdir(tmp_path: Path, existing: bool):
     source = tmp_path / 'artwork'

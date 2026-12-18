@@ -70,11 +70,18 @@ _MAX_MEMBERS: Final[int] = 4096
 _MAX_UNPACKED_BYTES: Final[int] = 128 * 1024 * 1024
 
 
+class _PackageError(GerberError):
+    """The diagnostic already names the package or a filesystem member within it."""
+
+    def __init__(self, path: Path, message: str):
+        super().__init__(f'{path}: {message}')
+
+
 def _check_size(source: Path, members: int, total: int):
     if members > _MAX_MEMBERS:
-        raise GerberError(f'{source}: fabrication package exceeds {_MAX_MEMBERS} members')
+        raise _PackageError(source, f'fabrication package exceeds {_MAX_MEMBERS} members')
     if total > _MAX_UNPACKED_BYTES:
-        raise GerberError(f'{source}: fabrication package exceeds {_MAX_UNPACKED_BYTES} uncompressed bytes')
+        raise _PackageError(source, f'fabrication package exceeds {_MAX_UNPACKED_BYTES} uncompressed bytes')
 
 
 def _members(path: Path) -> Dict[str, bytes]:
@@ -84,10 +91,10 @@ def _members(path: Path) -> Dict[str, bytes]:
         files = {}
         for member in path.rglob('*'):
             if member.is_symlink() or not member.resolve().is_relative_to(root):
-                raise GerberError(f'{member}: links in a fabrication directory are unsupported')
+                raise _PackageError(member, 'links in a fabrication directory are unsupported')
             if not member.is_dir():
                 if not member.is_file():
-                    raise GerberError(f'{member}: expected a regular fabrication file')
+                    raise _PackageError(member, 'expected a regular fabrication file')
                 files[member.relative_to(path).as_posix()] = member
                 total += member.stat().st_size
                 _check_size(path, len(files), total)
@@ -105,7 +112,7 @@ def _members(path: Path) -> Dict[str, bytes]:
                 if (not relative.parts or relative.is_absolute() or '..' in relative.parts or '\\' in name
                         or PureWindowsPath(name).drive or relative.as_posix() != name.removesuffix('/')
                         or name != entry.orig_filename or name in entries or mode not in (0, expected)):
-                    raise GerberError(f'{path}: duplicate or invalid ZIP member {name!r}')
+                    raise _PackageError(path, f'duplicate or invalid ZIP member {name!r}')
                 if not entry.is_dir():
                     entries[name] = entry
                     total += entry.file_size
@@ -113,7 +120,8 @@ def _members(path: Path) -> Dict[str, bytes]:
             # Never extract source filenames. KLayout reads generated files in a private folder.
             return {name: archive.read(entry) for name, entry in entries.items()}
     except (zipfile.BadZipFile, EOFError, RuntimeError, zlib.error, OSError, UnicodeError) as exc:
-        raise GerberError(f'{path}: cannot read fabrication ZIP: {exc}') from exc
+        detail = exc.strerror if isinstance(exc, OSError) and exc.filename and exc.strerror else str(exc)
+        raise _PackageError(path, f'cannot read fabrication ZIP: {detail}') from exc
 
 
 def is_nc_program(text: str) -> bool:
@@ -235,7 +243,11 @@ def _function(name: str, values: Tuple[str, ...], role: Optional[Tuple[str, ...]
 
 def inventory(path: Path, mappings: Mapping[str, FileMapping]) -> Tuple[
         Tuple[ArtworkFile, ...], Tuple[str, ...], Optional[GerberJob]]:
-    members = _members(path)
+    try:
+        members = _members(path)
+    except OSError as exc:
+        # Directory reads can fail on a particular member.
+        raise _PackageError(Path(exc.filename or path), exc.strerror or str(exc)) from exc
     unknown = mappings.keys() - members.keys()
     if unknown:
         raise GerberError(f'Unknown mapped files: {sorted(unknown)}')
