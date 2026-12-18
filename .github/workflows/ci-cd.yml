@@ -221,7 +221,7 @@ jobs:
         for plugin in gmsh palace elmer kqcircuits; do
           git clone --depth 1 "https://github.com/iic-jku/kpex-plugin-$plugin.git" "plugins/kpex-plugin-$plugin"
           # Matching companion commits for the physical-stack/exterior-padding contract.
-          # Remove coordinated source pins after the releases tracked in #684.
+          # Remove coordinated source pins after the releases tracked in #748.
           case "$plugin" in
             gmsh) ref=67d7648e1ff40936d4fbe0cdbcba081187072b07 ;;
             palace) ref=fdf7ec8c4c202c12425a68197be615ceefcf77f9 ;;
