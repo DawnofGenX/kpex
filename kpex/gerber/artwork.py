@@ -37,7 +37,7 @@ import xml.etree.ElementTree as ET
 from kpex.klayout.native_coordinates import is_supported_native_coordinate
 
 from .commands import GRID_UM, GerberError, normalized_artwork
-from .inventory import ArtworkFile, FileMapping, GerberJob, inventory
+from .inventory import ArtworkFile, FileMapping, GerberJob, _PackageError, inventory
 
 if TYPE_CHECKING:
     import klayout.db as kdb
@@ -192,7 +192,7 @@ def read_artwork(path: Path, *, mappings: Optional[Mapping[str, FileMapping]] = 
     layout = render_images(streams, GRID_UM, source_lines=source_lines)
     top = layout.top_cell()
     if top is None:
-        raise GerberError(f'{path}: KLayout returned no board geometry')
+        raise _PackageError(path, 'KLayout returned no board geometry')
     profile_index = next(i for i, item in enumerate(layers, 1) if item.function.startswith('Profile'))
     profile_file = layers[profile_index - 1]
     if profile_file.polarity != 'Positive':
