@@ -25,17 +25,19 @@
 """Reference copper and the exterior remain separate through each representation."""
 
 from pathlib import Path
-from typing import Any
+from typing import Any, FrozenSet, List
 
 import pytest
 
+from kpex import pex25d
+from kpex.pex25d.exporters import InvalidSceneError, validate_export_scene
 from kpex.pex25d.artifact import ArtifactFormat, ArtifactKind, ArtifactSpec
 from kpex.pex25d.codec import load_artifact, save_artifact
 from kpex.pex25d.reader import ReadError
 from kpex.pex25d.resolver import resolve
 from kpex.pex25d.validator import validate
 from kpex.pex25d.writer import write_pex25d_text
-from kpex.plugin_api.v1 import SolidKind, scene_solids
+from kpex.plugin_api.v1 import PEX25DSceneExporter, SceneCapability, SolidKind, scene_solids
 from .pex25d_fixtures import MINIMAL, codes, read, replacing
 
 
@@ -315,3 +317,67 @@ def test_slab_cannot_drop_invalid_parameters_on_write(bad: str):
         slab.ClearField('slab')
     with pytest.raises(WriteError, match='slab'):
         write_pex25d_text(original)
+
+
+@pytest.mark.parametrize('which', ['left', 'signal'])
+def test_floating_flag_must_match_each_conductors_net(which: str):
+    scene = resolve(read(COPLANAR))
+    # There is still a valid return on the right, so testing mere existence
+    # of non-floating copper on the reference net misses the split.
+    conductor = scene.conductors[1 if which == 'left' else 0]
+    conductor.ClearField('terminals')  # Avoid the separate floating-pin diagnostic.
+    conductor.floating = True
+    restored = type(scene).FromString(scene.SerializeToString())
+    assert 'PEX25D-E0219' in codes(validate(restored, strict=True))
+    with pytest.raises(InvalidSceneError):
+        validate_export_scene(restored)
+
+
+@pytest.mark.parametrize('wall,gap', [(False, -1), (False, 0), (False, 1), (True, 0), (True, 1)])
+def test_finite_contacts_checked_before_backend_invocation(tmp_path: Path, wall: bool, gap: int):
+    # The backend records dispatch but never asks for shared solids. A short
+    # at just one grid edge must stop export before it can create a deck.
+    class Recorder(PEX25DSceneExporter):
+        @classmethod
+        def supported_capabilities(cls) -> FrozenSet[SceneCapability]:
+            return frozenset({SceneCapability.FINITE_REFERENCE})
+
+        def export(self, scene: Any, **kwargs: Any) -> List[str]:
+            out.mkdir()
+            return [str(out)]
+
+    if wall:
+        source = COPLANAR.replace('DOMAIN_MARGIN X 5 Y 7 Z 3', '')
+        source = source.replace('LL -40 0', 'LL -40 2').replace('LL 20 0', 'LL 20 2')
+        source = source.replace('EXTERIOR OPEN', f'EXTERIOR GROUNDED LL -50 {-gap / 10:g} -2 UR 60 110 2')
+    else:
+        source = COPLANAR.replace('LL 20 0', f'LL {10 + gap / 10:g} 0')
+    file = read(source)
+    scene = resolve(file)
+    out = tmp_path / 'deck'
+    if gap > 0:
+        assert not validate(file, strict=True).num_errors and not validate(scene, strict=True).num_errors
+        assert pex25d.export_with_backend(Recorder(), scene, 'test', str(out)) == [str(out)]
+    else:
+        with pytest.raises(InvalidSceneError):
+            pex25d.export_with_backend(Recorder(), scene, 'test', str(out))
+        assert not out.exists()
+        assert validate(file, strict=True).num_errors and validate(scene, strict=True).num_errors
+        with pytest.raises(pex25d.ResolveError):
+            resolve(file, strict=True)
+
+
+@pytest.mark.parametrize('from_margin', [True, False])
+def test_scene_box_cannot_cut_through_return_copper(from_margin: bool):
+    scene = resolve(slab_file())
+    if not from_margin:
+        scene.domain.origin = scene.domain.ORIGIN_DOMAIN_BOX
+    scene.domain.box.lower_left.x = -400
+    assert not validate(scene, strict=True).num_errors
+    # The stored geometry bounds may be stale in a serialized scene.
+    scene.domain.geometry_bounds.lower_left.x = -399
+    scene.domain.box.lower_left.x = -399
+    restored = type(scene).FromString(scene.SerializeToString())
+    assert validate(restored, strict=True).num_errors
+    with pytest.raises(InvalidSceneError):
+        validate_export_scene(restored)

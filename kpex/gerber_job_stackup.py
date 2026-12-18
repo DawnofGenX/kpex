@@ -78,7 +78,6 @@ def gerber_job_stackup(data: bytes, source_uri: str, stack: BoardStackup) -> Boa
     if not isinstance(rows, list) or not rows:
         raise TechDefError('Gerber Job MaterialStackup must be a nonempty array when supplied')
     layers = list(reversed(stack.layers))
-    names = {layer.name for layer in layers}
     index = 0
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get('Type'), str) or 'Substacks' in row:
@@ -104,7 +103,9 @@ def gerber_job_stackup(data: bytes, source_uri: str, stack: BoardStackup) -> Boa
             raise TechDefError(f'Unexpected additional {row["Type"]} material in Gerber Job')
         layer = layers[index]
         expected = 'copper' if layer.HasField('copper') else 'dielectric'
-        if kind != expected or (row.get('Name') in names and row['Name'] != layer.name):
+        # Gerber Job §2.5 gives Name no board function. Even labels that
+        # coincide with a preset name cannot override the physical order.
+        if kind != expected:
             raise TechDefError(f'Gerber Job ply {index + 1} conflicts with {expected} {layer.name}')
         entry = result.layers.add(name=layer.name)
         if 'Thickness' in row:

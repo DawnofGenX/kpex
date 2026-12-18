@@ -304,3 +304,58 @@ def test_internal_foil_requires_dielectric_separation_from_both_neighbours(tmp_p
     epsilon['Bond'].CopyFrom(epsilon['Core'])
     path.write_text(MessageToJson(dataset), encoding='utf-8')
     assert load_board_stackup(path, 'd887') == dataset
+
+
+def test_external_permittivity_distinguishes_boolean_from_unity(tmp_path: Path):
+    doc = json.loads(MessageToJson(load_board_stackup(TWO_LAYER, 'd887')))
+    core = doc['processStack']['boardStackup']['materialScenarios'][0]['relativePermittivity']['Core']
+    path = tmp_path / 'board.pb.json'
+    core['value'] = 1
+    path.write_text(json.dumps(doc), encoding='utf-8')
+    stack = load_board_stackup(path, 'd887').process_stack.board_stackup
+    assert stack.material_scenarios[0].relative_permittivity['Core'].value == 1
+    core['value'] = True
+    path.write_text(json.dumps(doc), encoding='utf-8')
+    with pytest.raises(TechDefError, match='Cannot read board stack'):
+        load_board_stackup(path, 'd887')
+
+
+def test_elevation_sources_change_only_when_face_moves():
+    selection = load_board_stackup(TWO_LAYER, 'd887')
+    selection.provenance.sources.add(id='metrology', revision='1', uri='urn:test:metrology',
+                                     description='Measured top copper elevation')
+    top = selection.process_stack.board_stackup.layers[-1]
+    top.z_um.source_ids[:] = ['metrology']
+    unchanged = with_board_job(selection, b'{"GeneralSpecs":{"LayerNumber":2}}', job_uri='urn:test:count')
+    assert unchanged.process_stack.board_stackup.layers[-1].z_um == top.z_um
+    job = BoardJobStackup()
+    job.source.id, job.source.uri = 'order', 'urn:test:order'
+    job.source.revision, job.source.description = '1', 'Measured ply'
+    job.layers.add(name='Core', thickness_um=1511)
+    moved = with_board_job(selection, job, conflicts=StackConflictPolicy.PREFER_JOB)
+    face = moved.process_stack.board_stackup.layers[-1].z_um
+    assert face.value == 1546 and set(face.source_ids) == {'d887-design', 'order'}
+
+
+def test_small_job_difference_visible_in_rejection_and_decisions():
+    job = (b'{"MaterialStackup":[{"Type":"Copper"},{"Type":"Dielectric","Thickness":1.510001},'
+           b'{"Type":"Copper"}]}')
+    selection = load_board_stackup(TWO_LAYER, 'd887')
+    expected = 'Core thickness_um: job 1510.001, preset 1510'
+    with pytest.raises(TechDefError) as err:
+        with_board_job(selection, job, job_uri='urn:test:thickness')
+    assert expected in str(err.value)
+    for policy in (StackConflictPolicy.PREFER_PRESET, StackConflictPolicy.PREFER_JOB):
+        dataset = with_board_job(selection, job, job_uri='urn:test:thickness', conflicts=policy)
+        assert dataset.provenance.assumptions[-1].description == expected
+
+
+def test_free_text_ply_names_do_not_change_physical_registration():
+    # Core is a valid local label even for the outer prepreg rows. Only the
+    # physical position and Type pair the row with the selected ply.
+    rows = [{'Type': 'Copper'} if i % 2 == 0 else {'Type': 'Dielectric', 'Name': 'Core'}
+            for i in range(7)]
+    selected = load_board_stackup(FOUR_LAYER, 'fabrication')
+    result = with_board_job(selected, json.dumps({'MaterialStackup': rows}).encode('utf-8'),
+                            job_uri='urn:test:labels')
+    assert result.process_stack.board_stackup == selected.process_stack.board_stackup
