@@ -51,7 +51,7 @@ from kpex.rcx25.exclusion import (
     listed_names,
     polygons_by_center_inside,
 )
-from kpex.rcx25.r._materials import resistance_materials
+from kpex.rcx25.r._materials import RExtractionTechError, resistance_materials
 from kpex.util.disjoint_sets import DisjointSets
 
 import kpex_protobuf.kpex.layout.device_pb2 as device_pb2
@@ -64,13 +64,6 @@ import kpex_protobuf.kpex.result.pex_result_pb2 as pex_result_pb2
 
 import klayout.db as kdb
 import klayout.pex as klp
-
-
-class RExtractionTechError(Exception):
-    """
-    The tech info can't model layers of the layout for the resistance extraction
-    """
-    pass
 
 
 # NOTE: the layer of what is within an exclusion marker is the one of the layout plus this (see ideal_layer_id),

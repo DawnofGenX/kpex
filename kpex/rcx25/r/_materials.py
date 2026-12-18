@@ -26,11 +26,16 @@
 
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Dict, Iterable, List, Set, Tuple, Union
+from typing import Callable, Dict, Iterable, List, Optional, Set, Tuple, Union
 
 from kpex.tech_info import TechInfo
-from kpex.types import CanonicalLayerName, GDSPair, LVSLayerName
+from kpex.types import CanonicalLayerName, GDSPair, LayerName, LVSLayerName
+from kpex.util.number_range import NON_NEGATIVE_NUMBER, POSITIVE_MICROMETERS, POSITIVE_NUMBER
 import kpex_protobuf.kpex.tech.tech_pb2 as tech_pb2
+
+
+class RExtractionTechError(Exception):
+    """The resistance extractor cannot model the requested layers or settings."""
 
 
 @dataclass(frozen=True)
@@ -58,6 +63,32 @@ class ResistanceMaterials:
     layers: List[Union[Conductor, Via]]
     unmodeled_layers: List[str]
     wells_without_resistance: Set[str]
+
+
+def _endpoint(tech: TechInfo, description: str, side: str, name: LayerName) -> GDSPair:
+    pair = tech.gds_pair(name)
+    if pair is None:
+        raise RExtractionTechError(f"{description}: no GDS layer for the conductor {side} it, {name!r}")
+    return pair
+
+
+def _resistance(description: str, milliohms: float, convert: Callable[[], float],
+                width: Optional[float] = None) -> float:
+    if width is not None and width not in POSITIVE_MICROMETERS:
+        raise RExtractionTechError(f"{description}: cut width {POSITIVE_MICROMETERS.error_message(str(width))}")
+    if milliohms not in NON_NEGATIVE_NUMBER:
+        raise RExtractionTechError(f"{description}: resistance {NON_NEGATIVE_NUMBER.error_message(str(milliohms))}")
+    # Only an explicitly ideal material can give a zero. Keep the existing conversion order for real sheets and cuts.
+    if milliohms == 0:
+        return 0.0
+    problem = f"{description}: positive resistance is not representable in {'Ω per square' if width is None else 'Ω·µm²'}"
+    try:
+        value = convert()
+    except OverflowError as exc:
+        raise RExtractionTechError(problem) from exc
+    if value not in POSITIVE_NUMBER:
+        raise RExtractionTechError(problem)
+    return value
 
 
 def resistance_materials(tech: TechInfo,
@@ -107,8 +138,9 @@ def resistance_materials(tech: TechInfo,
                     wells_without_resistance.add(layer_description)
                     continue
 
-                layers.append(Conductor(gds_pair, canonical_layer_name, lvs_layer_name,
-                                        sheet_resistance_ohms=tech.milliohm_to_ohm(layer_resistance.resistance),
+                milliohms = layer_resistance.resistance
+                resistance = _resistance(layer_description, milliohms, lambda: tech.milliohm_to_ohm(milliohms))
+                layers.append(Conductor(gds_pair, canonical_layer_name, lvs_layer_name, sheet_resistance_ohms=resistance,
                                         is_wire=False))
 
             case LP.PURPOSE_DNWELL:
@@ -132,8 +164,9 @@ def resistance_materials(tech: TechInfo,
                     unmodeled_layers_by_gds_pair[gds_pair].append(f"{layer_description}: no sheet resistance")
                     continue
 
-                layers.append(Conductor(gds_pair, canonical_layer_name, lvs_layer_name,
-                                        sheet_resistance_ohms=tech.milliohm_to_ohm(layer_resistance.resistance),
+                milliohms = layer_resistance.resistance
+                resistance = _resistance(layer_description, milliohms, lambda: tech.milliohm_to_ohm(milliohms))
+                layers.append(Conductor(gds_pair, canonical_layer_name, lvs_layer_name, sheet_resistance_ohms=resistance,
                                         is_wire=canonical_layer_name != tech.internal_substrate_layer_name))
 
             case LP.PURPOSE_CONTACT:
@@ -142,16 +175,18 @@ def resistance_materials(tech: TechInfo,
                     unmodeled_layers_by_gds_pair[gds_pair].append(f"{layer_description}: no contact")
                     continue
 
+                bottom = _endpoint(tech, layer_description, 'below', contact.layer_below)
+                top = _endpoint(tech, layer_description, 'above', contact.metal_above)
                 contact_resistance = tech.contact_resistance_by_device_layer_name.get(contact.layer_below)
                 if contact_resistance is None:
                     unmodeled_layers_by_gds_pair[gds_pair].append(
                         f"{layer_description}: no contact resistance for {contact.layer_below}")
                     continue
 
-                resistance = tech.milliohm_per_cut_to_ohm_um2_for_contact(contact, contact_resistance)
-                layers.append(Via(gds_pair, canonical_layer_name, lvs_layer_name,
-                                  bottom=tech.gds_pair(contact.layer_below), top=tech.gds_pair(contact.metal_above),
-                                  resistance_ohm_um2=resistance))
+                resistance = _resistance(
+                    layer_description, contact_resistance.resistance,
+                    lambda: tech.milliohm_per_cut_to_ohm_um2_for_contact(contact, contact_resistance), contact.width)
+                layers.append(Via(gds_pair, canonical_layer_name, lvs_layer_name, bottom, top, resistance))
 
             case LP.PURPOSE_VIA:
                 via_resistance = tech.via_resistance_by_layer_name.get(canonical_layer_name, None)
@@ -165,12 +200,13 @@ def resistance_materials(tech: TechInfo,
                 if bot_top is None:
                     unmodeled_layers_by_gds_pair[gds_pair].append(f"{layer_description}: no bottom/top layers")
                     continue
-                bot, top = bot_top
+                bottom = _endpoint(tech, layer_description, 'below', bot_top[0])
+                top = _endpoint(tech, layer_description, 'above', bot_top[1])
                 contact = tech.contact_by_contact_lvs_layer_name[via_name]
-                resistance = tech.milliohm_per_cut_to_ohm_um2_for_via(contact, via_resistance)
-                layers.append(Via(gds_pair, canonical_layer_name, lvs_layer_name,
-                                  bottom=tech.gds_pair(bot), top=tech.gds_pair(top),
-                                  resistance_ohm_um2=resistance))
+                resistance = _resistance(
+                    layer_description, via_resistance.resistance,
+                    lambda: tech.milliohm_per_cut_to_ohm_um2_for_via(contact, via_resistance), contact.width)
+                layers.append(Via(gds_pair, canonical_layer_name, lvs_layer_name, bottom, top, resistance))
 
             case _:
                 unmodeled_layers_by_gds_pair[gds_pair].append(

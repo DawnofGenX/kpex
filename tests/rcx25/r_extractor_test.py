@@ -35,6 +35,7 @@ import klayout.pex as klp
 import pytest
 
 from kpex.klayout.lvsdb_extractor import KLayoutExtractionContext
+from kpex.rcx25.r._materials import resistance_materials
 from kpex.rcx25.r.r_extractor import (
     RExtractionTechError,
     RExtractor,
@@ -43,6 +44,7 @@ from kpex.rcx25.r.r_extractor import (
     label_names_net
 )
 from kpex.tech_info import TechInfo
+from kpex.util.number_range import DELAUNAY_B_MAX
 from kpex_protobuf.kpex.klayout.r_extractor_tech_pb2 import RExtractorTech
 import kpex_protobuf.kpex.layout.location_pb2 as location_pb2
 import kpex_protobuf.kpex.r.r_network_pb2 as r_network_pb2
@@ -207,6 +209,82 @@ def test_numerical_options_leave_materials_and_connections_unchanged():
     assert [(c.layer, c.resistance) for c in before.conductors] == [(c.layer, c.resistance) for c in after.conductors]
     assert [(v.layer, v.bottom_conductor, v.top_conductor, v.resistance) for v in before.vias] == [
         (v.layer, v.bottom_conductor, v.top_conductor, v.resistance) for v in after.vias]
+
+
+@pytest.mark.parametrize('name', ['cont_nsd_con', 'via1_drw'])
+@pytest.mark.parametrize('field,side', [('layer_below', 'below'), ('metal_above', 'above')])
+def test_cut_requires_resolved_conductors(name: str, field: str, side: str):
+    info = TechInfo(ihp_sg13g2_tech(), None)
+    setattr(info.contact_by_contact_lvs_layer_name[name], field, 'MissingEndpoint')
+    request = RExtractorTech()
+    with pytest.raises(RExtractionTechError, match=rf'{name}.*{side}.*MissingEndpoint'):
+        r_extractor(info.tech).prepare_r_extractor_tech_pb(request)
+    assert not request.vias and not request.conductors
+
+
+@pytest.mark.parametrize('name', ['cont_nsd_con', 'via1_drw'])
+@pytest.mark.parametrize('width', [0.0, -0.16, math.nan, math.inf, 1e-200, 1e154, 1e155])
+def test_cut_requires_positive_width_and_representable_resistance(name: str, width: float):
+    # For 1e-200 the square vanishes. At 1e154 the product overflows, at 1e155 the square does.
+    info = TechInfo(ihp_sg13g2_tech(), None)
+    info.contact_by_contact_lvs_layer_name[name].width = width
+    with pytest.raises(RExtractionTechError, match=rf'{name}.*(width|resistance)'):
+        resistance_materials(info, [(info.gds_pair(name), name)])
+
+
+@pytest.mark.parametrize('name', ['metal1_n_mom', 'cont_nsd_con', 'via1_drw'])
+@pytest.mark.parametrize('milliohms', [-1.0, math.nan, math.inf, math.ulp(0.0)])
+def test_resistance_conversion_cannot_create_an_ideal_connection(name: str, milliohms: float):
+    # A positive subnormal in mΩ can round to zero even before scaling by cut area.
+    info = TechInfo(ihp_sg13g2_tech(), None)
+    row = {'metal1_n_mom': info.layer_resistance_by_layer_name['Metal1'],
+           'cont_nsd_con': info.contact_resistance_by_device_layer_name['nsd_fet'],
+           'via1_drw': info.via_resistance_by_layer_name['Via1']}[name]
+    row.resistance = milliohms
+    with pytest.raises(RExtractionTechError, match=rf'{name}.*resistance'):
+        resistance_materials(info, [(info.gds_pair(name), name)])
+
+
+def test_explicit_ideal_and_small_positive_materials_remain_distinct():
+    info = TechInfo(ihp_sg13g2_tech(), None)
+    info.layer_resistance_by_layer_name['Metal1'].resistance = 0.0
+    info.contact_resistance_by_device_layer_name['nsd_fet'].resistance = 0.0
+    info.via_resistance_by_layer_name['Via1'].resistance = 0.0
+    request = r_extractor(info.tech).prepare_r_extractor_tech_pb(RExtractorTech())
+    assert {c.layer.lvs_layer_name: c.resistance for c in request.conductors}['metal1_n_mom'] == 0.0
+    cuts = {v.layer.lvs_layer_name: v.resistance for v in request.vias}
+    assert cuts['cont_nsd_con'] == cuts['via1_drw'] == 0.0
+
+    info.layer_resistance_by_layer_name['Metal1'].resistance = 1000 * math.ulp(0.0)
+    info.contact_resistance_by_device_layer_name['nsd_fet'].resistance = 1000.0
+    info.contact_by_contact_lvs_layer_name['cont_nsd_con'].width = 1e-160
+    request = r_extractor(info.tech).prepare_r_extractor_tech_pb(RExtractorTech())
+    assert {c.layer.lvs_layer_name: c.resistance for c in request.conductors}['metal1_n_mom'] == math.ulp(0.0)
+    assert {v.layer.lvs_layer_name: v.resistance for v in request.vias}['cont_nsd_con'] == 1e-160 ** 2 > 0
+
+
+@pytest.mark.parametrize('name,value', [
+    ('wire_algorithm', 79), ('substrate_algorithm', 0), ('wire_algorithm', True), ('substrate_algorithm', 1.0),
+    ('delaunay_b', math.nan), ('delaunay_b', -math.ulp(0.0)), ('delaunay_b', math.nextafter(DELAUNAY_B_MAX, math.inf)),
+    ('delaunay_amax', -1.0), ('delaunay_amax', math.inf), ('delaunay_amax', False),
+    ('via_merge_distance', math.inf), ('via_merge_distance', -math.ulp(0.0)), ('via_merge_distance', '0'),
+    ('skip_simplify', 1), ('skip_simplify', 'false'),
+])
+def test_invalid_resistance_options_leave_request_unchanged(name: str, value: object):
+    context = r_extractor(ihp_sg13g2_tech()).pex_context
+    request = RExtractorTech()
+    with pytest.raises(RExtractionTechError, match=name):
+        RExtractor(context, **{name: value}).prepare_r_extractor_tech_pb(request)
+    assert request == RExtractorTech()
+
+
+@pytest.mark.parametrize('minimum_b', [0, DELAUNAY_B_MAX])
+def test_resistance_triangulation_bounds_and_disabled_limits(minimum_b: float):
+    context = r_extractor(ihp_sg13g2_tech()).pex_context
+    request = RExtractor(context, delaunay_b=minimum_b, delaunay_amax=0, via_merge_distance=0) \
+        .prepare_r_extractor_tech_pb(RExtractorTech())
+    assert {(c.triangulation_min_b, c.triangulation_max_area) for c in request.conductors} == {(minimum_b, 0.0)}
+    assert {via.merge_distance for via in request.vias} == {0.0}
 
 
 @allure.parent_suite("Unit Tests")
