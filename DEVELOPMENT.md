@@ -927,6 +927,12 @@ It has, flat, with integer coordinates in database units:
   top circuit, whose union is the net's area
 - for each device terminal on a net: its polygons on each LVS layer
 
+For a selected device terminal, the capacitance engine groups its polygons into physical contacts
+on each LVS layer of the top circuit. Overlap or a shared edge connects pieces. A shared point alone
+keeps them separate. The channel mask uses the original pieces so an intermediate union cannot
+round diagonal intersections. These groups keep the device, terminal position and net of the snapshot.
+They have no persistent contact ID and imply no connection across layers.
+
 Each ring is simple, and each hole lies strictly inside its outer ring, touching no other ring, unlike the
 cutlines to holes that layouts have. The exporter merges each polygon to that form on its own, which keeps
 how the frontend divides the area of a net. Where a hole touches another ring at a point, it divides the

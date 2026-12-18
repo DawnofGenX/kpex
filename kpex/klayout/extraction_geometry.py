@@ -30,17 +30,20 @@ from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
-from functools import cached_property, cmp_to_key
+from dataclasses import dataclass
+from functools import cache, cached_property, cmp_to_key
 import hashlib
-from typing import Dict, Final, Iterable, List, Optional, Sequence, Set, Tuple
+from typing import Dict, Final, Iterable, Iterator, List, Optional, Sequence, Set, Tuple
 
 import klayout.db as kdb
 
 from ..common.artifacts import ArtifactError
 from ..common.connectivity_snapshot import snapshot_top_circuit, validate_connectivity_snapshot
 from ..common.extraction_geometry import EXTRACTION_GEOMETRY_SCHEMA_VERSION, validate_extraction_geometry
+from ..pex25d.validator import Polygon as GridPolygon, polygons_overlap
 from ..tech_info import TechInfo
 from ..types import GDSPair, LVSLayerName, NetName
+from ..util.disjoint_sets import DisjointSets
 from ..version import __version__
 from .connectivity_snapshot import export_connectivity_snapshot
 from .lvsdb_extractor import (
@@ -165,6 +168,11 @@ def extraction_geometry_regions(pex_context: KLayoutExtractionContext) -> Extrac
     return ExtractionGeometryRegions(geometry, snapshot, pex_context.tech)
 
 
+def _polygon_rings(polygon: kdb.Polygon) -> Rings:
+    return [[(point.x, point.y) for point in polygon.each_point_hull()],
+            *([(point.x, point.y) for point in polygon.each_point_hole(hole)] for hole in range(polygon.holes()))]
+
+
 def simple_polygons(polygon: kdb.Polygon) -> List[kdb.Polygon]:
     """
     :param polygon: as the layout has it, e.g. with its holes as cutlines of its outer ring, which retrace them
@@ -181,9 +189,7 @@ def simple_polygons(polygon: kdb.Polygon) -> List[kdb.Polygon]:
     #       grid unit (see exact_polygon). With their edges divided at these points, such polygons are divided by
     #       their own points, without the operations of KLayout
     merged = list(kdb.Region(polygon).merged(True, 0).each())
-    polygons = [[[(point.x, point.y) for point in part.each_point_hull()],
-                 *([(point.x, point.y) for point in part.each_point_hole(hole)] for hole in range(part.holes()))]
-                for part in merged]
+    polygons = [_polygon_rings(part) for part in merged]
     for merged_polygon, original, rings in zip(merged, polygons, _split(polygons)):
         if sum(map(len, rings)) == sum(map(len, original)) and len(set().union(*rings)) == sum(map(len, rings)):
             pieces.append(merged_polygon)
@@ -475,6 +481,59 @@ def exact_polygon(outer: List[kdb.Point], holes: Iterable[List[kdb.Point]]) -> k
     return polygon
 
 
+@dataclass(frozen=True)
+class _TerminalContact:
+    """One connected footprint of a device terminal on one original LVS layer."""
+    circuit_id: int
+    net_id: int
+    device_id: int
+    terminal_index: int
+    layer_id: int
+    # Keep the original division into simple polygons, including coincident pieces.
+    pieces: Tuple[kdb.Polygon, ...]
+
+
+def _share_edge(first: GridPolygon, second: GridPolygon) -> bool:
+    # Split at both polygons' vertices to match even a partial edge. A native edge
+    # intersection can bridge a gap narrower than one grid unit on a diagonal.
+    left, right = _split([list(first.rings()), list(second.rings())])
+    boundary = _edges(left)
+    return any((a, b) in boundary or (b, a) in boundary for a, b in _edges(right))
+
+
+def _contact_components(pieces: Sequence[kdb.Polygon]) -> Iterator[List[int]]:
+    """Partition a terminal's source polygons before rounding any intersections to the grid."""
+    if len(pieces) == 1:
+        yield [0]
+        return
+
+    @cache
+    def outline(index: int) -> GridPolygon:
+        outer, *holes = _polygon_rings(pieces[index])
+        return GridPolygon(outer, holes)
+
+    # Restrict the search to touching bounds. Overlap or a common edge connects the pieces,
+    # but a shared point alone has no width.
+    shapes = kdb.Shapes()
+    for index, piece in enumerate(pieces):
+        shapes.insert(kdb.PolygonWithProperties(piece, {'index': index}))
+    groups = DisjointSets(range(len(pieces)))
+    for index, piece in enumerate(pieces):
+        for candidate in shapes.each_touching(piece.bbox()):
+            other = candidate.property('index')
+            if other >= index or groups.find(index) == groups.find(other):
+                continue
+            # A grid-rounded intersection can miss positive area at an oblique tip.
+            first, second = outline(index), outline(other)
+            if _share_edge(first, second) or polygons_overlap(first, second):
+                groups.union(index, other)
+
+    members: Dict[int, List[int]] = defaultdict(list)
+    for index in range(len(pieces)):
+        members[groups.find(index)].append(index)
+    yield from members.values()
+
+
 class ExtractionGeometryRegions:
     """
     The shapes of an extraction geometry as KLayout regions, as the capacitance extraction of the 2.5D engine takes
@@ -547,6 +606,24 @@ class ExtractionGeometryRegions:
             return None
         return layer_region([(name, self._region(name)) for name in names], self.tech, mark_device_capacitor_plates)
 
+    def _terminal_contacts(self, device_class_ids: Set[int], terminal_index: int,
+                           layer_ids: Set[int]) -> Iterator[_TerminalContact]:
+        """Resolve selected contacts within the top circuit, before combining any layers or devices."""
+        circuit = snapshot_top_circuit(self.snapshot)
+        devices = {d.id: d for d in circuit.devices if d.device_class_id in device_class_ids}
+        for region in self.geometry.terminal_regions:
+            if region.terminal_index != terminal_index or region.layer_id not in layer_ids:
+                continue
+            device = devices.get(region.device_id)
+            if device is None or not region.polygons:
+                continue
+            net_id = device.terminal_net_ids[terminal_index]
+            what = f"terminal {terminal_index} of device {device.id} on layer {region.layer_id}"
+            pieces = [klayout_polygon(p, what) for p in region.polygons]
+            for component in _contact_components(pieces):
+                yield _TerminalContact(circuit.id, net_id, device.id, terminal_index, region.layer_id,
+                                       tuple(pieces[i] for i in component))
+
     @cached_property
     def mos_channels(self) -> kdb.Region:
         """
@@ -556,14 +633,11 @@ class ExtractionGeometryRegions:
         gate_poly_layer_ids = {layer.id for layer in self.geometry.layers
                                if self.tech.gds_pair_for_computed_layer_name.get(layer.lvs_layer_name) ==
                                gate_poly_gds_pair}
-        type_by_class_id = {device_class.id: device_class.type for device_class in self.snapshot.device_classes}
-        mosfet_ids = {device.id for device in snapshot_top_circuit(self.snapshot).devices
-                      if type_by_class_id[device.device_class_id] in (DeviceClass.MOSFET_3, DeviceClass.MOSFET_4)}
+        mosfet_classes = {c.id for c in self.snapshot.device_classes
+                          if c.type in (DeviceClass.MOSFET_3, DeviceClass.MOSFET_4)}
         channels = kdb.Region()
-        for region in self.geometry.terminal_regions:
-            if region.device_id in mosfet_ids and region.terminal_index == MOSFET_GATE_TERMINAL_INDEX and \
-                    region.layer_id in gate_poly_layer_ids:
-                what = f"the gate of device {region.device_id}"
-                for polygon in region.polygons:
-                    channels.insert(klayout_polygon(polygon, what))
+        for contact in self._terminal_contacts(mosfet_classes, MOSFET_GATE_TERMINAL_INDEX, gate_poly_layer_ids):
+            # Merge the original pieces only once. An intermediate union can round oblique edges.
+            for piece in contact.pieces:
+                channels.insert(piece)
         return channels.merged()
