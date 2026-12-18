@@ -349,6 +349,28 @@ def test_mixed_stanza_enablement_matches_apt(apt_dir: Path, apt_env: Dict[str, s
         assert source.read_text(encoding="utf-8") == contents
 
 
+@pytest.mark.parametrize("separator", ["", " ", "\t", " \t "])
+def test_deb822_stanza_boundary_matches_apt(apt_dir: Path, apt_env: Dict[str, str], separator: str):
+    # In a single stanza APT uses the last URIs field. Counting the first
+    # one as an archive would let us disable the only active source.
+    source = apt_dir / "sources.list.d/ubuntu.sources"
+    archive = "https://archive.ubuntu.com/ubuntu/"
+    contents = (f"Types: deb\nURIs: {archive}\nSuites: noble\nComponents: main\n{separator}\n"
+                f"Types: deb\nURIs: {RUNNER_FEED}\nSuites: nova\nComponents: main\n")
+    source.write_text(contents, encoding="utf-8")
+    requests = _update_uris(apt_env)
+    assert RUNNER_FEED in requests
+    if archive in requests:
+        configure_apt(apt_dir)
+        assert MIRROR_URI in _update_uris(apt_env)
+        assert RUNNER_FEED not in _update_uris(apt_env)
+    else:
+        with pytest.raises(ValueError, match="No active Ubuntu archive"):
+            configure_apt(apt_dir)
+        assert source.read_text(encoding="utf-8") == contents
+        assert not (apt_dir / "apt.conf.d").exists()
+
+
 def test_native_apt_accepts_generated_sources_and_effective_limits(apt_dir: Path, apt_env: Dict[str, str]):
     source = apt_dir / "sources.list.d/ubuntu.sources"
     source.write_text("Types: deb\nURIs: http://us-west-2.ec2.archive.ubuntu.com/ubuntu/\n"
