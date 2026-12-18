@@ -41,11 +41,10 @@ from .magic_ext_data_structures import (
 )
 
 
-def parse_magic_pex_run(run_dir: Path) -> MagicPEXRun:
-    # search for <cell>.ext files (C related)
-    # search for <cell>.res.ext files (R related)
-    # ext_files = [f.resolve() for f in self.magic_log_dir_path.glob('*.ext')]
-    ext_files = run_dir.glob('*.ext')
+def parse_magic_pex_run(run_dir: Path, *, ext_files: Optional[Iterable[Path]] = None) -> MagicPEXRun:
+    """Parse the specified extraction files, or discover cells for standalone directory analysis."""
+    if ext_files is None:
+        ext_files = run_dir.glob('*.ext')
 
     main_paths_by_cell_name: Dict[CellName, Path] = dict()
     res_paths_by_cell_name: Dict[CellName, Path] = dict()
