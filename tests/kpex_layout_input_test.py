@@ -29,7 +29,7 @@ which 'kpex pex25d' imports with its board stack instead of a PDK
 
 import json
 from pathlib import Path
-from typing import List, Tuple
+from typing import List, Optional, Tuple
 import zipfile
 
 import allure
@@ -89,11 +89,14 @@ def without_settings_digest(file: PEX25DFile) -> PEX25DFile:
 
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Gerber", "PEX25D")
+@pytest.mark.parametrize('environment_pdk', [None, 'sky130A'], ids=['no-pdk', 'environment-pdk'])
 @pytest.mark.parametrize('archive', [True, False], ids=['zip', 'directory'])
-def test_gerber_job_is_imported_as_pex25d_import_does_without_a_pdk(archive: bool, tmp_path: Path,
-                                                                     monkeypatch: pytest.MonkeyPatch):
+def test_gerber_job_is_imported_as_pex25d_import_does_without_a_pdk(archive: bool, environment_pdk: Optional[str],
+                                                                     tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     # NOTE: the default PDK of the environment, e.g. of IIC-OSIC-TOOLS, is no --pdk given for the board
-    monkeypatch.setenv('PDK', 'sky130A')
+    monkeypatch.delenv('PDK', raising=False)
+    if environment_pdk is not None:
+        monkeypatch.setenv('PDK', environment_pdk)
     job = zipped(ARTWORK, tmp_path / 'board.zip') if archive else ARTWORK
     out_file = tmp_path / 'board.pex25d.pb'
     code, output = kpex_pex25d(tmp_path, '--layout', str(job), '--gerber-settings', str(SETTINGS),
@@ -228,6 +231,27 @@ def test_options_that_need_the_other_kind_of_layout_are_usage_errors(arguments: 
     code, output = run_cli(KpexCLI().main, ['kpex', *arguments, '--out-dir', str(tmp_path)])
     assert code == ExitCode.USAGE, output
     assert message in ' '.join(output.split())
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Gerber", "PEX25D")
+@pytest.mark.parametrize('pdk_source', ['none', 'environment', 'option'])
+def test_layout_that_cannot_be_read_is_an_error_whatever_the_pdk(pdk_source: str, tmp_path: Path,
+                                                                 monkeypatch: pytest.MonkeyPatch):
+    # NOTE: a layout that can't be read is of no known kind, which decides whether the run needs a PDK:
+    #       without one, the run must not resolve a technology, with one, it is no LVS input either
+    monkeypatch.delenv('PDK', raising=False)
+    if pdk_source == 'environment':
+        monkeypatch.setenv('PDK', 'sky130A')
+    missing, out_file, out_result = tmp_path / 'board.zip', tmp_path / 'board.pex25d', tmp_path / 'result.json'
+    code, output = kpex_pex25d(tmp_path, *(['--pdk', 'sky130A'] if pdk_source == 'option' else []),
+                               '--layout', str(missing), '--gerber-settings', str(SETTINGS),
+                               '--out-result', str(out_result), '--out-file', str(out_file))
+    assert code == ExitCode.DIAGNOSTIC_ERRORS, output
+    message = f"Can't read layout file at path {missing}"
+    assert message in output
+    assert message in json.loads(out_result.read_text(encoding='utf-8'))['errors']
+    assert not out_file.exists()
 
 
 @allure.parent_suite("Unit Tests")

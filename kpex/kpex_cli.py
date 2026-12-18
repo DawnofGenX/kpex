@@ -1014,7 +1014,7 @@ class KpexCLI:
             try:
                 found = layout_format(Path(args.layout_path))
             except OSError:
-                return None
+                return None  # NOTE: validate_args reports it, also without a PDK
         if found != LayoutFormat.GERBER_JOB:
             board_options = [name for name, given in (
                 ('--gerber-settings', getattr(args, 'gerber_settings_path', None) is not None),
@@ -1125,6 +1125,13 @@ class KpexCLI:
                 parser.error(f"--out-pex-input: {exc}")
 
     @staticmethod
+    def unreadable_layout_message(path: str) -> str:
+        """
+        :return: the error of a --layout that can't be read, of a kind that is unknown: a layout for LVS or a board
+        """
+        return f"Can't read layout file at path {path}"
+
+    @staticmethod
     def _select_board_stack(args: argparse.Namespace) -> bool:
         """
         Reads --gerber-settings and selects the board stack of the Gerber fabrication job, before its artwork is read
@@ -1230,6 +1237,11 @@ class KpexCLI:
             args.output_dir_path = directory
 
         gerber_job = getattr(args, 'layout_format', None) == LayoutFormat.GERBER_JOB
+        if args.pdk is None and args.layout_path is not None and getattr(args, 'layout_format', None) is None:
+            # NOTE: of a layout that can't be read, the kind is unknown, and so whether the run needs a PDK,
+            #       without which it has no technology to resolve
+            error(KpexCLI.unreadable_layout_message(args.layout_path))
+            raise ArgumentValidationError(f"Can't read {args.layout_path}")
         if gerber_job:
             args.tech_info = None  # NOTE: a board has its board stack
         elif replay_path is None:
@@ -1421,7 +1433,7 @@ class KpexCLI:
                     info(f"Layout input file passed, running in LVS mode")
             args.input_mode = InputMode.LAYOUT
             if not os.path.isfile(args.layout_path):
-                error(f"Can't read layout file (LVS input) at path {args.layout_path}")
+                error(KpexCLI.unreadable_layout_message(args.layout_path))
                 found_errors = True
             else:
                 args.layout = kdb.Layout()

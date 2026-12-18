@@ -940,7 +940,7 @@ def test_out_result_of_arguments_that_name_no_run_directory(tmp_path, out_dir: s
         with open(out_result_path, encoding='utf-8') as f:
             result = json.load(f)
         assert result['exit_code'] == 1
-        assert f"Can't read layout file (LVS input) at path {gds_path}" in result['errors']
+        assert f"Can't read layout file at path {gds_path}" in result['errors']
     else:
         assert not out_result_path.exists()
 
