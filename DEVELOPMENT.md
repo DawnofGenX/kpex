@@ -1076,6 +1076,13 @@ the solver settings to `RExtractorTech`. These settings select square counting o
 and for substrate, wells and implants, control triangulation and via merging, and specify whether to
 simplify the network. Building the geometry and extracting the network still require KLayout.
 
+By default, `R` and `RC` choose the wire algorithm separately for each net and conductor layer.
+They use tessellation when the metal has sloping edges. Square counting along a coordinate axis
+would give half the resistance of a 45° wire. They also use tessellation for a rectangular sheet
+with point pins at different positions across its width, or a square with distinct point pins.
+Square counting can put those pins on the same cross-section and short them.
+Other wire layers use square counting. An explicit `wire_algorithm` overrides this choice.
+
 ### Device capacitance comparisons
 
 `kpex extract --check-device-caps` compares the coupling within metal capacitor recognition

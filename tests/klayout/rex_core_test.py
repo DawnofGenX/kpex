@@ -360,6 +360,35 @@ def test_connected_pin_locations_and_resistance(metal: kdb.Region, algorithm: RE
     assert element.resistance == pytest.approx(resistance)
 
 
+def test_automatic_wire_algorithm_is_local_to_each_net_and_layer():
+    tech, _ = via_stack('box')
+    tech.ClearField('vias')
+    for conductor in tech.conductors:
+        conductor.ClearField('algorithm')
+        conductor.triangulation_min_b = 0.5
+    before = tech.SerializeToString()
+    # Swap the layers between nets to expose a stale choice. Pins at different
+    # heights on separate strips still count exactly ten squares.
+    straight = kdb.Region(kdb.Box(0, -50, 1000, 50))
+    straight.insert(kdb.Box(0, 150, 1000, 250))
+    diagonal = kdb.Region(kdb.Path([kdb.Point(0, 0), kdb.Point(10100, 10100)], 141))
+    for i, j in ((0, 1), (1, 0)):
+        ports = {i: [kdb.Point(50, 50), kdb.Point(10050, 10050)],
+                 j: [kdb.Point(x, y) for y in (0, 200) for x in (0, 1000)]}
+        network = extract_resistor_network(tech, {i: diagonal, j: straight}, ports, {}, 0.001)
+        # At 45° the snapped width is 100√2 DBU and the pin separation 10000√2 DBU.
+        assert [e.resistance() for e in network.each_element() if e.a().layer() == i] == pytest.approx([100], rel=0.01)
+        assert [e.resistance() for e in network.each_element() if e.a().layer() == j] == pytest.approx([10, 10])
+        assert tech.SerializeToString() == before
+
+
+def test_unknown_wire_algorithm_is_not_a_default():
+    tech, regions = via_stack('box')
+    tech.conductors[0].algorithm = 79
+    with pytest.raises(RExtractionTechError, match='algorithm 79'):
+        extract_stack(tech, regions)
+
+
 def test_coincident_pins_keep_their_short_and_sheet_resistance():
     # The two labels on the left are one electrical node, one square from B.
     pins = [(0, -3, 0, 'A'), (0, -3, 0, 'C'), (0, 3, 0, 'B')]

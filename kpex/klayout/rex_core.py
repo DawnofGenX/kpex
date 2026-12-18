@@ -22,7 +22,7 @@
 # --------------------------------------------------------------------------------
 #
 
-from typing import Dict, List, Tuple
+from typing import Dict, List, Sequence, Tuple
 
 import klayout.db as kdb
 import klayout.pex as klp
@@ -30,6 +30,7 @@ import klayout.pex as klp
 from kpex.klayout.via_geometry import (
     INTERIOR_CONTACT_SCALE, partition_via_cuts, via_contact, via_grid_scale, via_grid_transform,
 )
+from kpex.rcx25.r._materials import RExtractionTechError
 
 from kpex_protobuf.kpex.klayout.r_extractor_tech_pb2 import RExtractorTech as pb_RExtractorTech
 
@@ -46,6 +47,9 @@ def klayout_r_extractor_tech(pb_tech: pb_RExtractorTech) -> klp.RExtractorTech:
                 kly_c.algorithm = klp.Algorithm.SquareCounting
             case pb_RExtractorTech.Algorithm.ALGORITHM_TESSELATION:
                 kly_c.algorithm = klp.Algorithm.Tesselation
+            case _:
+                raise RExtractionTechError(f"Unresolved KLayout resistance algorithm {pb_c.algorithm} "
+                                           f"on layer {pb_c.layer.id}, expected square counting or tessellation")
         kly_c.triangulation_min_b = pb_c.triangulation_min_b
         kly_c.triangulation_max_area = pb_c.triangulation_max_area
         kly_c.resistance = pb_c.resistance
@@ -134,6 +138,31 @@ def _via_ports(cuts: kdb.Region, scale: int) -> kdb.Region:
     return ports
 
 
+def _needs_tessellation(metal: kdb.Region, points: Sequence[kdb.Point]) -> bool:
+    # Square counting projects length and width onto the axes, halving
+    # the number of squares in a 45° strip (#889).
+    if not metal.is_box() and not metal.non_rectilinear().is_empty():
+        return True
+    if len(points) < 2:
+        return False
+
+    # A rectangle is counted along its long axis. Distinct pins across
+    # its width can collapse onto one cross-section. A square has no
+    # preferred axis, so use the same model for either orientation.
+    pins = kdb.Shapes()
+    for point in points:
+        pins.insert(kdb.Box(point, point))
+    for sheet in metal.each_merged():
+        if sheet.is_box():
+            box = sheet.bbox()
+            locations = [shape.box.p1 for shape in pins.each_touching(box)]
+            if box.width() >= box.height() and len({p.y for p in locations}) > 1:
+                return True
+            if box.height() >= box.width() and len({p.x for p in locations}) > 1:
+                return True
+    return False
+
+
 def extract_resistor_network(tech: pb_RExtractorTech,
                              regions: Dict[int, kdb.Region],
                              vertex_ports: Dict[int, List[kdb.Point]],
@@ -141,6 +170,13 @@ def extract_resistor_network(tech: pb_RExtractorTech,
                              dbu: float) -> klp.RNetwork:
     """Scale conductors, cuts and ports together while retaining physical units."""
     net_tech, net_regions = prepare_via_regions(tech, regions)
+    for conductor in net_tech.conductors:
+        if conductor.algorithm == pb_RExtractorTech.ALGORTTHM_UNSPECIFIED:
+            layer = conductor.layer.id
+            conductor.algorithm = pb_RExtractorTech.ALGORITHM_SQUARE_COUNTING
+            if (conductor.resistance > 0 and layer in net_regions
+                    and _needs_tessellation(net_regions[layer], vertex_ports.get(layer, ()))):
+                conductor.algorithm = pb_RExtractorTech.ALGORITHM_TESSELATION
     cut_layers = {via.layer.id for via in net_tech.vias}.intersection(net_regions)
     scales = {layer: via_grid_scale(net_regions[layer].each_merged()) for layer in cut_layers}
     scale = max(scales.values(), default=1)
