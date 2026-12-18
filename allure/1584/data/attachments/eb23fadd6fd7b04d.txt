@@ -1,1 +1,0 @@
-c0004-r07 stopped, see /private/var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/pytest-of-runner/pytest-0/test_solve_deadline_tracks_sel3/attempts/c0004-r07-6eea4bbad3f24b6da4e3fa53b042b452
