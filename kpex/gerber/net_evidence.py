@@ -38,7 +38,7 @@ import klayout.db as kdb
 from kpex.klayout.native_coordinates import is_supported_native_coordinate
 
 from .artwork import BoardArtwork, render_images
-from .commands import GRID_UM, Attribute, GerberCoordinates, GerberError, commands, ordered_repeats
+from .commands import GRID_UM, Attribute, GerberCoordinates, GerberError, commands, decode_attribute, ordered_repeats
 from .drills import nc_image
 from .inventory import ArtworkFile, is_nc_program
 
@@ -48,12 +48,7 @@ def _net_value(attr: Attribute, path: str) -> Optional[str]:
         raise GerberError(f'{path}:{attr.line}: multiple nets on one object (net tie) are unsupported')
     if not attr.values:
         return None
-    def decode(match: re.Match) -> str:
-        value = int(match[1] or match[2], 16)
-        if value > 0x10ffff or 0xd800 <= value <= 0xdfff:
-            raise GerberError(f'{path}:{attr.line}: invalid Unicode escape in net name')
-        return chr(value)
-    name = re.sub(r'\\u([0-9a-fA-F]{4})|\\U([0-9a-fA-F]{8})', decode, attr.values[0])
+    name = decode_attribute(attr.values[0], f'{path}:{attr.line}')
     return None if name in ('', 'N/C') else name
 
 

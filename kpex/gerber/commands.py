@@ -111,6 +111,17 @@ def nc_attributes(text: str) -> Iterator[Attribute]:
         offset += len(value)
 
 
+def decode_attribute(value: str, where: str) -> str:
+    """Decode after splitting the fields so an escaped comma stays in its field."""
+    def decode(match: re.Match) -> str:
+        code = int(match[1] or match[2], 16)
+        if code > 0x10ffff or 0xd800 <= code <= 0xdfff:
+            raise GerberError(f'{where}: invalid Unicode escape in attribute')
+        return chr(code)
+
+    return re.sub(r'\\u([0-9a-fA-F]{4})|\\U([0-9a-fA-F]{8})', decode, value)
+
+
 def file_attributes(attributes: Tuple[Attribute, ...], filename: str) -> Dict[str, Tuple[str, ...]]:
     result: Dict[str, Tuple[str, ...]] = {}
     for item in attributes:

@@ -327,7 +327,10 @@ def test_plated_object_names_its_wall_and_detects_conflicting_pad(tmp_path: Path
 
 @pytest.mark.parametrize('suffix', ['gbr', 'xnc'])
 @pytest.mark.parametrize('tool,plated', [('ViaDrill', True), ('ComponentDrill,PressFit', True),
-                                          ('MechanicalDrill,Breakout', False)])
+                                          ('MechanicalDrill,Breakout', False),
+                                          (r'Via\u0044rill', True),
+                                          (r'ComponentDrill,Press\U00000046it', True),
+                                          (r'MechanicalDrill,Break\u006Fut', False)])
 def test_drill_function_must_agree_with_plating(tmp_path: Path, suffix: str, tool: str, plated: bool):
     def job(is_plated: bool) -> str:
         role = 'Plated,1,2,PTH' if is_plated else 'NonPlated,1,2,NPTH'
@@ -397,3 +400,32 @@ def test_gerber_tool_must_survive_the_grid(tmp_path: Path):
     assert drill_job(tmp_path, via(2), 'gbr').bores.count() == 1
     with pytest.raises(GerberError, match=r'holes.gbr:\d+.*grid'):
         drill_job(tmp_path, via(1), 'gbr')
+
+
+def test_plated_rout_must_remain_open(tmp_path: Path):
+    # The last side would isolate a second plated wall on a central island.
+    outline = rectangle(1500000, 2500000, 2500000, 3500000)
+    open_slot = outline.rsplit('\n', 1)[0]
+
+    def rout(path: str) -> BoardConnectivity:
+        data = image('Plated,1,2,PTH,Rout', 'D10*\n' + path, definitions='%ADD10C,0.2*%')
+        return drill_job(tmp_path, data, 'gbr')
+
+    assert len(rout(open_slot).components) == 1
+    # A move back to the start lifts the tool and must not close the chain.
+    assert len(rout(open_slot + '\nX1500000Y2500000D02*').components) == 1
+    with pytest.raises(GerberError, match=r'holes.gbr:\d+: .*closed'):
+        rout(outline)
+
+
+@pytest.mark.parametrize('scale', ['0.25', '0.5', '1', '1.00'])
+def test_scale_change_cannot_silently_remove_a_drill_hit(tmp_path: Path, scale: str):
+    # The first bore uses the declared diameter. Scaling only the second
+    # flash to half a grid unit used to make it disappear without an error.
+    draw = f'D10*\nX8000000Y5000000D03*\n%LS{scale}*%\nX2000000Y3000000D03*'
+    data = image('Plated,1,2,PTH', draw, definitions='%ADD10C,0.000002*%')
+    if scale in ('1', '1.00'):
+        assert drill_job(tmp_path, data, 'gbr').bores.count() == 2
+    else:
+        with pytest.raises(GerberError, match=r'holes.gbr:\d+: .*scaling'):
+            drill_job(tmp_path, data, 'gbr')

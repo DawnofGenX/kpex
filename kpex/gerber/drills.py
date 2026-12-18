@@ -26,18 +26,18 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import PurePosixPath
 import re
-from typing import Dict, Final, Optional, Tuple
+from typing import Dict, Final, Optional, Set, Tuple
 
 import klayout.db as kdb
 
 from kpex.klayout.native_coordinates import is_supported_native_coordinate
 
 from .artwork import BoardArtwork, render_images
-from .commands import GerberCoordinates, GerberError, commands, normalized_artwork
+from .commands import GerberCoordinates, GerberError, commands, decode_attribute, normalized_artwork
 from .inventory import ArtworkFile, is_nc_program
 
 
@@ -228,6 +228,39 @@ def nc_image(item: ArtworkFile, *, retain_names: bool = False) -> str:
     return '\n'.join([*output, 'M02*'])
 
 
+@dataclass
+class _Rout:
+    """Track Gerber draws until a move or flash starts a new path."""
+
+    point: Tuple[int, int] = (0, 0)
+    operation: int = 2
+    visited: Set[Tuple[int, int]] = field(default_factory=set)
+
+    def observe(self, text: str, coordinates: GerberCoordinates, where: str):
+        x, y = self.point
+        motion = False
+        for key, raw in re.findall(r'([GDXYIJ])([+-]?\d+)', text):
+            if key == 'G' and int(raw) in (36, 37):
+                raise GerberError(f'{where}: a filled region is not a drill or rout operation')
+            if key == 'D' and int(raw) in (1, 2, 3):
+                self.operation = int(raw)
+            if key in 'XYIJ':
+                motion = True
+                if key == 'X':
+                    x = coordinates.decode(key, raw, where)
+                elif key == 'Y':
+                    y = coordinates.decode(key, raw, where)
+        if self.operation != 1:
+            self.visited.clear()
+        elif motion:
+            # Gerber §6.6 permits an open slot. Returning to a previous
+            # vertex cuts out an island whose two rims would be plated.
+            self.visited.add(self.point)
+            if (x, y) in self.visited:
+                raise GerberError(f'{where}: closed drill rout, use the board profile for cutouts')
+        self.point = (x, y)
+
+
 def _drill_stream(item: ArtworkFile, count: int) -> str:
     kind, *fields = item.function.split(',')
     hole_type = 'PTH' if kind == 'Plated' else 'NPTH'
@@ -239,19 +272,20 @@ def _drill_stream(item: ArtworkFile, count: int) -> str:
         if attr.command == 'TA' and attr.name == '.AperFunction':
             # Gerber drill functions (2026.05, p. 153) also imply plating without
             # an explicit Plated or NonPlated qualifier.
-            functions = set(attr.values)
+            functions = {decode_attribute(value, f'{item.path}:{attr.line}') for value in attr.values}
             plated = 'Plated' in functions or 'ViaDrill' in functions or {'ComponentDrill', 'PressFit'} <= functions
             bare = 'NonPlated' in functions or ('MechanicalDrill' in functions and
                                                 ('Breakout' in functions or 'BreakOut' in functions))
             if (plated and kind != 'Plated') or (bare and kind != 'NonPlated'):
                 raise GerberError(f'{item.path}:{attr.line}: conflicting tool plating and file role')
-            if {'BackDrill', 'Blind', 'Buried'} & set(attr.values):
+            if {'BackDrill', 'Blind', 'Buried'} & functions:
                 raise GerberError(f'{item.path}:{attr.line}: unsupported partial-depth tool {attr.values}')
     if item.polarity != 'Positive':
         raise GerberError(f'{item.path}: drill plot needs positive finished bores')
     if is_nc_program(item.text):
         return nc_image(item)
     coordinates = GerberCoordinates()
+    rout = _Rout()
     for cmd in commands(item.text, item.path):
         where = f'{item.path}:{cmd.line}'
         if cmd.extended:
@@ -264,8 +298,10 @@ def _drill_stream(item: ArtworkFile, count: int) -> str:
                     raise GerberError(f'{where}: drill diameter must span at least two artwork grid units')
             if cmd.body.startswith('AB'):
                 raise GerberError(f'{where}: aperture blocks are unsupported in drill plots')
-        elif not re.match(r'^G0?4', cmd.body) and re.search(r'G0*3[67](?!\d)', ''.join(cmd.body.split())):
-            raise GerberError(f'{where}: a filled region is not a drill or rout operation')
+            if cmd.body.startswith('LS') and not re.fullmatch(r'LS\+?0*1(?:\.0*)?', cmd.body):
+                raise GerberError(f'{where}: drill tool scaling is unsupported, use the finished diameter')
+        elif not re.match(r'^G0?4', cmd.body):
+            rout.observe(''.join(cmd.body.split()), coordinates, where)
     return normalized_artwork(item.text, item.path, False)
 
 
