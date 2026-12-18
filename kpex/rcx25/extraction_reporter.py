@@ -28,16 +28,15 @@ import klayout.rdb as rdb
 import klayout.db as kdb
 
 from .extraction_results import *
+from .r._diagnostics import element_marker, node_marker, point_marker_box
 from .types import EdgeNeighborhood
 from ..types import LayerName
 from kpex.rcx25.c.geometry_restorer import GeometryRestorer
 from kpex.klayout.output_files import write_output_file
 from kpex.klayout.shapes_pb2_converter import ShapesConverter
 
-import kpex_protobuf.kpex.geometry.shapes_pb2 as shapes_pb2
 import kpex_protobuf.kpex.layout.device_pb2 as device_pb2
 import kpex_protobuf.kpex.layout.pin_pb2 as pin_pb2
-import kpex_protobuf.kpex.layout.location_pb2 as location_pb2
 import kpex_protobuf.kpex.klayout.r_extractor_tech_pb2 as r_extractor_tech_pb2
 import kpex_protobuf.kpex.r.r_network_pb2 as r_network_pb2
 import kpex_protobuf.kpex.request.pex_request_pb2 as pex_request_pb2
@@ -293,7 +292,7 @@ class ExtractionReporter:
             category,
             f"{pin.label} (net {pin.net_name} on layer {pin.layer.canonical_layer_name})"
         )
-        marker_box = self.marker_box_for_pb_point(pin.label_point)
+        marker_box = point_marker_box(pin.label_point)
         self.output_shapes(cat_pin, "label point",
                            [self.shapes_converter.klayout_box(marker_box)])
 
@@ -390,79 +389,20 @@ class ExtractionReporter:
         for network in result.networks:
             self.output_rex_result_network(network)
 
-    def marker_box_for_pb_point(self, point: shapes_pb2.Point) -> shapes_pb2.Box:
-        sized_value = 5
-        box = shapes_pb2.Box()
-        box.lower_left.x = point.x - sized_value
-        box.lower_left.y = point.y - sized_value
-        box.upper_right.x = point.x + sized_value
-        box.upper_right.y = point.y + sized_value
-        if point.net:
-            box.net = point.net
-        return box
-
-    def marker_box_for_node_location(self, node: r_network_pb2.RNode) -> kdb.Box:
-        box: shapes_pb2.Box
-        match node.location.kind:
-            case location_pb2.Location.Kind.LOCATION_KIND_POINT:
-                # create marker around point for better visiblity
-                box = self.marker_box_for_pb_point(node.location.point)
-            case location_pb2.Location.Kind.LOCATION_KIND_BOX:
-                box = node.location.box
-            case _:
-                raise NotImplementedError("unknown location type: {node.location_type}")
-        return self.shapes_converter.klayout_box(box)
-
-    def marker_arrow_between_nodes(self,
-                                   node_a: r_network_pb2.RNode,
-                                   node_b: r_network_pb2.RNode) -> kdb.Polygon:
-        a_center = self.marker_box_for_node_location(node_a).center()
-        b_center = self.marker_box_for_node_location(node_b).center()
-        path = kdb.Path([self.shapes_converter.klayout_point(a_center),
-                         self.shapes_converter.klayout_point(b_center)],
-                        width=5)
-        return path.polygon()
-
     def output_node(self,
                     node: r_network_pb2.RNode,
                     category: rdb.RdbCategory):
-        node_kind: str
-        match node.node_kind:
-            case r_network_pb2.RNode.Kind.KIND_UNSPECIFIED:
-                node_kind = '???'
-            case r_network_pb2.RNode.Kind.KIND_PIN:
-                node_kind = 'Pin'
-            case r_network_pb2.RNode.Kind.KIND_DEVICE_TERMINAL:
-                node_kind = 'Device Terminal'
-            case r_network_pb2.RNode.Kind.KIND_WIRE_JUNCTION:
-                node_kind = 'Wire Junction'
-            case r_network_pb2.RNode.Kind.KIND_VIA_JUNCTION:
-                node_kind = 'Via Junction'
-            case r_network_pb2.RNode.Kind.KIND_EXCLUSION_PORT:
-                node_kind = 'Exclusion Port'
-            case _:
-                raise NotImplementedError()
-
-        node_title = f"[{node_kind}] {node.node_name}, port net {node.net_name}, " \
-                     f"layer {node.layer_name}"
-        sh = kdb.Shapes()
-        sh.insert(self.marker_box_for_node_location(node))
-        self.output_shapes(category, node_title, sh)
+        title, box = node_marker(node)
+        shapes = kdb.Shapes()
+        shapes.insert(self.shapes_converter.klayout_box(box))
+        self.output_shapes(category, title, shapes)
 
     def output_element(self,
                        element: r_network_pb2.RElement,
                        node_id_to_node: Dict[int, r_network_pb2.RNode],
                        category: rdb.RdbCategory):
-        a = node_id_to_node[element.node_a.node_id]
-        b = node_id_to_node[element.node_b.node_id]
-
-        if element.resistance >= 0.001:
-            ohm = f"{round(element.resistance, 3)} Ω"
-        else:
-            ohm = f"{round(element.resistance * 1000.0, 6)} mΩ"
-
-        element_title = f"{a.node_name} ({a.layer_name}) ↔︎ " \
-                        f"{b.node_name} ({b.layer_name})" \
-                        f": {ohm}"
-        polygon = self.marker_arrow_between_nodes(a, b)
-        self.output_shapes(category, element_title, [polygon])
+        title, first, last = element_marker(element, node_id_to_node)
+        # Keep the report's integer box centers, including rounding at half a DBU.
+        path = kdb.Path([self.shapes_converter.klayout_box(first).center(),
+                         self.shapes_converter.klayout_box(last).center()], width=5)
+        self.output_shapes(category, title, [path.polygon()])
