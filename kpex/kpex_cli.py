@@ -3086,7 +3086,7 @@ class KpexCLI:
                         lvs_needed = False
 
                 if lvs_needed:
-                    if args.run_2_5D:
+                    if getattr(args, 'run_2_5D', False):
                         outputs = [Path(lvs_log_path), Path(lvs_netlist_path)]
                         problem = next(self.unsafe_preparation_files(outputs), None)
                         if problem:
