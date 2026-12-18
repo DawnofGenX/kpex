@@ -1283,6 +1283,27 @@ def test_out_result_below_netlist_outside_output_directory(tmp_path: Path):
 
 
 @allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Netlist")
+@pytest.mark.parametrize('engine', ['--2.5D', '--magic', '--fastercap', '--fastcap'])
+def test_missing_netlist_directory_fails_before_extraction(tmp_path: Path, engine: str):
+    destination = tmp_path / 'missing' / 'nested' / 'net.spice'
+    code, output = run_to_engine_validation(tmp_path, engine, '--out-netlist', str(destination))
+    assert code == ExitCode.USAGE, output
+    assert '--out-netlist' in output and str(destination) in ' '.join(output.split())
+    assert not destination.parent.exists()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Netlist")
+@pytest.mark.parametrize('option', ['--out-netlist', '--out_spice'])
+def test_netlist_can_use_run_directory_created_during_validation(tmp_path: Path, option: str):
+    destination = tmp_path / 'nfet_li1__nfet_li1' / 'copy.spice'
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, tmp_path, option, str(destination))
+    assert code == 0, output
+    assert spice_netlist_ports(str(destination)) == ['D', 'G', 'S', 'sky130_gnd']
+
+
+@allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File")
 @pytest.mark.parametrize('target_exists', [True, False])
 def test_out_result_directory_in_linked_run_directory(tmp_path: Path, target_exists: bool):

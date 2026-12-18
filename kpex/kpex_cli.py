@@ -397,7 +397,8 @@ class KpexCLI:
             add_argument_with_former_name(group_pex, "--out-netlist", "--out_netlist", "-o",
                                           dest="output_netlist_path", default=None,
                                           help="Optional additional output path of the netlist, of one engine only, "
-                                               "in the --netlist-format (default is none)")
+                                               "in the --netlist-format. The directory must exist before "
+                                               "extraction starts (default is none)")
             # NOTE: deprecated, the name of --out-netlist before --netlist-format
             group_pex.add_argument("--out_spice", dest="output_spice_path", default=None, help=argparse.SUPPRESS)
             add_argument_with_former_name(group_pex, "--netlist-format", "--netlist_format", dest="netlist_format",
@@ -1528,6 +1529,19 @@ class KpexCLI:
                 error(problem)
                 found_errors = True
 
+        # A copy inside the new run directory is valid. Check once it exists and the
+        # options have passed the alias checks, before running LVS or any engine.
+        if not found_errors and args.command == 'extract' and args.output_netlist_path is not None:
+            destination = args.output_netlist_path
+            try:
+                check_file_spelling(destination)
+                if not Path(destination).parent.is_dir() or os.path.isdir(destination):
+                    error(f"--out-netlist {destination}: choose a file in an existing directory")
+                    sys.exit(ExitCode.USAGE)
+            except OSError as exc:
+                error(f"--out-netlist {destination!r}: {exc}")
+                sys.exit(ExitCode.USAGE)
+
         # Validate paths before writing scratch files, even when the executable check below fails.
         if not found_errors and args.saved_result is None:
             if args.gds_path and args.effective_gds_path != args.gds_path:
@@ -2373,7 +2387,9 @@ class KpexCLI:
         yield from cls.unsafe_preparation_files(cls.in_place_2_5d_outputs(args))
         # The default SPICE writer replaces a regular file. An explicit copy opens it in place.
         pex_input = cls.pex_input_output(args)
-        yield from cls.unsafe_preparation_files(path for item, path in cls.other_output_files(args)
+        # A later output can make a parent before '..' traversable, exposing an existing link.
+        # Diagnose that collision before rejecting a missing directory, also for VACASK options.
+        yield from cls.unsafe_preparation_files(write_destination(path) for item, path in cls.other_output_files(args)
                                                 if (item, path) not in pex_input)
 
     @classmethod
