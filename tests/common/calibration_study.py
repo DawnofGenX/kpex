@@ -186,8 +186,10 @@ def mock_solver(monkeypatch: pytest.MonkeyPatch, matrix_for_case: Callable[[str,
     install_calibration_solver(monkeypatch, run)
 
     if not export_geometry:
-        def export(self: Any, scene: Any, *, output_dir_path: str, prefix: str = '',
-                   options: Any = None) -> List[str]:
+        from kpex.fastercap.pex25d_exporter import FasterCapDeck, FasterCapSceneExporter
+
+        def export_deck(self: Any, scene: Any, *, output_dir_path: str, prefix: str = '',
+                        options: Any = None) -> FasterCapDeck:
             # Only the numerical runner above consumes this synthetic deck. Two
             # files retain the normal manifest and artifact-integrity checks.
             directory = Path(output_dir_path)
@@ -199,9 +201,10 @@ def mock_solver(monkeypatch: pytest.MonkeyPatch, matrix_for_case: Callable[[str,
             deck = directory / (stem + '.lst')
             deck.write_text('* Synthetic input; solver results are supplied by the test\n'
                             f'C {panels.name} 1.0 0 0 0\n', encoding='utf-8')
-            return [str(deck), str(panels)]
+            return FasterCapDeck(paths=[str(deck), str(panels)],
+                                 conductor_ids=[label.split('_', 1)[1] for label in conductor_labels])
 
-        monkeypatch.setattr('kpex.fastercap.pex25d_exporter.FasterCapSceneExporter.export', export)
+        monkeypatch.setattr(FasterCapSceneExporter, 'export_deck', export_deck)
 
 
 def wire_patterns_and_coupling(*, holdout_offset_f: float = 0, mesh_training_offset_f: float = 0,

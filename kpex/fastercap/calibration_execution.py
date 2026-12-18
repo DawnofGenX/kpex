@@ -131,14 +131,21 @@ def export_inputs(scene: Any, directory: Path, options: FasterCapSolveOptions) -
         staging = Path(temporary)
         # Preserve the existing b limit even if the degree conversion rounds upward.
         quality = min(DELAUNAY_B_MAX, 2 * math.sin(math.radians(options.mesh_min_angle_deg)))
-        written = FasterCapSceneExporter().export(
+        # The validated calibration scene has one conductor per measured
+        # signal plus the explicit reference. Every one needs panels.
+        expected = [conductor.name for conductor in scene.conductors] + [scene.ground_plane.name]
+        deck = FasterCapSceneExporter().export_deck(
             scene, output_dir_path=str(staging), prefix='geometry',
             options={'delaunay_amax': options.mesh_max_area_um2, 'delaunay_b': quality})
-        if not written:
+        if not deck.paths:
             raise CalibrationError('FasterCap exporter returned no solver input')
+        # Preserve multiplicity while allowing the exporter to choose the order.
+        if sorted(deck.conductor_ids) != sorted(expected):
+            raise CalibrationError(f'FasterCap exported conductors {deck.conductor_ids} differ from '
+                                   f'the prepared signals and reference {expected}')
         sources = []
         seen = set()
-        for returned in written:
+        for returned in deck.paths:
             candidate = Path(returned)
             try:
                 name = candidate.relative_to(staging).as_posix()
