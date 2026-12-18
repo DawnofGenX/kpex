@@ -1,4 +1,0 @@
-[00:33:47] INFO     Cache miss: there is no cached LVSDB        kpex_cli.py:3080
-/var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/lvs_run_elrlro4i/.kpex_cache/ih
-p-sg13cmos5l/var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/lvs_run_elrlro4i/ce
-ll.gds/cell.lvsdb.gz                                                            

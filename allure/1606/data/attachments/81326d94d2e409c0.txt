@@ -1,3 +1,0 @@
-/var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/lvs_cache_rduqczuf/output/.kpex
-_cache/ihp-sg13g2/var/folders/jn/h2s6tv791h76hrvb66f711gm0000gn/T/lvs_cache_rduq
-czuf/rfnmos_w1u_l0u72.gds/rfnmos_w1u_l0u72.lvsdb.gz                             
