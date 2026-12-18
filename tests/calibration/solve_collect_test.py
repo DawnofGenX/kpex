@@ -366,10 +366,10 @@ def test_calibration_reference_must_be_one_native_token(tmp_path: Path, tech_inf
         run = solve_calibration(manifest, root)
     case, = read_message(run.manifest_path, CalibrationRunManifest()).cases
     if valid:
-        launched.assert_called_once()
+        assert launched.call_count == 1
         assert run.successful_cases == 1
         return
-    launched.assert_not_called()
+    assert launched.call_count == 0
     assert not case.inputs and not (root / 'cases' / case.case_id / 'inputs').exists()
     record, = read_message(run.collection_path, CalibrationCollection()).cases
     assert record.status == CalibrationCaseResult.EXECUTION_FAILED and not record.evaluations
