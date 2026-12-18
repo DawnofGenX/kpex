@@ -149,16 +149,18 @@ def render_images(streams: Sequence[Tuple[str, str]], dbu: float, *,
             layout.read(str(recipe))
         except RuntimeError as exc:
             detail = str(exc)
-            for filename, (original, lines) in filenames.items():
-                if filename not in detail:
-                    continue
-                detail = detail.replace(str(root / filename), filename)
-                position = re.search(r'\bline\s+(\d+)\b', detail, re.I)
+            # Identify the generated member in the untouched diagnostic
+            # exactly once. A source basename can itself be "layer3.gbr".
+            detail = detail.replace(str(root) + '/', '').replace(str(root) + '\\', '')
+            member = re.search(r'\breading file (layer\d+\.gbr)\b', detail)
+            if member and member[1] in filenames:
+                original, lines = filenames[member[1]]
+                position = re.search(r'\bline\s+(\d+)\b', detail[:member.start()], re.I)
+                detail = detail[:member.start(1)] + original + detail[member.end(1):]
                 if position and 1 <= int(position[1]) <= len(lines):
                     line = lines[int(position[1]) - 1]
                     detail = detail[:position.start(1)] + str(line) + detail[position.end(1):]
                     detail = f'{original}:{line}: {detail}'
-                detail = detail.replace(filename, original)
             raise GerberError(f'Cannot render fabrication artwork: {detail}') from exc
 
     # Check resulting extents too. Apertures and repeat offsets may extend

@@ -238,8 +238,9 @@ def inventory(path: Path, mappings: Mapping[str, FileMapping]) -> Tuple[
     for name, raw in sorted(members.items()):
         role_by_name = _mapping_for_name(name)
         suffix = PurePosixPath(name.lower()).suffix
-        looks_like_cam = raw.lstrip().startswith((b'%FS', b'%MO', b'%TF', b'%LP', b'%AD', b'G04', b'M48', b'; #@!'))
-        if not looks_like_cam and raw.lstrip().startswith(b';'):
+        prefix = raw.removeprefix(b'\xef\xbb\xbf').lstrip()
+        looks_like_cam = prefix.startswith((b'%FS', b'%MO', b'%TF', b'%LP', b'%AD', b'G04', b'M48', b'; #@!'))
+        if not looks_like_cam and prefix.startswith(b';'):
             looks_like_cam = is_nc_program(raw.decode('utf-8-sig', errors='replace'))
         if suffix == '.gbrjob':
             continue
@@ -261,7 +262,12 @@ def inventory(path: Path, mappings: Mapping[str, FileMapping]) -> Tuple[
         attributes = tuple(nc_attributes(text)) if is_nc else tuple(
             attr for cmd in commands(text, name) if (attr := cmd.attribute()) is not None)
         header = file_attributes(attributes, name)
-        functions = [','.join(header['.FileFunction'])] if '.FileFunction' in header else []
+        # File roles have a fixed number of positional fields. A comma
+        # decoded inside a field cannot be reused as a role separator.
+        role = header.get('.FileFunction')
+        if role is not None and any(',' in field for field in role):
+            raise GerberError(f'{name}: unsupported comma within a FileFunction field')
+        functions = [','.join(role)] if role is not None else []
         polarities = [','.join(header['.FilePolarity'])] if '.FilePolarity' in header else []
         for source in (job, mappings):
             if name in source:
@@ -331,8 +337,11 @@ def inventory(path: Path, mappings: Mapping[str, FileMapping]) -> Tuple[
         else:
             if item.polarity != 'Positive':
                 raise GerberError(f'{item.path}: drill plot needs positive finished bores')
-            if len(fields) > 1 and fields[1:3] != ['1', str(copper_count)]:
-                raise GerberError(f'{item.path}: expected through span 1,{copper_count}, got {item.function!r}')
+            hole_type = 'PTH' if kind == 'Plated' else 'NPTH'
+            if ((len(fields) > 1 and fields[1:3] != ['1', str(copper_count)]) or
+                    (len(fields) > 3 and fields[3] != hole_type)):
+                raise GerberError(f'{item.path}: expected through span 1,{copper_count},{hole_type}, '
+                                  f'got {item.function!r}')
             checked.append(item)
             continue
         if key in roles:

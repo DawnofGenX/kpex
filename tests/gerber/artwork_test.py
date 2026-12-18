@@ -362,9 +362,10 @@ def test_wrapped_attributes_keep_members_source_offsets_and_mask(tmp_path: Path)
     assert event.line == 6 and mask.text[event.offset:].startswith('%TF.FilePolarity')
 
 
-def test_leading_nc_comments_do_not_hide_drill_inventory(tmp_path: Path):
+@pytest.mark.parametrize('signature', ['', '\ufeff'])
+def test_leading_nc_comments_do_not_hide_drill_inventory(tmp_path: Path, signature: str):
     data = board(image('Copper,L1,Top'))
-    data['holes.nc'] = ('; CAM\n; lot 3\nM48\n; #@! TF.FileFunction,Plated,1,2,PTH\nMETRIC\n'
+    data['holes.nc'] = (signature + '; CAM\n; lot 3\nM48\n; #@! TF.FileFunction,Plated,1,2,PTH\nMETRIC\n'
                         'T01C0.4\n%\nT01\nX2.0Y4.0\nM30\n')
     result = read_artwork(write_job(tmp_path, data))
     assert ('holes.nc', 'Plated,1,2,PTH') in [(f.path, f.function) for f in result.files]
@@ -411,8 +412,9 @@ def test_unicode_project_comparison_preserves_field_boundaries(tmp_path: Path):
     assert len(read_artwork(write_job(tmp_path, data)).copper) == 2
 
 
-def test_comment_without_space_preserves_following_flash(tmp_path: Path):
-    source = image('Copper,L1,Top', 'G04text D99*\nD10*\nX4000000Y4000000D03*')
+@pytest.mark.parametrize('comment', ['G04text D99', 'G04123', 'G4 note'])
+def test_comment_without_space_preserves_following_flash(tmp_path: Path, comment: str):
+    source = image('Copper,L1,Top', f'{comment}*\nD10*\nX4000000Y4000000D03*')
     assert (read_artwork(write_job(tmp_path, board(source))).copper[1] ^ box(3, 3, 5, 5)).is_empty()
 
 
@@ -427,3 +429,56 @@ def test_render_diagnostic_points_to_original_command(tmp_path: Path, repeat: bo
         read_artwork(write_job(tmp_path, board(source), archive=True))
     assert f'batch/top.gbr:{line}:' in str(err.value)
     assert 'layer3.gbr' not in str(err.value)
+
+
+def test_unterminated_copper_region_does_not_vanish(tmp_path: Path):
+    # Keep a valid independent profile. An unfinished copper region used
+    # to produce an apparently valid board with an empty signal layer.
+    draw = 'G01*\nG36*\n' + rectangle(1000000, 1000000, 3000000, 3000000)
+    top = image('Copper,L1,Top', draw)
+    with pytest.raises(GerberError, match=r'top.gbr:\d+: .*G37'):
+        read_artwork(write_job(tmp_path, board(top)))
+
+
+@pytest.mark.parametrize('role', ['Plated,1,2,NPTH', 'NonPlated,1,2,PTH',
+                                  'Plated,1,2,Blind', 'NonPlated,1,2,Buried'])
+def test_hole_type_agrees_with_through_span_and_plating(tmp_path: Path, role: str):
+    data = board(image('Copper,L1,Top'))
+    data['holes.gbr'] = image(role, 'D10*\nX2000000Y2000000D03*', definitions='%ADD10C,0.5*%')
+    with pytest.raises(GerberError, match=r'holes.gbr: .*through span'):
+        read_artwork(write_job(tmp_path, data))
+
+
+def test_escaped_comma_cannot_supply_a_missing_copper_role_field(tmp_path: Path):
+    valid = image(r'Copper,L1,T\u006Fp')
+    assert set(read_artwork(write_job(tmp_path, board(valid))).copper) == {1, 2}
+    with pytest.raises(GerberError, match=r'top.gbr: .*FileFunction'):
+        read_artwork(write_job(tmp_path, board(image(r'Copper,L1\u002CTop'))))
+
+
+@pytest.mark.parametrize('code', ['G41', 'G42'])
+def test_short_comment_opcode_does_not_consume_other_commands(tmp_path: Path, code: str):
+    data = image('Copper,L1,Top', f'{code}*\nD10*\nX4000000Y4000000D03*')
+    with pytest.raises(GerberError, match=f'top.gbr:6: .*{code}'):
+        read_artwork(write_job(tmp_path, board(data)))
+
+
+@pytest.mark.parametrize('member', ['top.gbr', 'layer3.gbr', 'a-layer3.gbr'])
+def test_macro_error_maps_generated_filename_once(tmp_path: Path, member: str):
+    # Unknown macro names reach the native renderer. These source members
+    # can themselves contain the renderer's temporary filename.
+    data = board(image('Copper,L1,Top', 'D10*\nX4000000Y4000000D03*',
+                       definitions='G04 one*\nG04 two*\n%ADD10MISSING,2*%'))
+    data[member] = data.pop('top.gbr')
+    with pytest.raises(GerberError) as error:
+        read_artwork(write_job(tmp_path, data, archive=True))
+    message = str(error.value)
+    assert f'batch/{member}:7:' in message
+    assert 'batch/batch/' not in message and 'batch/edge.gbr' not in message
+
+
+@pytest.mark.parametrize('separator', ['\n', '\r\n', '\r'])
+def test_member_line_uses_original_line_endings(tmp_path: Path, separator: str):
+    data = image('Copper,L1,Top', 'G04 note*\nD99*\nX4000000Y4000000D03*')
+    with pytest.raises(GerberError, match='batch/top.gbr:7:'):
+        read_artwork(write_job(tmp_path, board(data.replace('\n', separator)), archive=True))

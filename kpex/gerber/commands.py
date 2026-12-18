@@ -75,13 +75,16 @@ class Command:
 
 def commands(text: str, filename: str) -> Iterator[Command]:
     """Keep aperture macros intact. Each macro primitive has its own internal '*'."""
+    def breaks(start: int, stop: int) -> int:
+        return text.count('\n', start, stop) + text.count('\r', start, stop) - text.count('\r\n', start, stop)
+
     index, line = 0, 1
     ended = False
     while index < len(text):
         start = index
         while index < len(text) and text[index].isspace():
             index += 1
-        line += text.count('\n', start, index)
+        line += breaks(start, index)
         if index == len(text):
             return
         # Reject trailing metadata at the lexical boundary, before it
@@ -103,7 +106,7 @@ def commands(text: str, filename: str) -> Iterator[Command]:
                 raise GerberError(f'{filename}:{line}: multiple extended commands in one block are unsupported')
         ended = not extended and ''.join(body.split()) in ('M2', 'M02')
         yield Command(body, extended, index, line)
-        line += text.count('\n', index, end + 1)
+        line += breaks(index, end + 1)
         index = end + 1
 
 
@@ -332,7 +335,7 @@ def normalized_artwork(text: str, filename: str, profile: bool, *,
                 if purpose == 'NonMaterial' or (purpose == 'Profile' and not profile):
                     raise GerberError(f'{filename}:{cmd.line}: unsupported drawing aperture {purpose} in material image')
             continue
-        if not cmd.extended and re.match(r'^G0?4', body):
+        if not cmd.extended and re.match(r'^(?:G04|G4(?!\d))', body):
             continue
         if source_lines is not None:
             source_lines.append(cmd.line)
