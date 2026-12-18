@@ -110,6 +110,27 @@ def test_fastercap_model_generator(tmp_path):
     gen.dump_stl(prefix='test', output_dir_path=output_dir_path_stl)
 
 
+@pytest.mark.parametrize('dielectric', [False, True])
+def test_single_body_panels_form_a_closed_box(dielectric: bool):
+    # A model with just one name must retain its visible region until the
+    # next z plane. Losing it here leaves only the bottom of the box.
+    builder = FasterCapModelBuilder(dbu=0.001, k_void=1.0, delaunay_b=0.0)
+    region = kdb.Region(kdb.Box(1000, 2000, 5000, 8000))
+    if dielectric:
+        builder.add_material('core', 4.5)
+        builder.add_dielectric('core', region, z=2, height=3)
+    else:
+        builder.add_conductor('pad', region, z=2, height=3)
+    generator = builder.generate()
+    panels, = (generator.diel_data if dielectric else generator.cond_data).values()
+    assert {(p.x, p.y, p.z) for panel in panels for p in panel} == {
+        (x, y, z) for x in (1, 5) for y in (2, 8) for z in (2, 5)
+    }
+    with mock.patch('kpex.fastercap.fastercap_model_generator.error') as error_mock:
+        generator.check()
+    assert [c.args[0] for c in error_mock.call_args_list] == []
+
+
 def touching_conductors(group_name_of_b: str) -> FasterCapModelGenerator:
     """
     :return: the conductors A and B, which touch at x = 1000: side by side, and from z = 1 µm on with a via of B on A
