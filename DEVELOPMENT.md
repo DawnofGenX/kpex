@@ -1133,6 +1133,26 @@ grid. Declare `DIELECTRIC_SLAB_FOOTPRINTS` alongside `DIELECTRIC_SLABS`.
 This preserves milled edges and bore air throughout the slab height.
 Slabs still occupy distinct Z intervals.
 
+### `FasterCap` coupon decks
+
+For a finite-reference coupon, `FasterCap` exports each equipotential net as
+a matrix conductor. Distinct floating bodies keep their own axes. Use the
+conductor names from the native matrix to identify each charge and excitation.
+The list file records the native reference label. For every finite-reference
+scene the `SolverBodyMap` in `body_names.json` records source names, solver
+labels, floating bodies and the selected reference net, if any.
+
+With an open exterior the background extends to infinity. With a grounded
+exterior the list file identifies a separate conducting enclosure. Its inner
+faces coincide with the specified electrical walls, including where a
+laminate meets a wall. The wall extends outward by one quarter of the
+shortest inner side, rounded down to at least one grid unit. The outer
+surface contributes to the enclosure's self-capacitance in the raw Maxwell
+matrix. Read a signal diagonal with the enclosure, finite `GND` and other
+voltage-driven conductors held at zero for the grounded-cavity result.
+`FasterCap` writes the input coordinates in µm. KPEX scales the raw numerical
+capacitances by `10⁻⁶` to report farads.
+
 ## Exporter plugins
 
 Install plugins into the Python environment running KPEX. Register a zero-argument

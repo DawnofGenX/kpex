@@ -34,6 +34,7 @@ from __future__ import annotations
 from pathlib import Path
 from .deck_paths import DeckPaths
 from ..pex25d.electrical import write_solver_body_map
+from .pcb_reference import FasterCapPCBReference
 from ..plugin_api.v1 import SceneCapability, require_scene_capabilities
 
 from dataclasses import dataclass, field, fields
@@ -145,6 +146,9 @@ class FasterCapSceneExporter(PEX25DSceneExporter):
             SceneCapability.GROUND_CUTOUTS,
             SceneCapability.ELECTRICAL_IDENTITY,
             SceneCapability.CAPACITANCE_ACCOUNTING,
+            SceneCapability.FINITE_REFERENCE,
+            SceneCapability.DIELECTRIC_SLABS,
+            SceneCapability.DIELECTRIC_SLAB_FOOTPRINTS,
         })
 
     def export(self,
@@ -175,15 +179,19 @@ class FasterCapSceneExporter(PEX25DSceneExporter):
 
         os.makedirs(output_dir_path, exist_ok=True)
         effective_prefix = prefix or self.default_prefix
-        written = generator.write_fastcap(output_dir_path=output_dir_path,
-                                           prefix=effective_prefix)
+        pcb = FasterCapPCBReference.from_scene(scene)
+        if pcb:
+            written = generator.write_fastcap(output_dir_path=output_dir_path, prefix=effective_prefix,
+                                              comments=pcb.comments(scene))
+        else:
+            written = generator.write_fastcap(output_dir_path=output_dir_path, prefix=effective_prefix)
         if settings.write_stl:
             written.extend(generator.dump_stl(output_dir_path=output_dir_path,
                                               prefix=effective_prefix))
         paths = DeckPaths.of(Path(output_dir_path), effective_prefix)
         if check_output is not None:
             check_output(paths.body_names)
-        body_map = write_solver_body_map(scene, paths.body_names)
+        body_map = write_solver_body_map(scene, paths.body_names, names=pcb.body_names if pcb else None)
         if body_map is not None:
             written.append(body_map)
         if scene.HasField('capacitance_accounting'):
@@ -199,3 +207,9 @@ class FastCap2SceneExporter(FasterCapSceneExporter):
 
     name: ClassVar[str] = 'fastcap2'
     default_prefix: ClassVar[str] = 'FastCap_Input_'
+
+    @classmethod
+    def supported_capabilities(cls) -> FrozenSet[SceneCapability]:
+        return super().supported_capabilities() - {SceneCapability.FINITE_REFERENCE,
+                                                  SceneCapability.DIELECTRIC_SLABS,
+                                                  SceneCapability.DIELECTRIC_SLAB_FOOTPRINTS}

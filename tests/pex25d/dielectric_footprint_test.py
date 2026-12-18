@@ -34,6 +34,7 @@ from kpex import pex25d
 from kpex.pex25d.reader import ReadError
 from kpex.pex25d.writer import write_pex25d_text
 from kpex.plugin_api.v1 import PEX25DSceneExporter, SceneCapability, SolidKind, scene_solids
+from tests.common.exported_surfaces import exported_surface_summary
 from .pex25d_fixtures import read
 
 
@@ -70,6 +71,17 @@ def test_disjoint_regions_notch_and_hole_survive_text_binary_and_shared_solids()
                  - kdb.Region(kdb.Box(10, 10, 30, 30))) + kdb.Region(kdb.Box(100, 0, 120, 20)))
     assert (prism.region ^ expected).is_empty()
     assert prism.region.area() == 5200
+
+
+def test_native_deck_preserves_slab_volume_and_every_material_air_face(tmp_path: Path):
+    scene = pex25d.resolve(read(SOURCE))
+    written = pex25d.export(scene, 'fastercap', str(tmp_path), options={'delaunay_b': 0.0})
+    interface, = [p for p in map(Path, written) if '_inside=' in p.name]
+    data = exported_surface_summary({interface.name: interface.read_text(encoding='utf-8')})[interface.name]
+    assert data[:6] == (0, 0, -3, 12, 8, -1)
+    # End faces each have area 52. The notch, hole and island have perimeter 48.
+    assert data[6] == 2*52 + 2*48
+    assert abs(data[7]) == 52*2
 
 
 def test_slab_aware_exporter_still_needs_footprint_support(tmp_path: Path):

@@ -40,8 +40,10 @@ from fractions import Fraction
 from typing import *
 
 from ..log import debug, info, warning
-from ..plugin_api.v1 import ExportError, GroundGeometryError, SceneSolid, SolidKind, scene_solids
+from ..plugin_api.v1 import (ExportError, GroundGeometryError, SceneSolid, SolidKind,
+                             require_scene_capabilities, scene_solids)
 from .fastercap_model_generator import FasterCapModelBuilder, FasterCapModelGenerator
+from .pcb_reference import FasterCapPCBReference
 
 if TYPE_CHECKING:
     from .pex25d_exporter import FasterCapModelOptions
@@ -53,11 +55,16 @@ class PEX25DFasterCapModelBuilder:
     """Convert one scene and its export settings into solver geometry."""
 
     def __init__(self, scene: PEX25DScene, options: FasterCapModelOptions):
+        from .pex25d_exporter import FasterCapSceneExporter
+
+        # This builder also serves callers that never go through exporter dispatch.
+        require_scene_capabilities(FasterCapSceneExporter, scene, FasterCapSceneExporter.name)
         self.scene = scene
         self.options = options
         from ..pex25d.accounting import SceneCapacitanceMap
         self.accounting = SceneCapacitanceMap(scene)
-        self.body_names = self.accounting.body_names
+        self.pcb = FasterCapPCBReference.from_scene(scene)
+        self.body_names = self.pcb.body_names if self.pcb else self.accounting.body_names
 
     def build(self) -> FasterCapModelGenerator:
         from ..pex25d.exporters import validate_export_scene
@@ -71,7 +78,7 @@ class PEX25DFasterCapModelBuilder:
         background = self.scene.background
         if not self.scene.HasField('background'):
             raise ExportError("The scene declares no background dielectric")
-        if not self.scene.HasField('ground_plane'):
+        if not self.scene.HasField('ground_plane') and not self.pcb:
             warning("The scene declares no ground plane")
 
         solids = scene_solids(self.scene, field_margin_um=self.options.field_margin_um)
@@ -85,10 +92,14 @@ class PEX25DFasterCapModelBuilder:
         # Ascending wrap depth, which the resolver already established, so that
         # the generator's own precedence matches the occupancy rule.
         for dielectric in self.scene.dielectrics:
-            builder.add_material(name=dielectric.name, k=dielectric.permittivity)
+            name = self.pcb.material_names[dielectric.name] if self.pcb else dielectric.name
+            if name is not None:
+                builder.add_material(name=name, k=dielectric.permittivity)
         for solid in solids.solids:
             self.add_solid(builder, solid, solids.grid_um)
 
+        if self.pcb and self.pcb.enclosure_conductor:
+            self.pcb.add_enclosure(self.scene, builder, solids.grid_um)
         generator = builder.generate()
         if generator is None:
             raise ExportError("The scene produced no geometry")
@@ -109,15 +120,17 @@ class PEX25DFasterCapModelBuilder:
                 case SolidKind.CONDUCTOR:
                     # A FLOATING conductor belongs to no net and is solved under its own
                     # shortname; everything else is reported per net.
-                    name = self.accounting.conductor_name(solid.conductor, solid.conductor_region)
+                    name = (self.body_names[solid.body] if self.pcb else
+                            self.accounting.conductor_name(solid.conductor, solid.conductor_region))
                     debug(f"Conductor {name}, layer {solid.conductor_region.layer}: "
                           f"z={z}, height={height}")
                     builder.add_conductor(net_name=name, layer=prism.region, z=z, height=height,
                                           group_name=self.body_names[solid.body])
                 case SolidKind.DIELECTRIC:
                     info(f"Dielectric {solid.name}: z={z}, height={height}")
-                    builder.add_dielectric(material_name=solid.name, layer=prism.region,
-                                           z=z, height=height)
+                    material = self.pcb.material_names[solid.name] if self.pcb else solid.name
+                    if material is not None:
+                        builder.add_dielectric(material_name=material, layer=prism.region, z=z, height=height)
                 case _:
                     raise NotImplementedError(f"FasterCap export of {solid.kind!r} solids "
                                               f"is not implemented")
