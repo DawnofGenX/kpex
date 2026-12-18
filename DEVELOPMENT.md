@@ -1363,6 +1363,27 @@ to each call; create another registry to refresh installed metadata.
 exporter. Unexpected exceptions raise `ExporterExecutionError` (CLI exit 4,
 traceback with `--log-level debug`); `ExportError` and `OSError` exit 2.
 
+### Volume meshes
+
+Plugin API `v1` defines no mesh format and no mesh provider. It shares what a 3D
+exporter needs before meshing: `scene_solids`, the solver names of electrical bodies
+(`solver_body_names`, `write_solver_body_map`) and the electrostatic domain
+(`kpex.plugin_api.v1.electrostatic_domain`). Each FEM backend owns its mesh: physical
+groups, element type and order, mesh sizes and refinement. Its solver input keeps the
+length unit, one region per dielectric with its permittivity, one boundary per
+electrical body, the exterior condition and the outward orientation of any charge
+integration surfaces. A saved mapping names the conductor of each terminal.
+
+A backend reuses a mesh only for its own runs, after checking the stored bytes and
+every input that shaped them, including the mesh controls and the mesher and converter
+versions. The `kpex-plugin-gmsh` mesher is also a library: the Elmer and Palace plugins
+build their solver inputs on its `write_mesh`. The KQCircuits plugin meshes through
+KQCircuits.
+
+KPEX adds a mesh contract when a caller needs one: two backends using the same mesh
+of one scene with a measured saving, or a solver accepting meshes from more than one
+mesher.
+
 ## Reading PCB fabrication artwork
 
 `read_artwork` reads a directory or ZIP containing one two- or four-layer rigid
