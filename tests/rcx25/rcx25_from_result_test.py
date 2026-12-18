@@ -674,6 +674,55 @@ def extract_again_with_its_lvs(out_dir: Path, result_path: Path, *arguments: str
     return Run(cli, code, output)
 
 
+@pytest.mark.parametrize('name,hit', [
+    ('nfet_li1.lvsdb.gz', True), ('nfet_li1.lvs_fingerprint.pb.json', True),
+    ('nfet_li1_lvs.log', True), ('nfet_li1_extracted.cir', True),
+    ('nfet_li1.lvsdb.gz', False), ('nfet_li1.lvs_fingerprint.pb.json', False),
+])
+def test_linked_files_safe_for_lvs_cache(tmp_path: Path, name: str, hit: bool):
+    cache = tmp_path / 'cache'
+    options = ('--mode', 'CC', '--cache-lvs', 'y', '--cache-dir', str(cache))
+    seed = extract_with_its_lvs(tmp_path / 'seed', *options)
+    assert seed.code == 0, seed.output
+    output = tmp_path / 'out'
+    if name.endswith(('.gz', '.json')):
+        # A cache hit reads this file. A miss replaces its directory entry.
+        path = cache.joinpath('sky130A', *Path(NFET.gds_path).parts[1:], name)
+        backup = tmp_path / 'backup'
+        backup.hardlink_to(path)
+        if not hit:
+            other = 'nfet_li1.lvs_fingerprint.pb.json' if name.endswith('.gz') else 'nfet_li1.lvsdb.gz'
+            path.with_name(other).unlink()
+    else:
+        # A cache hit writes neither the log nor the extracted circuit.
+        backup = seed.result_path
+        path = output / 'nfet_li1__nfet_li1' / name
+        path.parent.mkdir(parents=True)
+        path.hardlink_to(backup)
+    original = backup.read_bytes()
+    run = extract_with_its_lvs(output, *options)
+    assert backup.read_bytes() == original
+    assert run.code == 0, run.output
+    assert ('Cache hit' if hit else 'Cache miss') in run.output, run.output
+    assert path.samefile(backup) == hit
+    read_pex_result(run.result_path)
+
+
+@pytest.mark.parametrize('name', ['nfet_li1_lvs.log', 'nfet_li1_extracted.cir'])
+def test_cache_miss_protects_files_written_by_lvs(tmp_path: Path, name: str):
+    first = extract(tmp_path / 'first', NFET, '--mode', 'CC')
+    assert first.code == 0, first.output
+    original = first.result_path.read_bytes()
+    output = tmp_path / 'out'
+    path = output / 'nfet_li1__nfet_li1' / name
+    path.parent.mkdir(parents=True)
+    path.hardlink_to(first.result_path)
+    run = extract_with_its_lvs(output, '--cache-lvs', 'y', '--cache-dir', str(tmp_path / 'empty'))
+    assert first.result_path.read_bytes() == original
+    assert run.code == ExitCode.DIAGNOSTIC_ERRORS, run.output
+    assert str(path) in ' '.join(run.output.split()), run.output
+
+
 @pytest.mark.parametrize('separate, name', [(False, 'nfet_li1.lvsdb.gz'), (True, 'nfet_li1.lvsdb.gz'),
                                             (True, 'nfet_li1.lvs_fingerprint.pb.json')])
 def test_result_preserves_lvs_cache_on_retry(tmp_path: Path, separate: bool, name: str):

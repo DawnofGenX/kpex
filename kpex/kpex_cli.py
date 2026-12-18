@@ -1498,7 +1498,9 @@ class KpexCLI:
                 problems.extend(KpexCLI.unsafe_preparation_files(KpexCLI.gds_preparation_files(args)))
                 if needs_lvs:
                     database = Path(KpexCLI.run_lvs_database_path(args))
-                    problems.extend(KpexCLI.unsafe_preparation_files([database, *KpexCLI.lvs_output_files(args)]))
+                    # Even a cache hit copies the database in place. Cache entries themselves are
+                    # read or atomically replaced, and remain reserved against conflicting outputs.
+                    problems.extend(KpexCLI.unsafe_preparation_files([database]))
                     if previous_database is not None:
                         problems.append(f"Preparing here could replace the LVS database {previous_database} of an "
                                         "earlier result, choose a different --out-dir")
@@ -3084,6 +3086,11 @@ class KpexCLI:
                         lvs_needed = False
 
                 if lvs_needed:
+                    if args.run_2_5D:
+                        outputs = [Path(lvs_log_path), Path(lvs_netlist_path)]
+                        problem = next(self.unsafe_preparation_files(outputs), None)
+                        if problem:
+                            raise ArtifactError(problem)
                     lvs_runner = LVSRunner()
                     try:
                         lvs_runner.run_klayout_lvs(exe_path=args.klayout_exe_path,
