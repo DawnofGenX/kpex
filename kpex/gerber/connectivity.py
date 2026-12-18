@@ -208,7 +208,10 @@ def reconstruct_nets(board: BoardArtwork, *, seeds: Iterable[TerminalSeed] = (),
 
     names: Dict[int, Set[str]] = defaultdict(set)
     for layer, name, evidence in object_evidence(board):
-        for node in graph.overlapping(layer, evidence - bores):
+        # Layer zero represents the wall at the rim of a finished plated
+        # opening. Foil evidence instead belongs to the copper left after drilling.
+        contact = evidence - bores if layer else (evidence & plated).sized(1)
+        for node in graph.overlapping(layer, contact):
             names[graph.root(node)].add(name)
     for seed in seeds:
         xy = [round(Decimal(str(v)) * 1000 / Decimal(str(board.dbu_um))) for v in (seed.x_mm, seed.y_mm)]

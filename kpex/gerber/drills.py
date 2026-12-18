@@ -28,7 +28,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal
-import math
 from pathlib import PurePosixPath
 import re
 from typing import Dict, Final, Optional, Tuple
@@ -38,7 +37,7 @@ import klayout.db as kdb
 from kpex.klayout.native_coordinates import is_supported_native_coordinate
 
 from .artwork import BoardArtwork, render_images
-from .commands import GerberError, commands, normalized_artwork
+from .commands import GerberCoordinates, GerberError, commands, normalized_artwork
 from .inventory import ArtworkFile, is_nc_program
 
 
@@ -54,7 +53,7 @@ class _NCFormat:
     decimal: bool = False
     declared_unit: Optional[str] = None
 
-    def dimension(self, raw: str, where: str) -> int:
+    def dimension(self, raw: str, where: str) -> Decimal:
         """Resolve fixed-point Excellon only with an explicit digit/zero convention."""
         value = Decimal(raw)
         if self.unit_mm is None:
@@ -72,8 +71,8 @@ class _NCFormat:
                 elif self.zeros != 'leading':
                     raise GerberError(f'{where}: shortened NC coordinate needs a zero-suppression convention')
             value = Decimal(digits).scaleb(-fraction) * (-1 if raw.startswith('-') else 1)
-        coordinate = round(value * self.unit_mm * 1_000_000)
-        if not is_supported_native_coordinate(coordinate):
+        coordinate = value * self.unit_mm * 1_000_000
+        if not is_supported_native_coordinate(round(coordinate)):
             raise GerberError(f'{where}: NC coordinate outside the artwork grid: {raw}')
         return coordinate
 
@@ -93,17 +92,22 @@ class _NCFormat:
         self.zeros = {'suppress leading zeros': 'leading', 'suppress trailing zeros': 'trailing'}.get(notation)
 
 
-def _arc_offsets(start: Tuple[int, int], end: Tuple[int, int], radius: int, clockwise: bool,
-                 where: str) -> str:
+def _arc_offsets(start: Tuple[Decimal, Decimal], end: Tuple[Decimal, Decimal],
+                 radius: Decimal, clockwise: bool, where: str) -> str:
+    # XNC §2.10 limits the chord in source units. Snap the endpoints and
+    # centre only after that comparison, particularly for inch semicircles.
     dx, dy = end[0] - start[0], end[1] - start[1]
-    chord = math.hypot(dx, dy)
-    if radius <= 0 or chord == 0 or chord > 2 * radius:
+    chord_squared = dx * dx + dy * dy
+    remaining = 4 * radius * radius - chord_squared
+    if radius <= 0 or remaining < 0 or tuple(map(round, start)) == tuple(map(round, end)):
         raise GerberError(f'{where}: invalid XNC arc chord or radius')
-    factor = math.sqrt(radius**2 - (chord / 2)**2) / chord * (-1 if clockwise else 1)
-    return f'I{round(dx / 2 - dy * factor)}J{round(dy / 2 + dx * factor)}'
+    factor = (remaining / chord_squared).sqrt() / (-2 if clockwise else 2)
+    i = round(start[0] + dx / 2 - dy * factor) - round(start[0])
+    j = round(start[1] + dy / 2 + dx * factor) - round(start[1])
+    return f'I{i}J{j}'
 
 
-def _nc_image(item: ArtworkFile) -> str:
+def nc_image(item: ArtworkFile, *, retain_names: bool = False) -> str:
     """Emit normalized Gerber so bores use the same chord approximation as their pads."""
     output = ['%FSLAX46Y46*%', '%MOMM*%', '%LPD*%', 'G75*']
     fmt = _NCFormat(decimal=PurePosixPath(item.path.lower()).suffix == '.xnc')
@@ -111,13 +115,22 @@ def _nc_image(item: ArtworkFile) -> str:
     selected = 0
     phase = 'start'
     route = down = routed = False
-    current: Optional[Tuple[int, int]] = None
+    current: Optional[Tuple[Decimal, Decimal]] = None
+    names = {a.line for a in item.attributes if (a.command == 'TO' and a.name == '.N') or
+             (a.command == 'TD' and a.name in ('', '.N'))} if retain_names else set()
     for number, raw in enumerate(item.text.splitlines(), 1):
         line = raw.strip()
         where = f'{item.path}:{number}'
         if not line:
             continue
         if line.startswith(';'):
+            if number in names:
+                # Replay XNC object attributes in the same position as the
+                # corresponding drill or rout. Never splice in a terminator.
+                attribute = line.partition('#@!')[2].strip()
+                if '*' in attribute or '%' in attribute:
+                    raise GerberError(f'{where}: escape reserved characters in NC net attributes')
+                output.append(f'%{attribute}*%')
             if line.upper().startswith('; FORMAT=') or line.upper().startswith(';FORMAT='):
                 if phase != 'header' or fmt.declared_unit:
                     raise GerberError(f'{where}: repeated or misplaced coordinate format')
@@ -186,14 +199,14 @@ def _nc_image(item: ArtworkFile) -> str:
             slot = re.fullmatch(_XY + 'G85' + _XY, line)
             if slot and not down:
                 x, y, x1, y1 = [fmt.dimension(v, where) for v in slot.groups()]
-                output.extend((f'G01X{x}Y{y}D02*', f'X{x1}Y{y1}D01*'))
+                output.extend((f'G01X{round(x)}Y{round(y)}D02*', f'X{round(x1)}Y{round(y1)}D01*'))
                 current = (x1, y1)
                 continue
             move = re.fullmatch(r'(G0[0123])?' + _XY + rf'(?:A({_NUMBER}))?', line)
             if move:
                 code = move[1]
                 end = (fmt.dimension(move[2], where), fmt.dimension(move[3], where))
-                xy = f'X{end[0]}Y{end[1]}'
+                xy = f'X{round(end[0])}Y{round(end[1])}'
                 if code is None and not route and not move[4]:
                     output.append(f'{xy}D03*')
                 elif code == 'G00' and not down and not move[4]:
@@ -224,17 +237,35 @@ def _drill_stream(item: ArtworkFile, count: int) -> str:
         raise GerberError(f'{item.path}: expected declared through span 1,{count},{hole_type}; got {item.function!r}')
     for attr in item.attributes:
         if attr.command == 'TA' and attr.name == '.AperFunction':
-            if ('Plated' in attr.values and kind != 'Plated') or ('NonPlated' in attr.values and kind != 'NonPlated'):
+            # Gerber drill functions (2026.05, p. 153) also imply plating without
+            # an explicit Plated or NonPlated qualifier.
+            functions = set(attr.values)
+            plated = 'Plated' in functions or 'ViaDrill' in functions or {'ComponentDrill', 'PressFit'} <= functions
+            bare = 'NonPlated' in functions or ('MechanicalDrill' in functions and
+                                                ('Breakout' in functions or 'BreakOut' in functions))
+            if (plated and kind != 'Plated') or (bare and kind != 'NonPlated'):
                 raise GerberError(f'{item.path}:{attr.line}: conflicting tool plating and file role')
             if {'BackDrill', 'Blind', 'Buried'} & set(attr.values):
                 raise GerberError(f'{item.path}:{attr.line}: unsupported partial-depth tool {attr.values}')
     if item.polarity != 'Positive':
         raise GerberError(f'{item.path}: drill plot needs positive finished bores')
     if is_nc_program(item.text):
-        return _nc_image(item)
+        return nc_image(item)
+    coordinates = GerberCoordinates()
     for cmd in commands(item.text, item.path):
-        if cmd.extended and cmd.body.startswith('AD') and not re.fullmatch(r'ADD\d+C,(?:\d+(?:\.\d*)?|\.\d+)', cmd.body):
-            raise GerberError(f'{item.path}:{cmd.line}: drill/rout requires a plain circular tool')
+        where = f'{item.path}:{cmd.line}'
+        if cmd.extended:
+            coordinates.declare(cmd.body, where)
+            if cmd.body.startswith('AD'):
+                tool = re.fullmatch(r'ADD\d+C,(\d+(?:\.\d*)?|\.\d+)', cmd.body)
+                if not tool:
+                    raise GerberError(f'{where}: drill/rout requires a plain circular tool')
+                if coordinates.scale is None or Decimal(tool[1]) * coordinates.scale < 2:
+                    raise GerberError(f'{where}: drill diameter must span at least two artwork grid units')
+            if cmd.body.startswith('AB'):
+                raise GerberError(f'{where}: aperture blocks are unsupported in drill plots')
+        elif not re.match(r'^G0?4', cmd.body) and re.search(r'G0*3[67](?!\d)', ''.join(cmd.body.split())):
+            raise GerberError(f'{where}: a filled region is not a drill or rout operation')
     return normalized_artwork(item.text, item.path, False)
 
 
