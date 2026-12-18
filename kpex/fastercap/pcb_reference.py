@@ -35,12 +35,31 @@ from ..pex25d.electrical import BodyKind, ElectricalBody, solver_body_names
 from ..plugin_api.v1 import ExportError
 
 
+def material_names(scene: Any) -> Dict[str, Optional[str]]:
+    """Slab interfaces and native filenames are independent of the electrical reference."""
+    from ..pex25d.protobuf import pex25d_dielectric_pb2
+    kinds = pex25d_dielectric_pb2()
+    # A uniform slab intersects no other dielectric except at its faces.
+    # Adjacent slabs with equal epsilon are one electrostatic material.
+    by_epsilon: Dict[float, Optional[str]] = {scene.background.permittivity: None}
+    materials: Dict[str, Optional[str]] = {}
+    for dielectric in scene.dielectrics:
+        if dielectric.kind != kinds.DIELECTRIC_KIND_SLAB:
+            if not scene.HasField('electrical_reference'):
+                materials[dielectric.name] = dielectric.name
+                continue
+            raise ExportError('FasterCap finite-reference scenes support dielectric slabs and background')
+        if not re.fullmatch(r'[A-Za-z0-9_.-]{1,80}', dielectric.name):
+            raise ExportError(f"Slab '{dielectric.name}' requires a filename-safe FasterCap material name")
+        materials[dielectric.name] = by_epsilon.setdefault(dielectric.permittivity, dielectric.name)
+    return materials
+
+
 @dataclass(frozen=True)
 class FasterCapPCBReference:
     body_names: Dict[ElectricalBody, str]
     reference_conductor: Optional[str]
     enclosure_conductor: Optional[str]
-    material_names: Dict[str, Optional[str]]
 
     @classmethod
     def from_scene(cls, scene: Any) -> Optional[FasterCapPCBReference]:
@@ -48,18 +67,6 @@ class FasterCapPCBReference:
             return None
         if scene.HasField('capacitance_accounting'):
             raise ExportError('FasterCap PCB reference export requires an all-conductor Maxwell matrix')
-        from ..pex25d.protobuf import pex25d_dielectric_pb2
-
-        # A uniform slab intersects no other dielectric except at its faces.
-        # Adjacent slabs with equal epsilon are one electrostatic material.
-        by_epsilon: Dict[float, Optional[str]] = {scene.background.permittivity: None}
-        materials: Dict[str, Optional[str]] = {}
-        for dielectric in scene.dielectrics:
-            if dielectric.kind != pex25d_dielectric_pb2().DIELECTRIC_KIND_SLAB:
-                raise ExportError('FasterCap finite-reference scenes support dielectric slabs and background')
-            if not re.fullmatch(r'[A-Za-z0-9_.-]{1,80}', dielectric.name):
-                raise ExportError(f"Slab '{dielectric.name}' requires a filename-safe FasterCap material name")
-            materials[dielectric.name] = by_epsilon.setdefault(dielectric.permittivity, dielectric.name)
         ref = scene.electrical_reference
         names = solver_body_names(scene)
         used = set(names.values())
@@ -78,7 +85,7 @@ class FasterCapPCBReference:
             while enclosure in used:
                 enclosure += '_'
         reference = names.get(ElectricalBody(BodyKind.NET, ref.net)) if ref.net else None
-        return cls(names, reference, enclosure, materials)
+        return cls(names, reference, enclosure)
 
     @staticmethod
     def wall_thickness(box: Any) -> int:

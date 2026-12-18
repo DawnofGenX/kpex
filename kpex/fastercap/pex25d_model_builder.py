@@ -43,7 +43,8 @@ from ..log import debug, info, warning
 from ..plugin_api.v1 import (ExportError, GroundGeometryError, SceneSolid, SolidKind,
                              require_scene_capabilities, scene_solids)
 from .fastercap_model_generator import FasterCapModelBuilder, FasterCapModelGenerator
-from .pcb_reference import FasterCapPCBReference
+from .pcb_reference import FasterCapPCBReference, material_names
+from ..klayout.native_coordinates import is_supported_native_coordinate
 
 if TYPE_CHECKING:
     from .pex25d_exporter import FasterCapModelOptions
@@ -64,6 +65,7 @@ class PEX25DFasterCapModelBuilder:
         from ..pex25d.accounting import SceneCapacitanceMap
         self.accounting = SceneCapacitanceMap(scene)
         self.pcb = FasterCapPCBReference.from_scene(scene)
+        self.material_names = material_names(scene)
         self.body_names = self.pcb.body_names if self.pcb else self.accounting.body_names
 
     def build(self) -> FasterCapModelGenerator:
@@ -92,7 +94,7 @@ class PEX25DFasterCapModelBuilder:
         # Ascending wrap depth, which the resolver already established, so that
         # the generator's own precedence matches the occupancy rule.
         for dielectric in self.scene.dielectrics:
-            name = self.pcb.material_names[dielectric.name] if self.pcb else dielectric.name
+            name = self.material_names[dielectric.name]
             if name is not None:
                 builder.add_material(name=name, k=dielectric.permittivity)
         for solid in solids.solids:
@@ -103,6 +105,8 @@ class PEX25DFasterCapModelBuilder:
         generator = builder.generate()
         if generator is None:
             raise ExportError("The scene produced no geometry")
+        if self.pcb and not generator.conductor_names():
+            raise ExportError("A finite-reference deck requires conductor panels")
         return generator
 
     def add_solid(self, builder: FasterCapModelBuilder, solid: SceneSolid, grid_um: Fraction):
@@ -110,7 +114,13 @@ class PEX25DFasterCapModelBuilder:
             return float(grid_units * grid_um)
 
         for prism in solid.prisms:
-            z, height = um(prism.zlow), um(prism.zhigh - prism.zlow)
+            # Check integer coordinates before conversion can round two faces
+            # to the same elevation. Vertical panels also need a native span.
+            height_units = prism.zhigh - prism.zlow
+            if not all(is_supported_native_coordinate(v) for v in (prism.zlow, prism.zhigh, height_units)):
+                raise ExportError(f"FasterCap solid '{solid.name}' exceeds the meshing grid: "
+                                  f"Z from {prism.zlow} to {prism.zhigh}")
+            z, height = um(prism.zlow), um(height_units)
             match solid.kind:
                 case SolidKind.GROUND_PLANE:
                     info(f"Ground plane {solid.name}: z={z}, height={height}")
@@ -128,7 +138,7 @@ class PEX25DFasterCapModelBuilder:
                                           group_name=self.body_names[solid.body])
                 case SolidKind.DIELECTRIC:
                     info(f"Dielectric {solid.name}: z={z}, height={height}")
-                    material = self.pcb.material_names[solid.name] if self.pcb else solid.name
+                    material = self.material_names[solid.name]
                     if material is not None:
                         builder.add_dielectric(material_name=material, layer=prism.region, z=z, height=height)
                 case _:
