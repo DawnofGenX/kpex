@@ -38,17 +38,20 @@ import pytest
 
 from kpex.common.artifacts import ArtifactError, ProtobufEncoding, sha256_file
 from kpex.common.connectivity_snapshot import snapshot_top_circuit
-from kpex.common.pex_input import read_pex_input
+from kpex.common.pex_input import read_pex_input, write_pex_input
 from kpex.common.pex_result import read_pex_result
 from kpex.kpex_cli import CLI_LOG_NAMES, KpexCLI
 from kpex.netlist.netlist_format import NetlistFormat
+from kpex.pdk_config import PDK
 from kpex.rcx25.extraction_results import ExtractionResults
 from kpex.rcx25.extractor import RCX25Extractor
 from kpex.run_result import FileKind, RESULT_FILE_NAME
 from kpex.tech_info import TechInfo
+from kpex_protobuf.kpex.result.pex_result_pb2 import PEXResult
 from tests.common.cli_runner import run_cli
 from tests.common.numeric_assertions import approx
 from tests.common.pdk_test_config import PDKName
+from tests.common.pex_input_test import seal
 from tests.common.saved_pex_result import rewrite_result
 from tests.common.vacask import requires_vacask, vacask_port_admittance
 from tests.rcx25.rcx25_coupling_test import PLATES, network_of
@@ -183,6 +186,59 @@ def assert_rejected(run: Run, reason: str):
     assert reason in ' '.join(run.output.split()), run.output
     assert not run.written()
     assert not any(item.kind == FileKind.PEX_RESULT for item in run.cli.run_result.files)
+
+
+@pytest.mark.parametrize('empty', [False, True], ids=['unmapped', 'empty'])
+@pytest.mark.parametrize('reemit', [False, True], ids=['extract', 'from-result'])
+def test_replay_rejects_unmapped_plates(tmp_path: Path, relocated: Tuple[Path, Path], empty: bool, reemit: bool):
+    source, result = relocated
+    message = read_pex_input(source)
+    # Neither plate maps to this technology. An earlier preparation could also drop both layers.
+    technology = TechInfo.from_catalog(PDK.GF180MCUD.config.tech_catalog_path, None)
+    message.technology.CopyFrom(technology.tech)
+    message.technology_selection.CopyFrom(technology.selection.to_proto())
+    if empty:
+        message.extraction_geometry.ClearField('layers')
+    seal(message)
+    unmapped = write_pex_input(tmp_path / 'unmapped.pb', message)
+
+    def empty_result(saved: PEXResult):
+        # A previous replay could save an empty result matching this exact file.
+        saved.inputs.pex_input.sha256 = sha256_file(unmapped)
+        saved.inputs.technology.CopyFrom(message.technology_selection)
+        saved.top_cell_extraction_result.c_result.analytical_result.ClearField('capacitances')
+
+    if reemit:
+        rewrite_result(result, empty_result)
+        read_pex_result(result)
+    options = ('--from-result', str(result)) if reemit else ()
+    assert_rejected(replay(tmp_path / 'out', unmapped, *options), 'No extracted layers found')
+
+
+@pytest.mark.parametrize('case', ['no-nets', 'no-polygons', 'device-internal', 'one-plate'])
+def test_replay_requires_selected_polygons(tmp_path: Path, relocated: Tuple[Path, Path], case: str):
+    source, _ = relocated
+    message = read_pex_input(source)
+    # An auxiliary layer with shapes and a mapped layer without any usable shapes are insufficient.
+    # One mapped plate alongside an auxiliary layer is sufficient.
+    for layer in message.extraction_geometry.layers:
+        if layer.lvs_layer_name != 'met1_con':
+            layer.lvs_layer_name = f'auxiliary_{layer.id}'
+        elif case == 'no-nets':
+            layer.ClearField('net_shapes')
+        elif case == 'no-polygons':
+            for shapes in layer.net_shapes:
+                shapes.ClearField('polygons')
+        elif case == 'device-internal':
+            layer.lvs_layer_name = 'via2_ind'
+    seal(message)
+    mixed = write_pex_input(tmp_path / 'mixed.pb', message)
+    run = replay(tmp_path / 'out', mixed)
+    if case == 'one-plate':
+        assert run.code == 0, run.output
+        assert len(run.cli.rcx25_extraction_results.summarize().capacitances) == 1
+    else:
+        assert_rejected(run, 'No extracted layers found')
 
 
 def test_rewrite_grounded_netlists_after_independent_moves(tmp_path: Path, relocated: Tuple[Path, Path]):
@@ -462,6 +518,26 @@ def test_linked_output_cannot_corrupt_a_different_previous_result(tmp_path: Path
         assert not path.samefile(result)
     else:
         assert_rejected(run, 'Unsafe preparation file')
+
+
+@pytest.mark.parametrize('reemit', [False, True], ids=['extract', 'from-result'])
+def test_default_spice_symlink_preserves_previous_result(tmp_path: Path, relocated: Tuple[Path, Path],
+                                                        reemit: bool):
+    source, result = relocated
+    earlier = tmp_path / 'earlier.pb'
+    before = result.read_bytes()
+    earlier.write_bytes(before)
+    root = tmp_path / 'out'
+    directory, cell = replay_directory_and_cell(root, source)
+    directory.mkdir(parents=True)
+    output = directory / f'{cell}_k25d_pex_netlist.spice'
+    output.symlink_to(earlier)
+    options = ('--from-result', str(result)) if reemit else ()
+    run = replay(root, source, *options)
+    assert run.code == 0, run.output
+    assert earlier.read_bytes() == before
+    assert not output.is_symlink() and not output.samefile(earlier)
+    assert network_of(run.cli).name == cell
 
 
 @pytest.mark.parametrize('fmt,suffix,reemit', [
