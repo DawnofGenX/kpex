@@ -25,7 +25,9 @@
 """Collect FasterCap electrical data without KLayout or solver execution."""
 
 from dataclasses import dataclass
+import ntpath
 from pathlib import Path, PurePosixPath, PureWindowsPath
+import posixpath
 import re
 from typing import Collection, Final, List, Optional, Pattern, Tuple, TYPE_CHECKING
 
@@ -120,6 +122,12 @@ def _check_recorded_paths(system: str, argument: str, primary: str, requested: s
                 or '"' in requested or '\x00' in requested
                 or not suffix or target.parts[-len(suffix):] != suffix):
             raise FasterCapError(f"Recorded FasterCap report '{requested}' does not name '{report.path}'")
+        # Older calibration commands kept .. in the absolute output root
+        # of the input only. Reproduce the runner's lexical abspath for
+        # comparison, retaining the exact input spelling for the report.
+        if source.is_absolute() and '..' in source.parts and source.parts[-len(expected):] == expected:
+            normalize = ntpath.normpath if system == 'Windows' else posixpath.normpath
+            source = path_type(normalize(argument))
         expected = target.parts[:-len(suffix)] + expected
 
     # For a relative input the original cwd may be inside or above the

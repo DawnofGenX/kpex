@@ -156,7 +156,8 @@ def _collect_measurement(case: CalibrationRunCase, checkpoint: CalibrationRunChe
     requested = arguments[-2].removeprefix('--report=') if arguments[-2].startswith('--report=') else None
     expected = _calibration_command(solver, _input_path(arguments[-1]), requested, options)
     if (not solver.executable_path or arguments[0] != solver.executable_path or len(arguments) != len(expected)
-            or not all(_same_argument(actual, saved) for actual, saved in zip(arguments[1:], expected[1:]))):
+            or arguments[-1] != expected[-1]
+            or not all(_same_argument(actual, saved) for actual, saved in zip(arguments[1:-1], expected[1:-1]))):
         raise FasterCapError('Recorded FasterCap command differs from the solver or numerical controls')
     sources = _FasterCapSources(checkpoint.log, report)
     signals = list(pattern.measurement.conductor_order)
@@ -167,11 +168,15 @@ def _collect_measurement(case: CalibrationRunCase, checkpoint: CalibrationRunChe
 
 
 def _same_argument(actual: str, expected: str) -> bool:
-    # The Python interface accepts integers for these controls. A saved
-    # protobuf double renders 1 as 1.0 even if the command used 1.
     if actual == expected:
         return True
-    return actual.startswith(('-a', '-m', '-t', '-d')) and actual[2:].isdigit() and expected == actual + '.0'
+    # A Python integer can reappear as 1.0 or 1e+16 after a protobuf
+    # double round trip. Render the exact integer of the recovered value.
+    # Parsing the recorded argument as a float could round a neighbour to it.
+    if not expected.startswith(('-a', '-m', '-t', '-d')) or not expected[2:3].isdigit():
+        return False
+    value = float(expected[2:])
+    return value.is_integer() and actual == f'{expected[:2]}{int(value)}'
 
 
 class FasterCapCalibrationBackend:

@@ -514,6 +514,110 @@ def report_solver(fake_solver: Callable, monkeypatch: pytest.MonkeyPatch, report
     return run
 
 
+@pytest.mark.parametrize('report_version', ['6.4.0'])
+@pytest.mark.parametrize('destination', [
+    'runs', '../runs',
+    pytest.param('alias/../runs', marks=pytest.mark.skipif(sys.platform == 'win32', reason='POSIX symlink')),
+])
+def test_solve_binds_input_and_report_to_output_directory(
+        preparation: Path, report_solver: Callable, report_version: str,
+        tmp_path: Path, monkeypatch: pytest.MonkeyPatch, destination: str):
+    from kpex.kpex_cli import KpexCLI
+    from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCheckpoint, CalibrationRunManifest
+    from tests.common.cli_runner import run_cli
+
+    work = tmp_path / 'work'
+    work.mkdir()
+    monkeypatch.chdir(work)
+    if destination.startswith('alias'):
+        # Stepping back from the target lands in a different directory
+        # than cancelling the last two components of the argument.
+        target = tmp_path / 'actual' / 'nested'
+        target.mkdir(parents=True)
+        (work / 'alias').symlink_to(target, target_is_directory=True)
+    root = Path(destination).resolve()
+    code, output = run_cli(KpexCLI().main, ['kpex', 'calibrate', 'solve', '--manifest', str(preparation),
+                                           '--out-dir', destination])
+    assert code == 0 and '2 collected' in output, output
+    manifest = read_message(root / 'manifest.json', CalibrationRunManifest())
+    for case in manifest.cases:
+        checkpoint = read_message(root / case.checkpoint_path, CalibrationRunCheckpoint())
+        report, primary = checkpoint.execution.arguments[-2:]
+        assert Path(primary.strip('"')).samefile(root / case.primary_input_path)
+        assert '..' not in Path(primary.strip('"')).parts
+        assert Path(report.removeprefix('--report=')).samefile(root / case.outputs[0].path)
+    moved = root.rename(tmp_path / 'moved')
+    again = collect_calibration(moved / 'manifest.json', tmp_path / 'again')
+    assert again.successful_cases == 2
+
+
+@pytest.mark.parametrize('report_version', ['6.4.0'])
+def test_recollect_moved_run_with_parent_in_original_input(
+        preparation: Path, report_solver: Callable, report_version: str, tmp_path: Path):
+    from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCheckpoint, CalibrationRunManifest
+
+    # Earlier launches kept .. in the input and emitted an absolute,
+    # normalized report. Both the checkpoint and the report name that input.
+    root = tmp_path / 'runs'
+    result = solve_calibration(preparation, root)
+    case = read_message(result.manifest_path, CalibrationRunManifest()).cases[0]
+    (root / 'completed.pb.json').unlink()
+    path = root / case.checkpoint_path
+    checkpoint = read_message(path, CalibrationRunCheckpoint())
+    work = tmp_path / 'work'
+    work.mkdir()
+    original = work / '..' / root.name / case.primary_input_path
+    assert original.samefile(root / case.primary_input_path)
+    checkpoint.execution.arguments[-1] = f'"{original}"' if ' ' in str(original) else str(original)
+    report = root / case.outputs[0].path
+    data = json.loads(report.read_text(encoding='utf-8'))
+    data['input_file'] = str(original)
+    report.write_text(json.dumps(data), encoding='utf-8')
+    checkpoint.outputs[0].artifact.sha256 = sha256_file(report)
+    write_message(path, checkpoint, replace=True)
+    moved = root.rename(tmp_path / 'moved')
+    work.rmdir()
+    again = collect_calibration(moved / 'manifest.json', tmp_path / 'again')
+    assert again.successful_cases == 2
+
+
+@pytest.mark.parametrize('report_version', ['6.4.0'])
+@pytest.mark.parametrize('ratio', [10**16 - 2, 10**16, 10**16 + 2, 1e16])
+def test_collect_exact_integer_control(preparation: Path, report_solver: Callable, report_version: str,
+                                       tmp_path: Path, ratio: float):
+    from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunManifest
+
+    # These are adjacent representable values across the switch to
+    # exponential notation in the manifest's recovered double.
+    result = solve_calibration(preparation, tmp_path / 'runs', options=FasterCapSolveOptions(interaction_ratio=ratio))
+    manifest = read_message(result.manifest_path, CalibrationRunManifest())
+    assert validate_options_message(manifest.options).interaction_ratio == ratio
+    assert result.successful_cases == 2
+
+
+@pytest.mark.parametrize('report_version', ['6.4.0'])
+def test_reject_unequal_integer_controls_that_round_to_saved_value(
+        preparation: Path, report_solver: Callable, report_version: str, tmp_path: Path):
+    from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCheckpoint, CalibrationRunManifest
+
+    root = tmp_path / 'runs'
+    result = solve_calibration(preparation, root, options=FasterCapSolveOptions(interaction_ratio=1e16))
+    assert result.successful_cases == 2
+    (root / 'completed.pb.json').unlink()
+    manifest = read_message(result.manifest_path, CalibrationRunManifest())
+    for case, unequal in zip(manifest.cases, (10**16 - 1, 10**16 + 1), strict=True):
+        assert unequal != 1e16 and float(unequal) == 1e16
+        path = root / case.checkpoint_path
+        checkpoint = read_message(path, CalibrationRunCheckpoint())
+        args = checkpoint.execution.arguments
+        args[list(args).index('-d1e+16')] = f'-d{unequal}'
+        write_message(path, checkpoint, replace=True)
+    again = collect_calibration(result.manifest_path, tmp_path / 'again')
+    for record in read_message(again.manifest_path, CalibrationCollection()).cases:
+        assert record.status == CalibrationCaseResult.INVALID_RESULT and not record.evaluations
+        assert 'command' in ' '.join(record.diagnostics).lower()
+
+
 def test_numerical_report_precision_artifacts_and_relocated_offline_collection(
         preparation: Path, report_solver: Callable, report_version: str, tmp_path: Path):
     import shutil

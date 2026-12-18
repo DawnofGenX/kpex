@@ -172,6 +172,10 @@ def execution_arguments(case: CalibrationRunCase, solver: SolverIdentity, root: 
                         options: FasterCapSolveOptions) -> Tuple[str, ...]:
     from .fastercap_runner import _launch_report_path
 
+    # Bind both names before the runner makes the report absolute. Resolve
+    # the actual parent of a symlink target before stepping back through ..
+    if '..' in root.parts:
+        root = root.resolve(strict=True)
     primary = artifact_path(root, case.primary_input_path)
     specification = output_for_role(case, Role.NUMERICAL_REPORT)
     report = str(root / specification.path) if specification is not None else None
