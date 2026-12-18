@@ -22,20 +22,29 @@
 # --------------------------------------------------------------------------------
 #
 """
-Planar geometry in integer grid units, as values in memory, without KLayout or protobuf
+Planar geometry in integer grid units, as values in memory, without KLayout
 
-What contains it declares the grid (e.g. the database unit of an extraction) and the coordinate system.
+Its polygons are those of protos/kpex/geometry/planar_shapes.proto, without the cost of messages. What contains
+them declares the grid (e.g. the database unit of an extraction) and the coordinate system.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from fractions import Fraction
 from functools import cached_property
 from itertools import groupby
-from typing import Any, Iterable, Iterator, List, Optional, Set, Tuple
+from typing import Any, Iterable, Iterator, List, Optional, Set, Tuple, TYPE_CHECKING
 
-Ring = List[Tuple[int, int]]
+if TYPE_CHECKING:
+    from kpex_protobuf.kpex.geometry.planar_shapes_pb2 import Polygon2D, Ring as RingMessage
+
+GridPoint = Tuple[int, int]
+Ring = Tuple[GridPoint, ...]  # closed implicitly: the first point is not repeated at the end
+
+
+def grid_ring(message: RingMessage) -> Ring:
+    return tuple((point.x, point.y) for point in message.points)
 
 
 # -----------------------------------------------------------------------------
@@ -159,10 +168,17 @@ def point_in_ring(x: Any, y: Any, ring: Ring) -> int:
 
 @dataclass(frozen=True)
 class GridPolygon:
-    """A resolved polygon: one outer ring and its holes, as integer rings."""
+    """
+    One outer ring and its holes, like Polygon2D (see planar_shapes.proto). Nothing checks its rings on construction:
+    the predicates below can, e.g. for what Polygon2D requires of them
+    """
 
     outer: Ring
-    holes: List[Ring] = field(default_factory=list)
+    holes: Tuple[Ring, ...] = ()
+
+    @classmethod
+    def of_message(cls, message: Polygon2D) -> GridPolygon:
+        return cls(grid_ring(message.outer), tuple(grid_ring(hole) for hole in message.holes))
 
     def rings(self) -> Iterator[Ring]:
         yield self.outer

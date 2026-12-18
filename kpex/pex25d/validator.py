@@ -55,8 +55,8 @@ from .capability_validation import validate_required_capabilities
 from .diagnostics import (Diagnostic, DiagnosticsReport, Severity, Tier,
                           source_ref)
 from .protobuf import pex25d_dielectric_pb2, pex25d_file_pb2, pex25d_scene_pb2
-from ..common.planar_geometry import (GridPolygon, Ring, polygons_overlap, ring_is_collinear, ring_is_simple,
-                                      ring_strictly_inside, rings_meet)
+from ..common.planar_geometry import (GridPolygon, Ring, grid_ring, polygons_overlap, ring_is_collinear,
+                                      ring_is_simple, ring_strictly_inside, rings_meet)
 
 FLOATING_NET = 'FLOATING'
 
@@ -623,7 +623,7 @@ class Validator:
 
     def check_ring(self, shape: Shape, ring: Any, what: str) -> Optional[Ring]:
         """One ring, or ``None`` once it is too broken for the checks after it."""
-        points: Ring = [(p.x, p.y) for p in ring.points]
+        points = grid_ring(ring)
 
         if len(points) < 3:
             self.geometric('PEX25D-E0301',
@@ -856,16 +856,15 @@ def item_of_polygon(conductor: Any,
                     layer_name: str,
                     layer: Any,
                     polygon: Any) -> Optional[Item]:
-    outer: Ring = [(p.x, p.y) for p in polygon.outer.points]
-    if len(outer) < 3:
+    grid = GridPolygon.of_message(polygon)
+    if len(grid.outer) < 3:
         return None  # already reported by the wellformedness checks
-    holes = [[(p.x, p.y) for p in hole.points] for hole in polygon.holes]
-    xs = [x for x, _ in outer]
-    ys = [y for _, y in outer]
+    xs = [x for x, _ in grid.outer]
+    ys = [y for _, y in grid.outer]
     return Item(conductor.name, layer_name, conductor,
                 min(xs), min(ys), max(xs), max(ys),
                 layer.zlow, layer.zhigh,
-                GridPolygon(outer, [hole for hole in holes if len(hole) >= 3]))
+                GridPolygon(grid.outer, tuple(hole for hole in grid.holes if len(hole) >= 3)))
 
 
 def items_overlap(first: Item, second: Item) -> bool:
@@ -878,8 +877,8 @@ def items_overlap(first: Item, second: Item) -> bool:
 def polygon_of(item: Item) -> GridPolygon:
     if item.polygon is not None:
         return item.polygon
-    return GridPolygon([(item.xmin, item.ymin), (item.xmax, item.ymin),
-                    (item.xmax, item.ymax), (item.xmin, item.ymax)])
+    return GridPolygon(((item.xmin, item.ymin), (item.xmax, item.ymin),
+                        (item.xmax, item.ymax), (item.xmin, item.ymax)))
 
 
 # -----------------------------------------------------------------------------

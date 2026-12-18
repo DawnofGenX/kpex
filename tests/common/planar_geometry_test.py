@@ -41,6 +41,7 @@ from kpex.common.planar_geometry import (
     GridPolygon, polygons_overlap, ring_is_collinear, ring_is_simple,
     ring_strictly_inside, rings_meet,
 )
+from kpex_protobuf.kpex.geometry.planar_shapes_pb2 import Point2D, Polygon2D
 
 UNIT = [(0, 0), (2, 0), (2, 2), (0, 2)]
 L_SHAPE = [(0, 0), (4, 0), (4, 1), (1, 1), (1, 4), (0, 4)]
@@ -144,7 +145,7 @@ class PlanarGeometryTest(unittest.TestCase):
         # whole lower edge and both upper corners, so vertex-and-midpoint
         # sampling reported no overlap here.
         donut = GridPolygon([(2, 0), (10, 0), (10, 8), (2, 8)],
-                        [[(6, 2), (9, 2), (9, 5), (6, 5)]])
+                            [[(6, 2), (9, 2), (9, 5), (6, 5)]])
         assert polygons_overlap(donut, GridPolygon([(7, 2), (10, 2), (10, 5), (7, 5)]))
 
     def test_an_l_shape_and_its_notch(self):
@@ -184,3 +185,35 @@ class PlanarGeometryTest(unittest.TestCase):
         for first, second in pairs:
             with self.subTest(first=first.outer, second=second.outer):
                 assert polygons_overlap(first, second) == polygons_overlap(second, first)
+
+
+def polygon_message(outer, *holes) -> Polygon2D:
+    message = Polygon2D()
+    message.outer.points.extend(Point2D(x=x, y=y) for x, y in outer)
+    for hole in holes:
+        message.holes.add().points.extend(Point2D(x=x, y=y) for x, y in hole)
+    return message
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("Geometry")
+class GridPolygonOfMessageTest(unittest.TestCase):
+    def test_keeps_the_points_of_each_ring_in_order(self):
+        # Neither winding nor the first point is normalized: a counterclockwise hull that starts at its upper right
+        # corner, a clockwise hole and a hole with a slanted edge keep their points as the message has them
+        outer = ((10, 10), (0, 10), (0, 0), (10, 0))
+        holes = (((2, 2), (2, 4), (4, 4), (4, 2)), ((6, 6), (8, 6), (8, 7)))
+        assert GridPolygon.of_message(polygon_message(outer, *holes)) == GridPolygon(outer, holes)
+
+    def test_without_holes(self):
+        assert GridPolygon.of_message(polygon_message(UNIT)) == GridPolygon(tuple(UNIT), ())
+
+    def test_takes_the_whole_range_of_the_message_coordinates(self):
+        # Point2D has 64 bits, beyond the 32 bits of KLayout's integer coordinates
+        outer = ((-2 ** 63, -2 ** 63), (2 ** 63 - 1, -2 ** 63), (2 ** 63 - 1, 2 ** 63 - 1))
+        assert GridPolygon.of_message(polygon_message(outer)).outer == outer
+
+    def test_checks_nothing(self):
+        # The validator reports broken rings itself, e.g. one of two points
+        polygon = GridPolygon.of_message(polygon_message(((0, 0), (1, 1)), ()))
+        assert polygon == GridPolygon(((0, 0), (1, 1)), ((),))
