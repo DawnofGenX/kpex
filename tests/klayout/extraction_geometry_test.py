@@ -53,7 +53,7 @@ from kpex.klayout.extraction_geometry import (
     _contact_components, polygon_message, simple_polygons,
 )
 from kpex.klayout.lvsdb_extractor import KLayoutExtractionContext, LVSDBError
-from kpex.pex25d.validator import ring_is_simple, ring_strictly_inside, rings_meet
+from kpex.common.planar_geometry import ring_is_simple, ring_strictly_inside, rings_meet
 from kpex.pdk_config import PDK
 from kpex.rcx25._capacitance_inputs import prepare_extraction
 from kpex.rcx25.coupling import CouplingPolicy, apply_coupling_policy

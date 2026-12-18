@@ -40,7 +40,7 @@ import klayout.db as kdb
 from ..common.artifacts import ArtifactError
 from ..common.connectivity_snapshot import snapshot_top_circuit, validate_connectivity_snapshot
 from ..common.extraction_geometry import EXTRACTION_GEOMETRY_SCHEMA_VERSION, validate_extraction_geometry
-from ..pex25d.validator import Polygon as GridPolygon, polygons_overlap
+from ..common.planar_geometry import GridPolygon, polygons_overlap
 from ..tech_info import TechInfo
 from ..types import GDSPair, LVSLayerName, NetName
 from ..util.disjoint_sets import DisjointSets
