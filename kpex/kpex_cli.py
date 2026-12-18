@@ -556,18 +556,12 @@ class KpexCLI:
 
 
     @staticmethod
-    def _add_magic_arguments(parser: argparse.ArgumentParser, env: Env) -> None:
+    def _add_magic_arguments(parser: argparse.ArgumentParser):
         group_magic = parser.add_argument_group("MAGIC Options")
 
-        default_magicrc_path = env.default_magicrc_path
-        if default_magicrc_path:
-            magicrc_help = f"Path to magicrc configuration file (default is '{default_magicrc_path}')"
-        else:
-            magicrc_help = "Path to magicrc configuration file "\
-                           "(default not available, PDK and PDK_ROOT must be set!)"
-
-        group_magic.add_argument('--magicrc', dest='magicrc_path', default=default_magicrc_path,
-                                  help=magicrc_help)
+        group_magic.add_argument('--magicrc', dest='magicrc_path',
+                                 help="MAGIC configuration file (default $PDK_ROOT/<pdk>/libs.tech/magic/"
+                                      "<pdk>.magicrc for the selected --pdk)")
         add_argument_with_former_name(group_magic, "--magic-mode", "--magic_mode", dest='magic_pex_mode',
                                       default=MagicPEXMode.DEFAULT, type=MagicPEXMode, choices=list(MagicPEXMode),
                                       help=render_enum_help(topic='magic_mode', enum_cls=MagicPEXMode))
@@ -848,7 +842,7 @@ class KpexCLI:
         KpexCLI._add_extraction_options(parser_extract)
         KpexCLI._add_tech_arguments(parser_extract)
         KpexCLI._add_fastercap_arguments(parser_extract)
-        KpexCLI._add_magic_arguments(parser_extract, env)
+        KpexCLI._add_magic_arguments(parser_extract)
         if arg_list is None:
             arg_list = sys.argv[1:]
         # Help may list installed PDKs. Extraction from a file must never read their catalogs.
@@ -897,6 +891,8 @@ class KpexCLI:
                                      'or the original --gds or --lvsdb for a layout extraction')
             if args.from_pex_input_path is None and args.pdk is None:
                 parser_extract.error('the following arguments are required: --pdk')
+            if args.run_magic and args.magicrc_path is None:
+                args.magicrc_path = env.magicrc_path(args.pdk)
             if args.coupling_policy is not None or args.pex_mode == PEXMode.C:
                 if not args.run_2_5D:
                     parser_extract.error('--mode C and --coupling apply to the analytical engine and need --2.5D')
@@ -1243,9 +1239,7 @@ class KpexCLI:
         # check if we find magicrc
         if args.run_magic:
             if args.magicrc_path is None:
-                error(f"magicrc not available, requires any those:\n"
-                      f"\t• set environmental variables PDK_ROOT / PDK\n"
-                      f"\t• pass argument --magicrc")
+                error("Set PDK_ROOT for the selected --pdk or pass --magicrc")
                 found_errors = True
             else:
                 result = validate_files([args.magicrc_path])

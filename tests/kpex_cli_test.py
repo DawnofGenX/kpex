@@ -1648,6 +1648,28 @@ def test_magic_version_check_precedes_extraction(
         assert extract.call_args.args[0].magic_prune == (float(prune) if prune is not None else None)
 
 
+@pytest.mark.parametrize('environment,options,expected', [
+    ('ihp-sg13g2', ['--pdk', 'sky130A'], 'sky130A'),
+    (None, ['--pdk', 'sky130A'], 'sky130A'),
+    ('ihp-sg13g2', [], 'ihp-sg13g2'),
+    ('ihp-sg13g2', ['--pdk', 'sky130A', '--magicrc', 'custom.rc'], None),
+])
+def test_magicrc_follows_selected_pdk(
+        tmp_path: Path, environment: Optional[str], options: List[str], expected: Optional[str]):
+    from kpex.env import Env
+
+    with mock.patch.dict(os.environ, {'PDK_ROOT': str(tmp_path)}):
+        if environment is None:
+            os.environ.pop('PDK', None)
+        else:
+            os.environ['PDK'] = environment
+        args = KpexCLI.parse_args(['extract', '--magic', '--gds', NFET_GDS_PATH, *options], Env.from_os_environ())
+    if expected is None:
+        assert args.magicrc_path == 'custom.rc'
+    else:
+        assert args.magicrc_path == str(tmp_path / expected / 'libs.tech' / 'magic' / f'{expected}.magicrc')
+
+
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Ports")
 @pytest.mark.parametrize('mode,reduction', [
