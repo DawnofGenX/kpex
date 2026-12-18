@@ -1141,23 +1141,99 @@ def test_result_directory_preserves_engine_outputs(tmp_path: Path, engine: str, 
 
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File", "MAGIC")
-@pytest.mark.parametrize('name', ['nfet_li1.ext', 'subcell.ext', 'subcell.EXT'])
+@pytest.mark.parametrize('engine, relative', [
+    ('--magic', 'magic_CC/nfet_li1.ext'),
+    ('--magic', 'magic_RC/nfet_li1.ext'),
+    ('--magic', 'magic_R/nfet_li1.res.ext'),
+    ('--2.5D', 'magic_RC/nfet_li1.res.ext'),
+    ('--2.5D', 'magic_CC/nfet_li1.ext'),
+    ('--2.5D', 'magic_RC/nfet_li1.pex.spice'),
+    ('--fastercap', 'magic_R/nfet_li1_MAGIC_report.rdb.gz'),
+    ('--fastcap', 'magic_CC/nfet_li1.gds'),
+    ('--magic', 'nfet_li1_FasterCap_Result_Matrix_Raw.csv'),
+    ('--2.5D', 'nfet_li1_FastCap2_Expanded_Netlist.cir'),
+    ('--magic', 'nfet_li1.lvsdb.gz'),
+    ('--magic', 'nfet_li1_lvs.log'),
+    ('--magic', 'nfet_li1_k25d_pex_result.pb'),
+    ('--magic', 'nfet_li1_k25d_pex_netlist_reduced.options.inc'),
+])
 @pytest.mark.parametrize('below', [False, True], ids=['file', 'directory'])
-def test_result_reserves_magic_extraction_files(tmp_path: Path, name: str, below: bool):
-    # extract all writes one file per cell, including cells not named on the command line.
-    extracted = tmp_path / 'nfet_li1__nfet_li1' / 'magic_CC' / name
+def test_result_reserves_engine_files_across_runs(tmp_path: Path, engine: str, relative: str, below: bool):
+    # Metadata from one engine must not prevent a later run of a different mode or engine.
+    extracted = tmp_path / 'nfet_li1__nfet_li1' / relative
     result = extracted / 'run.json' if below else extracted
-    code, output = run_to_engine_validation(tmp_path, '--magic', '--out-result', str(result))
+    code, output = run_to_engine_validation(tmp_path, engine, '--out-result', str(result))
     assert code == 1, output
     assert f'--out-result {result} would' in ' '.join(output.split())
     assert not extracted.exists()
+
+
+@pytest.mark.parametrize('suffix', ['dummy_schematic.spice', 'exported.gds.gz'])
+@pytest.mark.parametrize('below', [False, True], ids=['file', 'directory'])
+def test_result_preserves_layout_preparation_on_retry(tmp_path: Path, suffix: str, below: bool):
+    # A layout and its saved LVS database share a run directory. The database run
+    # must leave both files free, even though it doesn't prepare a layout itself.
+    run = tmp_path / 'nfet_li1__nfet_li1'
+    run.mkdir()
+    prepared = run / f'nfet_li1_{suffix}'
+    if not below:
+        prepared.write_bytes(b'earlier preparation')
+    result = prepared / 'run.json' if below else prepared
+    code, output = run_to_engine_validation(tmp_path, '--2.5D', '--out-result', str(result))
+    assert code == 1, output
+    assert f'--out-result {result} would' in ' '.join(output.split())
+    if below:
+        assert not prepared.exists()
+    else:
+        assert prepared.read_bytes() == b'earlier preparation'
+
+    layout = kdb.Layout()
+    layout.read(NFET_GDS_PATH)
+    layout.create_cell('OTHER')
+    gds = tmp_path / 'nfet_li1.gds'
+    layout.write(str(gds))
+    magicrc = tmp_path / 'magicrc'
+    magicrc.touch()
+    metadata = tmp_path / 'other.json'
+    with mock.patch.dict(os.environ, KPEX_MAGIC_EXE=sys.executable), \
+            mock.patch('kpex.kpex_cli.check_tool_versions', return_value=True), \
+            mock.patch.object(KpexCLI, 'run_magic_extraction') as launch:
+        code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--magic',
+                                                '--gds', str(gds), '--cell', 'nfet_li1', '--magicrc', str(magicrc),
+                                                '--out-dir', str(tmp_path), '--out-result', str(metadata)])
+    assert code == 0, output
+    launch.assert_called_once()
+    assert prepared.is_file() and prepared.read_bytes() != b'earlier preparation'
+    assert json.loads(metadata.read_text(encoding='utf-8'))['stage'] == 'done'
+
+
+@pytest.mark.parametrize('name', ['subcell.ext', 'nfet_li1.res.ext'])
+def test_result_allows_unrelated_magic_names(tmp_path: Path, name: str):
+    # MAGIC flattens before extraction, and CC never writes the resistance file.
+    metadata = tmp_path / 'nfet_li1__nfet_li1' / 'magic_CC' / name / 'run.json'
+    magicrc = tmp_path / 'magicrc'
+    magicrc.touch()
+
+    def extract(**kwargs: str):
+        (metadata.parent.parent / 'nfet_li1.ext').write_text('timestamp 1\n', encoding='utf-8')
+
+    with mock.patch.dict(os.environ, KPEX_MAGIC_EXE=sys.executable), \
+            mock.patch('kpex.kpex_cli.check_tool_versions', return_value=True), \
+            mock.patch('kpex.kpex_cli.run_magic', side_effect=extract) as launch:
+        code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--magic',
+                                                '--gds', NFET_GDS_PATH, '--magicrc', str(magicrc),
+                                                '--magic-mode', 'CC', '--out-dir', str(tmp_path),
+                                                '--out-result', str(metadata)])
+    assert code == 0, output
+    launch.assert_called_once()
+    assert json.loads(metadata.read_text(encoding='utf-8'))['stage'] == 'done'
 
 
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File", "MAGIC")
 def test_result_preserves_external_magic_extraction_target(tmp_path: Path):
     out = tmp_path / 'out'
-    extracted = out / 'nfet_li1__nfet_li1' / 'magic_CC' / 'subcell.ext'
+    extracted = out / 'nfet_li1__nfet_li1' / 'magic_RC' / 'nfet_li1.res.ext'
     extracted.parent.mkdir(parents=True)
     target = tmp_path / 'external'
     extracted.symlink_to(target)
@@ -1165,6 +1241,20 @@ def test_result_preserves_external_magic_extraction_target(tmp_path: Path):
     assert code == 1, output
     assert f'would use the file {extracted} as a directory' in ' '.join(output.split())
     assert extracted.is_symlink() and not target.exists()
+
+
+@pytest.mark.parametrize('mode', ['CC', 'RC'])
+def test_unresolvable_magic_link_keeps_both_results_unwritten(tmp_path: Path, mode: str):
+    run = tmp_path / 'nfet_li1__nfet_li1'
+    extracted = run / f'magic_{mode}' / 'nfet_li1.ext'
+    extracted.parent.mkdir(parents=True)
+    extracted.symlink_to(extracted.name)
+    result = tmp_path / 'external' / 'run.json'
+    code, output = run_to_engine_validation(tmp_path, '--magic', '--out-result', str(result))
+    assert code == 1, output
+    assert f'Cannot check engine output {extracted}' in ' '.join(output.split())
+    assert extracted.is_symlink() and not result.parent.exists()
+    assert not (run / RESULT_FILE_NAME).exists()
 
 
 @allure.parent_suite("Unit Tests")
