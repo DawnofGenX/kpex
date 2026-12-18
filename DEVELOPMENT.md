@@ -1161,6 +1161,59 @@ area_mm2 = top_copper.area() * (board.dbu_um / 1000) ** 2
 
 A clear flash can remove copper drawn under an earlier net attribute. KPEX first composes the layer image and then uses the retained attributes as evidence for naming connected copper. The regression draws two 2 × 2 mm pads on different nets, then clears a 1 × 1 mm square in the first pad. The remaining copper area is 7 mm². The net-aware Gerber reader in `KLayout 0.30.14` flushes the earlier geometry when the net changes. [KLayout maintainer’s explanation](https://github.com/KLayout/klayout/issues/2579#issuecomment-7638769444)
 
+### Reconstructing physical PCB nets
+
+```python
+from kpex.gerber.connectivity import TerminalSeed, reconstruct_nets
+
+nets = reconstruct_nets(board, plating_um=25,
+                        seeds=[TerminalSeed("SIG", 1, 4.0, 1.5)])
+```
+
+The example assumes 25 µm plating and a terminal at (4.0, 1.5) mm on the top
+foil. Supply the board's wall thickness for plated holes. For a coupon with no
+drill files, declare `drill_free=True`. A missing drill inventory otherwise
+leaves through connections unknown.
+
+Each component has a unique `name`, a `named` flag indicating electrical name
+evidence, a `copper` region for each foil it occupies, and a `barrel` region
+to extrude through the intervening dielectrics. `nets.bores` gives the finished
+air openings. All regions use `board.dbu_um`. Copper touches across foils only
+through the plated wall. An inner-layer antipad leaves the wall insulated there.
+
+- Gerber drill/rout plots and XNC files need separate plated and nonplated file roles and a declared full-board span. Supply omitted declarations with a `FileMapping`, for example `FileMapping("Plated,1,4,PTH")`. NC diameters describe the finished opening. [XNC specification §2.3](https://www.ucamco.com/files/downloads/file_en/452/xnc-format-specification-revision-2021-11_en.pdf#page=7)
+- The NC reader accepts absolute metric or inch coordinates, circular tools, drill hits, G85 slots and routed G00/M15/G01/G02/G03/M16 paths. XNC arcs use the minor arc and an A radius. KiCad fixed-point coordinates need their explicit FORMAT header and zero convention. Mixed plating and blind or buried spans raise an error.
+- Surviving X2 object net attributes and terminal seeds must identify the same physical component. Multiple names on one component or one name on disconnected copper raise errors. Unnamed copper receives a deterministic identity. Attribute-bearing aperture blocks and intentional net ties require separate handling.
+- An optional `ipc356=Path("board.d356")` can name components from registered KiCad IPC-D-356A pads. The reader accepts CUST 0 decimil coordinates, aliases and records 317, 327 and 367. Surface records must match a unique flash centre on the declared foil. Hole records must match a plated or nonplated bore centre within half the IPC coordinate quantum. [KiCad IPC-D-356A exporter](https://docs.kicad.org/doxygen/export__d356_8cpp_source.html)
+
+#### Reproducing two public fabrication imports
+
+Download the original ZIPs as `can2usb.zip` and `charger.zip`. These checks use
+25 µm as a modeling assumption for the radial wall thickness. The reference
+coordinates come from matching copper flashes and drill hits in the source files.
+
+| Public fabrication ZIP | SHA-256 | PTH / NPTH | Components / named | Registered plated via (x, y in mm) |
+|---|---|---:|---:|---|
+| [LibrePCB can2usb v1](https://www.ucamco.com/files/downloads/file_en/502/gerber-job-format-x3-librepcb-sample-1_en.zip) | `66268be7613e01ce2dae411dfc2f6f65da01e2956056642c99bb110b74d06c10` | 69 / 2 | 60 / 24 | `CAN_RX` (23.81225, 10.75275), both foils |
+| [KiCad Li-ion charger rev. 04](https://www.ucamco.com/files/downloads/file_en/515/gerber-layer-format-x3-li-ion-charger_en.zip) | `8230075136b9a14b94d3bcdcb00beb25a043671e2f7b0da8f174c27b8d567de1` | 234 / 4 | 218 / 164 | `VDD` (54.102, −69.723), all four foils |
+
+```sh
+poetry run python - can2usb.zip charger.zip <<'PYTHON'
+from hashlib import sha256
+from pathlib import Path
+import sys
+from kpex.gerber import read_artwork
+from kpex.gerber.connectivity import reconstruct_nets
+
+for path in map(Path, sys.argv[1:]):
+    board = read_artwork(path)
+    nets = reconstruct_nets(board, plating_um=25)
+    walls = sum(c.barrel.count() for c in nets.components)
+    print(path, sha256(path.read_bytes()).hexdigest(), walls, nets.bores.count() - walls,
+          len(nets.components), sum(c.named for c in nets.components))
+PYTHON
+```
+
 ## Importer plugins
 
 Importers translate another tool's scene description into one unresolved `PEX25DFile`.
