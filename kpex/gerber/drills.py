@@ -107,6 +107,19 @@ def _arc_offsets(start: Tuple[Decimal, Decimal], end: Tuple[Decimal, Decimal],
     return f'I{i}J{j}'
 
 
+def _check_rout_segment(visited: Set[Tuple[int, int]], start: Tuple[int, int], end: Tuple[int, int],
+                        where: str, *, linear: bool):
+    # A stationary linear cut preserves the path. Circular interpolation
+    # with coincident endpoints can cut a full circle.
+    if linear and start == end:
+        return
+    # Gerber §6.6 permits an open slot. A closed XNC rout is valid too,
+    # but modelling only the swept tool would leave the cut-out island.
+    visited.add(start)
+    if end in visited:
+        raise GerberError(f'{where}: closed drill rout, use the board profile for cutouts')
+
+
 def nc_image(item: ArtworkFile, *, retain_names: bool = False) -> str:
     """Emit normalized Gerber so bores use the same chord approximation as their pads."""
     output = ['%FSLAX46Y46*%', '%MOMM*%', '%LPD*%', 'G75*']
@@ -115,6 +128,7 @@ def nc_image(item: ArtworkFile, *, retain_names: bool = False) -> str:
     selected = 0
     phase = 'start'
     route = down = routed = False
+    visited: Set[Tuple[int, int]] = set()
     current: Optional[Tuple[Decimal, Decimal]] = None
     names = {a.line for a in item.attributes if (a.command == 'TO' and a.name == '.N') or
              (a.command == 'TD' and a.name in ('', '.N'))} if retain_names else set()
@@ -200,6 +214,7 @@ def nc_image(item: ArtworkFile, *, retain_names: bool = False) -> str:
             if slot and not down:
                 x, y, x1, y1 = [fmt.dimension(v, where) for v in slot.groups()]
                 output.extend((f'G01X{round(x)}Y{round(y)}D02*', f'X{round(x1)}Y{round(y1)}D01*'))
+                visited.clear()
                 current = (x1, y1)
                 continue
             move = re.fullmatch(r'(G0[0123])?' + _XY + rf'(?:A({_NUMBER}))?', line)
@@ -210,6 +225,7 @@ def nc_image(item: ArtworkFile, *, retain_names: bool = False) -> str:
                 if code is None and not route and not move[4]:
                     output.append(f'{xy}D03*')
                 elif code == 'G00' and not down and not move[4]:
+                    visited.clear()
                     route = True
                     output.append(f'G01{xy}D02*')
                 elif code == 'G01' and down and not move[4]:
@@ -219,6 +235,10 @@ def nc_image(item: ArtworkFile, *, retain_names: bool = False) -> str:
                     output.append(f'{code}{xy}{offsets}D01*')
                 else:
                     raise GerberError(f'{where}: invalid drill/rout sequence {line}')
+                if down:
+                    # Use the same grid as the emitted drill image.
+                    _check_rout_segment(visited, (round(current[0]), round(current[1])),
+                                        (round(end[0]), round(end[1])), where, linear=code == 'G01')
                 routed = down
                 current = end
                 continue
@@ -255,14 +275,8 @@ class _Rout:
                     y = coordinates.decode(key, raw, where)
         if self.operation != 1:
             self.visited.clear()
-        elif motion and (not self.linear or (x, y) != self.point):
-            # A stationary linear draw preserves the current path. With
-            # circular interpolation the same endpoints can cut a full circle.
-            # Gerber §6.6 permits an open slot. Returning to a previous
-            # vertex cuts out an island whose two rims would be plated.
-            self.visited.add(self.point)
-            if (x, y) in self.visited:
-                raise GerberError(f'{where}: closed drill rout, use the board profile for cutouts')
+        elif motion:
+            _check_rout_segment(self.visited, self.point, (x, y), where, linear=self.linear)
         self.point = (x, y)
 
 

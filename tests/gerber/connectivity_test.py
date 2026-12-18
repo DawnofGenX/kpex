@@ -402,6 +402,28 @@ def test_gerber_tool_must_survive_the_grid(tmp_path: Path):
         drill_job(tmp_path, via(1), 'gbr')
 
 
+@pytest.mark.parametrize('role', ['Plated,1,2,PTH', 'NonPlated,1,2,NPTH'])
+def test_closed_xnc_rout_cannot_leave_a_copper_island(tmp_path: Path, role: str):
+    outline = 'G00X1.5Y2.5\nM15\nG01X2.5Y2.5\nG01X2.5Y3.5\nG01X1.5Y3.5'
+    # Lifting and repositioning does not cut the fourth side of the square.
+    opened = nc(role, outline + '\nM16\nG00X1.5Y2.5\nM15\nG01X1.5Y2.5\nG01X1.5Y2\nM16', diameter='0.2')
+    result = drill_job(tmp_path, opened, 'xnc')
+    assert (box(1.45, 2.8, 1.55, 3.2) & result.bores).is_empty()
+    assert (box(2.45, 2.8, 2.55, 3.2) - result.bores).is_empty()
+    assert len(result.components) == (1 if role.startswith('Plated,') else 2)
+
+    closed = nc(role, outline + '\nG01X1.5Y2.5\nM16', diameter='0.2')
+    with pytest.raises(GerberError, match=r'holes\.xnc:14: closed drill rout'):
+        drill_job(tmp_path, closed, 'xnc')
+
+
+def test_xnc_arcs_returning_to_an_intermediate_vertex_close_a_rout(tmp_path: Path):
+    # The final point rounds to the first arc's start on the 1 nm artwork grid.
+    path = 'G00X1Y3\nM15\nG01X1.5Y3\nG03X2.5Y3A0.5\nG01X2.5Y3\nG03X1.5000001Y3A0.5\nM16'
+    with pytest.raises(GerberError, match=r'holes\.xnc:14: closed drill rout'):
+        drill_job(tmp_path, nc('Plated,1,2,PTH', path, diameter='0.2'), 'xnc')
+
+
 def plated_rout(tmp_path: Path, path: str) -> BoardConnectivity:
     data = image('Plated,1,2,PTH,Rout', 'D10*\n' + path, definitions='%ADD10C,0.2*%')
     return drill_job(tmp_path, data, 'gbr')
