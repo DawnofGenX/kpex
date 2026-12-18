@@ -26,8 +26,10 @@
 
 import json
 from pathlib import Path
+import shlex
+import shutil
 import sys
-from typing import List
+from typing import List, Tuple
 
 from google.protobuf.json_format import MessageToJson
 import klayout.db as kdb
@@ -192,7 +194,7 @@ def test_mixed_length_reports_fail_before_printing_a_fit(tmp_path: Path, capsys:
     assert 'different solver input' in output.err and not output.out
 
 
-def test_grounded_engine_comparison_requires_matching_boundary(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+def grounded_reports(tmp_path: Path) -> Tuple[List[str], Path, Matrix]:
     fastercap, palace = [], []
     for length in (10, 20, 30, 40):
         stem = f'microstrip-4-box-{length}mm'
@@ -214,6 +216,11 @@ def test_grounded_engine_comparison_requires_matching_boundary(tmp_path: Path, c
         path.write_text(MessageToJson(matrix), encoding='utf-8')
         palace.append(str(path))
     arguments = ['--layers', '4', '--grounded-box', *fastercap, '--palace', *palace, '--residual-budget-ff', '1']
+    return arguments, path, matrix
+
+
+def test_grounded_engine_comparison_requires_matching_boundary(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    arguments, path, matrix = grounded_reports(tmp_path)
     assert summarize.main(arguments) == 0
     output = capsys.readouterr().out
     assert 'Palace C[SIG;SIG],49.0000' in output
@@ -237,3 +244,47 @@ def test_grounded_engine_comparison_requires_matching_boundary(tmp_path: Path, c
     assert summarize.main(arguments) == 2
     error = capsys.readouterr()
     assert 'sign' in error.err and 'SIG' in error.err and not error.out
+
+
+@pytest.mark.parametrize('column,token', [(0, True), (1, False)])
+def test_comparison_rejects_boolean_matrix_entries(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str], column: int, token: bool):
+    # Both values would have legal signs if coerced to 1 F and 0 F. Neither
+    # affects the fitted signal diagonal, so a plausible fit can still appear.
+    arguments, path, matrix = grounded_reports(tmp_path)
+    data = json.loads(MessageToJson(matrix))
+    data['rows'][0]['values'][column] = token
+    path.write_text(json.dumps(data), encoding='utf-8')
+    assert summarize.main(arguments) == 2
+    error = capsys.readouterr()
+    assert error.err and not error.out
+
+
+def test_refinement_needs_distinct_reports_at_every_length(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    fine, coarse = air_reports(tmp_path / 'fine', 22.65), air_reports(tmp_path / 'coarse', 22.25)
+    args = ['--air', *fine, '--coarse', *coarse, '--residual-budget-ff', '10']
+    assert summarize.main(args) == 0
+    assert 'Refinement change = 1.77%' in capsys.readouterr().out
+    # Copying only the longest report would bring the change below 1%.
+    shutil.copyfile(fine[-1], coarse[-1])
+    assert summarize.main(args) == 2
+    error = capsys.readouterr()
+    assert '40' in error.err and not error.out
+
+
+def test_distinct_reports_can_have_equal_slopes(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    fine, coarse = air_reports(tmp_path / 'fine', 22.65), air_reports(tmp_path / 'coarse', 22.65)
+    for path in map(Path, coarse):
+        report = json.loads(path.read_text(encoding='utf-8'))
+        report['iterations'][0]['matrix']['real'][0][0] *= 1.01
+        path.write_text(json.dumps(report), encoding='utf-8')
+    assert summarize.main(['--air', *fine, '--coarse', *coarse, '--residual-budget-ff', '10']) == 0
+    assert 'Refinement change = 0.00%' in capsys.readouterr().out
+
+
+def test_native_matrix_example_uses_standalone_prepared_paths():
+    # The preparation loop is a subshell. Its local variables are gone.
+    guide = Path(make_coupon.__file__).with_name('README.md').read_text(encoding='utf-8')
+    command, = [line for line in guide.split('`') if line.startswith('python -m examples.pcb.report_capacitance ')]
+    assert shlex.split(command)[3:] == ['run10/microstrip-4-box-10mm.pex25d.scene.pb', 'run10/fine/report.json',
+                                         '--net', 'SIG', '--native-matrix', 'run10/native.pb.json']

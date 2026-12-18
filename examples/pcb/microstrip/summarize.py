@@ -25,6 +25,7 @@
 """Fit line capacitance, retaining directional error and an independent 30 mm holdout."""
 
 import argparse
+import filecmp
 from pathlib import Path
 import sys
 from typing import Final, List, Optional, Sequence, Tuple
@@ -147,8 +148,11 @@ def summarize(args: argparse.Namespace, coupon: Coupon):
     if coupon.grounded_box:
         results.append(('-C[SIG;KPEX_EXTERIOR]', fit(fine, policy, 'SIG', 'KPEX_EXTERIOR')))
     if args.coarse:
-        if any(f.samefile(c) for f, c in zip(args.reports, args.coarse, strict=True)):
-            raise ValueError('Use separate coarse and fine reports for the refinement check')
+        for length, fine_path, coarse_path in zip(LENGTHS_MM, args.reports, args.coarse, strict=True):
+            # A copy is no more evidence of refinement than another name
+            # for the same file. Equal fitted slopes can still be legitimate.
+            if fine_path.samefile(coarse_path) or filecmp.cmp(fine_path, coarse_path, shallow=False):
+                raise ValueError(f'Use distinct coarse and fine reports at {length} mm for the refinement check')
         coarse = fit(fastercap_matrices(coupon, args.coarse), policy)
         results.append(('Coarse C[SIG;SIG]', coarse))
     if args.palace:

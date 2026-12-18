@@ -98,7 +98,8 @@ for each length and mesh. Start with the coarse mesh. The historical
 ## Compare saved results
 
 Use the generator's geometry options and report paths in order of increasing
-length. Each report must identify its own input list. The example uses an
+length. Each report must identify its own input list. The fine and coarse reports
+at each length must differ in content. The example uses an
 absolute fit budget of 10 fF.
 
 ```sh
@@ -113,8 +114,8 @@ The held-out error at 30 mm is predicted minus simulated load, normalized
 by `C′ × 30 mm`. In the table `C[drive;body]` denotes the charge induced on
 `body` by unit voltage on `drive`. Mutual terms keep both directions. The
 closed-box diagnostic sums induced charge including the wall, divided by
-the driven charge. For a full native matrix use
-`python -m examples.pcb.report_capacitance "$scene" "$dir/fine/report.json" --net SIG --native-matrix "$dir/native.pb.json"`.
+the driven charge. For the full 10 mm native matrix, run
+`python -m examples.pcb.report_capacitance run10/microstrip-4-box-10mm.pex25d.scene.pb run10/fine/report.json --net SIG --native-matrix run10/native.pb.json`.
 
 To add a `Palace` comparison, convert each completed run with its actual
 terminal tags. For example, from `run10/palace` after verifying the grounded
