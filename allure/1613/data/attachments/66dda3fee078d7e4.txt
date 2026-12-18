@@ -1,0 +1,6 @@
+INFO     __kpex__:fastercap_runner.py:199 Calling FasterCap
+SUBPROCESS __kpex__:fastercap_runner.py:200 FasterCap -b -i -v -a0.01 -d0.5 plate.lst, output file: /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmpkykj4cee/FasterCap_Output.txt
+SUBPROCESS __kpex__:solver_runner.py:274 Capacitance matrix is:
+INFO     __kpex__:fastercap_runner.py:199 Calling FasterCap
+SUBPROCESS __kpex__:fastercap_runner.py:200 FasterCap -b -i -v -a0.01 -d0.5 plate.lst, output file: /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/T/tmpy9_f97cv/FasterCap_Output.txt
+SUBPROCESS __kpex__:solver_runner.py:274 Capacitance matrix is:
