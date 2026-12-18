@@ -486,6 +486,36 @@ def test_pex25d_outputs_are_named_as_their_kind(tmp_path):
 
 
 @allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "PEX25D", "LVS")
+@pytest.mark.parametrize('option', ['--out-file', '--out-scene'])
+def test_pex25d_rechecks_links_created_during_lvs(tmp_path: Path, option: str):
+    # Both destinations were free at validation. A link at the second must also
+    # prevent the first artifact from being written before the error.
+    saved = tmp_path / 'earlier.pb'
+    saved.write_bytes(b'earlier result')
+    file = tmp_path / 'file.pex25d.pb'
+    scene = tmp_path / 'scene.pex25d.scene.pb'
+    linked, other = (file, scene) if option == '--out-file' else (scene, file)
+    database = lvsdb_fixture_path('sky130A', NFET_GDS_PATH)
+
+    def simulate_lvs(*, lvsdb_path: str, **kwargs: Any):
+        linked.hardlink_to(saved)
+        shutil.copyfile(database, lvsdb_path)
+
+    with mock.patch.dict(os.environ, KPEX_KLAYOUT_EXE=sys.executable), \
+            mock.patch('kpex.kpex_cli.check_tool_versions', return_value=True), \
+            mock.patch('kpex.kpex_cli.LVSRunner.run_klayout_lvs', side_effect=simulate_lvs) as lvs:
+        code, output = run_cli(KpexCLI().main, ['kpex', 'pex25d', '--pdk', 'sky130A', '--gds', NFET_GDS_PATH,
+                                                '--cache-lvs', 'n', '--out-dir', str(tmp_path),
+                                                '--out-file', str(file), '--out-scene', str(scene)])
+    lvs.assert_called_once()
+    assert linked.samefile(saved) and saved.read_bytes() == b'earlier result'
+    assert not other.exists()
+    assert code == ExitCode.DIAGNOSTIC_ERRORS, output
+    assert f'{option} {linked}' in ' '.join(output.split())
+
+
+@allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "PEX25D", "Schematic")
 def test_pex25d_takes_no_schematic(tmp_path):
     # NOTE: it writes no netlist, which a schematic is checked against (#428)
@@ -1359,6 +1389,8 @@ def test_magic_rechecks_links_before_writing(tmp_path: Path, linked: str):
         assert code == 1 and linked in output, output
 
 
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File", "FastCap2")
 @pytest.mark.parametrize('phase', ['log', 'matrix'])
 def test_fastcap_rechecks_outputs_before_and_after_launch(tmp_path: Path, phase: str):
     from argparse import Namespace
@@ -1384,6 +1416,8 @@ def test_fastcap_rechecks_outputs_before_and_after_launch(tmp_path: Path, phase:
     assert saved.read_bytes() == b'earlier result'
 
 
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File", "FasterCap")
 def test_fastercap_rechecks_matrix_link_created_during_solve(tmp_path: Path):
     from packaging.version import Version
     from kpex.common.artifacts import ArtifactError
@@ -1413,6 +1447,8 @@ def test_fastercap_rechecks_matrix_link_created_during_solve(tmp_path: Path):
     assert matrix.samefile(saved) and saved.read_bytes() == b'earlier result'
 
 
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File", "PEX25D")
 @pytest.mark.parametrize('name', ['nfet_li1_lvs.log', 'nfet_li1_dummy_schematic.spice', 'nfet_li1.lvsdb.gz',
                                   'file.pex25d.pb', 'scene.pex25d.scene.pb'])
 def test_pex25d_preserves_earlier_results_behind_output_links(tmp_path: Path, name: str):
