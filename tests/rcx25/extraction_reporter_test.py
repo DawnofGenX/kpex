@@ -38,7 +38,7 @@ from kpex.rcx25.extraction_reporter import ExtractionReporter
 from kpex_protobuf.kpex.geometry.shapes_pb2 import Box, Point
 from kpex_protobuf.kpex.layout.location_pb2 import Location
 from kpex_protobuf.kpex.r.r_network_pb2 import RNode
-from kpex_protobuf.kpex.request.pex_request_pb2 import RExtractionLayers
+from kpex_protobuf.kpex.request.pex_request_pb2 import RExtractionLayers, RNetExtractionRequest
 from kpex_protobuf.kpex.result.pex_result_pb2 import RExtractionResult
 from tests.common.cli_runner import run_python_script
 
@@ -91,6 +91,23 @@ class Test(unittest.TestCase):
         names = category_names(reporter.report.each_category())
         self.assertIn('1: met1 (LVS met1_con), 0.125 Ω/□', names)
         self.assertIn('2: via (LVS via_con, met1↔︎met1), 0.18 Ω·µm²', names)
+
+    def test_net_request_reports_its_labels_in_subcells_apart(self):
+        # NOTE: they only name the ports of the models within exclusion markers, so they are no pins of the net
+        request = RNetExtractionRequest(net_name='N')
+        request.pins.add(label='A', net_name='N').layer.canonical_layer_name = 'met1'
+        request.subcell_pins.add(label='B', net_name='N').layer.canonical_layer_name = 'met1'
+        reporter = ExtractionReporter(cell_name='test', dbu=0.001, report_caps=False)
+        reporter.output_net_extraction_request(request)
+        names = category_names(reporter.report.each_category())
+        self.assertLess(names.index('Pins'), names.index('A (net N on layer met1)'), names)
+        self.assertLess(names.index('A (net N on layer met1)'), names.index('Subcell Pins'), names)
+        self.assertLess(names.index('Subcell Pins'), names.index('B (net N on layer met1)'), names)
+
+        reporter = ExtractionReporter(cell_name='test', dbu=0.001, report_caps=False)
+        del request.subcell_pins[:]
+        reporter.output_net_extraction_request(request)
+        self.assertNotIn('Subcell Pins', category_names(reporter.report.each_category()))
 
     def test_resistance_markers_without_klayout(self):
         # Parse a real protobuf in a fresh process, with both geometry and reporting blocked.

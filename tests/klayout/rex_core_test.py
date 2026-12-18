@@ -23,8 +23,7 @@
 #
 from collections import defaultdict
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Callable, Dict, List, Tuple
+from typing import Callable, Dict, List, Set, Tuple
 
 import allure
 import klayout.db as kdb
@@ -34,6 +33,7 @@ import pytest
 
 from kpex.klayout._resistance_tech import KLayoutResistanceOptions
 from kpex.klayout.rex_core import extract_resistor_network, prepare_via_regions
+from kpex.klayout.shapes_pb2_converter import ShapesConverter
 from kpex.klayout.via_geometry import via_contact, via_grid_scale, via_grid_transform
 from kpex.util.disjoint_sets import DisjointSets
 from kpex.rcx25.r.r_extractor import RExtractionTechError, RExtractor
@@ -394,7 +394,9 @@ def test_coincident_pins_keep_their_short_and_sheet_resistance():
 def test_upper_tip_label_outside_top_circuit_is_not_required():
     pins = [(0, 0, -3, 'A'), (0, 0, 3, 'B')]
     extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING, {0: diamond(3, 3)}, pins)
-    extractor.pex_context.port_label_keys.remove(pins[1])
+    net = request.net_extraction_requests[0]
+    net.subcell_pins.add().CopyFrom(net.pins[1])
+    del net.pins[1]
     network, = extractor.extract(request).networks
     assert [n.node_name for n in network.nodes if n.node_kind == RNode.KIND_PIN] == ['A']
 
@@ -404,9 +406,79 @@ def test_tip_pin_inside_excluded_block_names_its_cut():
     exclusions = Exclusions.from_region(kdb.Region(kdb.Box(-4, 1, 4, 4)), ports=True)
     extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING,
                                              {0: diamond(3, 3)}, pins, exclusions)
-    extractor.pex_context.top_circuit = kdb.Circuit()
     network, = extractor.extract(request).networks
     assert {n.node_name: n.node_kind for n in network.nodes} == {'A': RNode.KIND_PIN, 'B': RNode.KIND_EXCLUSION_PORT}
+
+
+def test_subcell_pin_names_only_a_port_within_an_exclusion_marker():
+    # B is a label in a subcell: no port of the net, but the name of the port of the model within the marker
+    pins = [(0, 0, -3, 'A'), (0, 0, 3, 'B')]
+    exclusions = Exclusions.from_region(kdb.Region(kdb.Box(-4, 1, 4, 4)), ports=True)
+    extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING,
+                                             {0: diamond(3, 3)}, pins, exclusions)
+    net = request.net_extraction_requests[0]
+    net.subcell_pins.add().CopyFrom(net.pins[1])
+    del net.pins[1]
+    network, = extractor.extract(request).networks
+    assert {n.node_name: n.node_kind for n in network.nodes} == {'A': RNode.KIND_PIN, 'B': RNode.KIND_EXCLUSION_PORT}
+
+
+def test_lvs_name_decides_which_labels_name_the_net():
+    # KPEX names the net VDD after a label in a subcell, the LVS netlist $1: no label names it there,
+    # so its port is at its first label rather than at VDD (#404)
+    pins = [(0, -3, 0, 'A'), (0, 3, 0, 'VDD')]
+    extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING,
+                                             {0: kdb.Region(kdb.Box(-3, -1, 3, 1))}, pins)
+    net = request.net_extraction_requests[0]
+    net.net_name = 'VDD'
+    for pin in net.pins:
+        pin.net_name = net.net_name
+
+    def pin_names() -> List[str]:
+        network, = extractor.extract(request).networks
+        return [n.node_name for n in network.nodes if n.node_kind == RNode.KIND_PIN]
+
+    assert pin_names() == ['VDD']
+    net.lvs_name = '$1'
+    assert pin_names() == ['A']
+
+
+def piece_names(extractor: RExtractor, request: RExtractionRequest) -> Set[str]:
+    network, = extractor.extract(request).networks
+    return {name for node in network.nodes for name in node.piece_names}
+
+
+def test_piece_names_avoid_the_net_names_of_the_circuit():
+    # A label can have any text, also the one of a piece of another net
+    exclusions = Exclusions.from_region(kdb.Region(kdb.Box(-4, 1, 4, 4)), ports=True)
+    extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING,
+                                             {0: diamond(3, 3)}, [(0, 0, -3, 'A'), (0, 0, 3, 'B')], exclusions)
+    names = piece_names(extractor, request)
+    assert names
+    request.circuit_net_names.extend(sorted(names))
+    assert piece_names(extractor, request) == {f"{name}#" for name in names}
+    request.circuit_net_names.extend(sorted(f"{name}#" for name in names))
+    assert piece_names(extractor, request) == {f"{name}##" for name in names}
+
+
+def test_tap_connection_joins_conductor_to_substrate():
+    # Two pieces of one net, joined by LVS through the substrate where the conductor touches the tap layer 9
+    left, right = kdb.Box(-10, 0, -6, 2), kdb.Box(6, 0, 10, 2)
+    extractor, request = request_for_regions(
+        RExtractorTech.ALGORITHM_SQUARE_COUNTING,
+        {0: kdb.Region(left) + kdb.Region(right), 9: kdb.Region(kdb.Box(8, 0, 9, 2))},
+        [(0, -8, 1, 'A'), (0, 8, 1, 'B')])
+
+    def joined_pins() -> List[str]:
+        network, = extractor.extract(request).networks
+        names = {node.node_id: node.node_name for node in network.nodes}
+        return sorted(names[node_id] for node_id in network.substrate_joined_node_ids)
+
+    assert joined_pins() == []
+    connection = request.tap_connections.add()
+    connection.tap_layer.id = 9
+    connection.conductor.id = 0
+    assert joined_pins() == ['B']
 
 
 @pytest.mark.parametrize('algorithm', [RExtractorTech.ALGORITHM_SQUARE_COUNTING,
@@ -773,13 +845,13 @@ def test_diagonal_via_retained_across_exclusion_keeps_connection(ports: bool):
     regions.update({3: cut.dup(), 4: cut.dup()})
     mask = kdb.Region(kdb.Box(4394, 4380, 4396, 4400))
     exclusions = Exclusions.from_region(mask, ports=ports)
-    extractor = RExtractor(SimpleNamespace(dbu=0.001), RExtractorTech.ALGORITHM_SQUARE_COUNTING,
-                           RExtractorTech.ALGORITHM_SQUARE_COUNTING, 0.5, 0.0, 0.0, True, exclusions)
+    extractor = RExtractor(RExtractorTech.ALGORITHM_SQUARE_COUNTING, RExtractorTech.ALGORITHM_SQUARE_COUNTING,
+                           0.5, 0.0, 0.0, True, exclusions)
     vertices = defaultdict(list, {0: [kdb.Point(-4907, 7)], 2: [kdb.Point(4933, 7)]})
     pins = defaultdict(list, {0: [('A', 'N')], 2: [('B', 'N')]})
     polygon_ports = defaultdict(list)
     split = extractor.split_at_exclusions(layers, regions, vertices, pins, polygon_ports,
-                                          defaultdict(list), {i: f'metal{i}' for i in range(3)})
+                                          defaultdict(list), {i: f'metal{i}' for i in range(3)}, 0.001)
     # The diagonal piece is retained; no via area may become an ideal short.
     for layer in (3, 4):
         assert (regions[layer] ^ cut).is_empty()
@@ -826,16 +898,14 @@ def diagonal_request(algorithm: RExtractorTech.Algorithm, cut: kdb.Region,
 def request_for_regions(algorithm: RExtractorTech.Algorithm, regions: Dict[int, kdb.Region],
                         pins: List[Tuple[int, int, int, str]],
                         exclusions: Exclusions | None = None) -> Tuple[RExtractor, RExtractionRequest]:
-    from kpex_protobuf.kpex.tech.tech_pb2 import Technology
-    context = SimpleNamespace(dbu=0.001, tech=SimpleNamespace(computed_layer_info_by_name={}, tech=Technology()),
-                              annotated_layout=None, klayout_net_names={}, port_label_keys=set(pins))
-    extractor = RExtractor(context, algorithm, algorithm, 0.5, 0.0, 0.0, True, exclusions)
-    request = RExtractionRequest(layers=via_stack_layers())
+    extractor = RExtractor(algorithm, algorithm, 0.5, 0.0, 0.0, True, exclusions)
+    request = RExtractionRequest(database_unit_um=0.001, layers=via_stack_layers())
+    shapes_converter = ShapesConverter(dbu=request.database_unit_um)
     net = request.net_extraction_requests.add(net_name=','.join(pin[3] for pin in pins))
     for layer, region in regions.items():
         entry = net.region_by_layer.add()
         entry.layer.id = layer
-        extractor.shapes_converter.klayout_region_to_pb(region, entry.region)
+        shapes_converter.klayout_region_to_pb(region, entry.region)
     for layer, x, y, label in pins:
         pin = net.pins.add(label=label, net_name=net.net_name)
         pin.layer.id = layer

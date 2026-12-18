@@ -356,6 +356,8 @@ class ExtractionReporter:
         cat_device_terminals = self.report.create_category(cat_req, "Device Terminals")
         cat_layer_regions = self.report.create_category(cat_req, "Layer Regions")
         self.output_pins(request.pins, cat_pins)
+        if request.subcell_pins:
+            self.output_pins(request.subcell_pins, self.report.create_category(cat_req, "Subcell Pins"))
         self.output_device_terminals(terminals=request.device_terminals, category=cat_device_terminals)
         for l2r in request.region_by_layer:
             self.output_shapes(cat_layer_regions, f"Layer {l2r.layer.canonical_layer_name}",
