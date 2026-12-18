@@ -163,7 +163,14 @@ def air_reports(root: Path, slope_pf_m: float) -> List[str]:
     return reports
 
 
-def test_open_air_load_fit_keeps_holdout_and_signs_separate(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+def test_line_fit_help_identifies_slope(capsys: pytest.CaptureFixture[str]):
+    with pytest.raises(SystemExit) as exit_status:
+        summarize.main(['--help'])
+    assert exit_status.value.code == 0
+    assert 'capacitance per unit length' in ' '.join(capsys.readouterr().out.split())
+
+
+def test_open_air_capacitance_fit_keeps_holdout_and_signs_separate(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     fine, coarse = air_reports(tmp_path / 'fine', 22.65), air_reports(tmp_path / 'coarse', 20)
     assert summarize.main(['--air', *fine, '--coarse', *coarse, '--residual-budget-ff', '2']) == 0
     output = capsys.readouterr().out
@@ -177,7 +184,7 @@ def test_open_air_load_fit_keeps_holdout_and_signs_separate(tmp_path: Path, caps
 
 def test_bad_unselected_diagonal_cannot_suggest_convergence(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
     fine, coarse = air_reports(tmp_path / 'fine', 22.65), air_reports(tmp_path / 'coarse', 22.60)
-    # A sign error on GND can leave the fitted SIG load unchanged.
+    # A sign error on GND can leave the fitted SIG capacitance unchanged.
     path = Path(coarse[0])
     data = json.loads(path.read_text(encoding='utf-8'))
     data['iterations'][0]['matrix']['real'][0][0] = -1e-6

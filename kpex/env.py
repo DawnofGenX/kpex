@@ -64,7 +64,7 @@ class EnvVar(StrEnum):
 | KPEX_KLAYOUT_EXE   | Path to KLayout Executable. Defaults to '{cls.KLAYOUT_EXE.default_value}'     |
 | KPEX_MAGIC_EXE     | Path to MAGIC Executable. Defaults to '{cls.MAGIC_EXE.default_value}'         |
 | PDK_ROOT           | Optional (required for default magicrc), e.g. $HOME/.volare                   |
-| PDK                | Optional (required for default magicrc), (e.g. sky130A)                       |
+| PDK                | Default for --pdk (e.g. sky130A)                                              |
 """
 
 
@@ -84,12 +84,13 @@ class Env:
 
     @property
     def default_magicrc_path(self) -> Optional[str]:
-        PDK_ROOT = self[EnvVar.PDK_ROOT]
-        PDK = self[EnvVar.PDK]
-        default_magicrc_path = \
-            None if PDK_ROOT is None or PDK is None \
-            else os.path.abspath(f"{PDK_ROOT}/{PDK}/libs.tech/magic/{PDK}.magicrc")
-        return default_magicrc_path
+        return self.magicrc_path(self.default_pdk)
+
+    def magicrc_path(self, pdk: Optional[PDK]) -> Optional[str]:
+        root = self[EnvVar.PDK_ROOT]
+        if not root or pdk is None:
+            return None
+        return os.path.abspath(os.path.join(root, pdk, 'libs.tech', 'magic', f'{pdk}.magicrc'))
 
     @property
     def default_pdk(self) -> Optional[PDK]:

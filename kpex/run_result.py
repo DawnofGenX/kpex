@@ -40,9 +40,9 @@ from enum import StrEnum
 import json
 import logging
 import os
-import tempfile
 from typing import *
 
+from .common.atomic_output import write_text_atomically
 from .common.path_validation import write_destination
 from .extraction_engine import ExtractionEngine
 from .log import (
@@ -234,12 +234,7 @@ class RunResult:
             try:
                 directory = os.path.dirname(path)
                 os.makedirs(directory, exist_ok=True)
-                # Close before replacing on Windows. The context removes the file if the write or replace fails.
-                with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=directory,
-                                                 prefix='.kpex-', suffix='.tmp', delete_on_close=False) as f:
-                    f.write(text)
-                    f.close()
-                    os.replace(f.name, path)
+                write_text_atomically(path, text)
             except OSError as e:
                 all_written = False
                 if path not in self._failed_paths:

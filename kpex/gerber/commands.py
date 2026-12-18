@@ -165,6 +165,9 @@ class GerberCoordinates:
             self.scale = round((1000 if body == 'MOMM' else 25400) / GRID_UM)
 
     def decode(self, axis: str, raw: str, where: str) -> int:
+        return round(self.position(axis, raw, where))
+
+    def position(self, axis: str, raw: str, where: str) -> Decimal:
         if not self.digits or self.scale is None:
             raise GerberError(f'{where}: specify coordinate format (FS) and units (MO) before drawing')
         whole, fraction = self.digits[axis]
@@ -173,9 +176,9 @@ class GerberCoordinates:
             raise GerberError(f'{where}: {axis}{raw} exceeds declared coordinate format')
         if self.trailing:
             digits = digits.ljust(whole + fraction, '0')
-        magnitude = round(Decimal(digits).scaleb(-fraction) * self.scale)
+        magnitude = Decimal(digits).scaleb(-fraction) * self.scale
         value = -magnitude if raw.startswith('-') else magnitude
-        if not is_supported_native_coordinate(value):
+        if not is_supported_native_coordinate(round(value)):
             raise GerberError(f'{where}: {axis}{raw} outside the supported artwork grid')
         return value
 
@@ -263,10 +266,36 @@ class _Contours:
     """A region consists of closed contours, each starting with a move."""
 
     start_line: Optional[int] = None
-    start: Optional[Tuple[int, int]] = None
-    point: Tuple[int, int] = (0, 0)
+    start: Optional[Tuple[Decimal, Decimal]] = None
+    point: Tuple[Decimal, Decimal] = (Decimal(0), Decimal(0))
     operation: int = 2
+    interpolation: int = 1
+    quadrant: Optional[int] = None
     drawn: bool = False
+
+    def check_arc(self, x: Decimal, y: Decimal, i: Decimal, j: Decimal, where: str):
+        if self.quadrant is None:
+            raise GerberError(f'{where}: circular drawing requires a preceding G75')
+        if self.quadrant == 75:
+            return
+
+        # Gerber §8.1. G74 offsets are unsigned. Among the centres with
+        # least radial deviation, require the requested direction and a
+        # sweep of at most 90°. Test before snapping inch data to the grid.
+        dx, dy = x - self.point[0], y - self.point[1]
+        radius = (i * i + j * j).sqrt()
+
+        def candidate(a: Decimal, b: Decimal) -> Tuple[Decimal, bool]:
+            ex, ey = dx - a, dy - b
+            deviation = abs((ex * ex + ey * ey).sqrt() - radius)
+            # Start and end radii are (-a, -b) and (ex, ey).
+            cross = b * ex - a * ey
+            forwards = cross < 0 if self.interpolation == 2 else cross > 0
+            return deviation, not (forwards and a * ex + b * ey <= 0)
+
+        _, invalid = min(candidate(a, b) for a in (i, -i) for b in (j, -j))
+        if invalid or i < 0 or j < 0:
+            raise GerberError(f'{where}: unsupported G74 arc, use G75 with signed offsets for sweeps over 90 degrees')
 
     def close(self, where: str):
         if not self.drawn or self.point != self.start:
@@ -291,16 +320,32 @@ class _Contours:
             raise GerberError(f'{where}: combined region delimiters are unsupported')
 
         x, y = self.point
+        i = j = Decimal(0)
         moved = False
-        for axis, raw in re.findall(r'([DXY])([+-]?\d+)', text):
-            if axis == 'D':
+        for axis, raw in re.findall(r'([GDXYIJ])([+-]?\d+)', text):
+            if axis == 'G':
+                if int(raw) in (1, 2, 3):
+                    self.interpolation = int(raw)
+                elif int(raw) in (74, 75):
+                    self.quadrant = int(raw)
+            elif axis == 'D':
                 if int(raw) in (1, 2, 3):
                     self.operation = int(raw)
                     moved = True
+            elif axis in 'IJ':
+                if axis == 'I':
+                    i = coordinates.position('X', raw, where)
+                else:
+                    j = coordinates.position('Y', raw, where)
+                moved = True
             else:
-                value = coordinates.decode(axis, raw, where)
+                value = coordinates.position(axis, raw, where)
                 x, y = (value, y) if axis == 'X' else (x, value)
                 moved = True
+        # Gerber §4.7.2 requires the mode at the draw, not at G02/G03,
+        # which may also precede moves, flashes or another mode change.
+        if moved and self.operation == 1 and self.interpolation != 1:
+            self.check_arc(x, y, i, j, where)
         if moved and self.start_line is not None:
             if self.operation == 2:
                 if self.start is not None:
@@ -328,7 +373,11 @@ def normalized_artwork(text: str, filename: str, profile: bool, *,
     repeated_commands = 0
     for cmd in commands(text, filename):
         body = cmd.body
+        # Check before skipping attributes, including comment attributes
+        # (§5.4). KLayout applies the polarity at G37 to the whole fill.
         attribute = cmd.attribute()
+        if contours.start_line is not None and (cmd.extended or attribute):
+            raise GerberError(f'{filename}:{cmd.line}: {body[:40]} is not allowed inside a region')
         if attribute:
             if attribute.command == 'TA' and attribute.name == '.AperFunction' and attribute.values:
                 purpose = decode_attribute(attribute.values[0], f'{filename}:{cmd.line}')
@@ -398,9 +447,14 @@ def normalized_artwork(text: str, filename: str, profile: bool, *,
         else:
             compact = ''.join(body.split())
             for code in re.findall(r'G(\d+)', compact):
+                # Some writers set quadrant mode immediately before a contour arc.
+                if contours.start_line is not None and int(code) not in (1, 2, 3, 36, 37, 74, 75):
+                    raise GerberError(f'{filename}:{cmd.line}: G{code} is not allowed inside a region')
                 if int(code) not in (1, 2, 3, 36, 37, 54, 74, 75):
                     raise GerberError(f'{filename}:{cmd.line}: unsupported command G{code}')
             for code in re.findall(r'D(\d+)', compact):
+                if contours.start_line is not None and int(code) not in (1, 2):
+                    raise GerberError(f'{filename}:{cmd.line}: D{code} is not allowed inside a region')
                 if int(code) >= 10 and int(code) not in apertures:
                     raise GerberError(f'{filename}:{cmd.line}: undefined aperture D{code}')
                 if int(code) == 0 or 4 <= int(code) <= 9:

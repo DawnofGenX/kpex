@@ -61,6 +61,7 @@ from .klayout import capacitance_matrix_interpreter
 from .common.artifacts import (
     ArtifactError, ProtobufEncoding, artifact_path, artifact_reference, sha256_file, verify_artifacts,
 )
+from .common.atomic_output import copy_file_atomically
 from .common.connectivity_snapshot import read_connectivity_snapshot, write_connectivity_snapshot
 from .common.extraction_geometry import write_extraction_geometry
 from .common.pex_input import connectivity_sha256, prepare_pex_input, write_pex_input
@@ -224,6 +225,9 @@ from .version import __version__
 
 PROGRAM_NAME = "kpex"
 CLI_LOG_NAMES: Final[Tuple[str, str]] = ('kpex_plain.log', 'kpex.log')
+_MAGIC_DIRECTORY_PREFIX: Final[str] = 'magic_'
+_SOLVER_INPUT_DIRECTORY: Final[str] = 'FasterCap_Input_Files'
+_GEOMETRY_DIRECTORY: Final[str] = 'Geometries'
 
 # The options of 'kpex pex25d' that name the files of its artifacts, '-' for standard output, and their attributes
 PEX25D_OUTPUT_OPTIONS: Final[Tuple[Tuple[str, str], ...]] = (('--out-file', 'pex25d_file_path'),
@@ -244,18 +248,28 @@ class _MagicOutputPaths(NamedTuple):
     log: str
     script: str
     netlist: str
+    extraction: str
+    resistance: Optional[str]
     report: Optional[str]
     flattened_gds: Optional[str]
 
     @classmethod
     def of(cls, args: argparse.Namespace) -> _MagicOutputPaths:
-        directory = Path(args.output_dir_path) / f'magic_{args.magic_pex_mode}'
-        cell = args.effective_cell_name
-        prefix = directory / f'{cell}_MAGIC_{args.magic_pex_mode}'
+        return cls.for_mode(Path(args.output_dir_path), args.effective_cell_name, args.magic_pex_mode,
+                            analyze=args.magic_analyze, pre_flatten=args.magic_pre_flatten)
+
+    @classmethod
+    def for_mode(cls, run: Path, cell: str, mode: MagicPEXMode, *,
+                 analyze: bool, pre_flatten: bool) -> _MagicOutputPaths:
+        # The script flattens the selected cell before "extract all".
+        directory = run / f'{_MAGIC_DIRECTORY_PREFIX}{mode}'
+        prefix = directory / f'{cell}_MAGIC_{mode}'
         return cls(log=f'{prefix}_Output.txt', script=f'{prefix}_Script.tcl',
                    netlist=str(directory / f'{cell}.pex.spice'),
-                   report=str(directory / f'{cell}_MAGIC_report.rdb.gz') if args.magic_analyze else None,
-                   flattened_gds=str(directory / f'{cell}.gds') if args.magic_pre_flatten else None)
+                   extraction=str(directory / f'{cell}.ext'),
+                   resistance=str(directory / f'{cell}.res.ext') if mode in (MagicPEXMode.R, MagicPEXMode.RC) else None,
+                   report=str(directory / f'{cell}_MAGIC_report.rdb.gz') if analyze else None,
+                   flattened_gds=str(directory / f'{cell}.gds') if pre_flatten else None)
 
 
 class _FieldSolverOutputPaths(NamedTuple):
@@ -283,6 +297,18 @@ class _FieldSolverOutputPaths(NamedTuple):
                    reduced_netlist=f'{prefix}_Reduced_Netlist.cir',
                    expanded_netlist_csv=f'{prefix}_Expanded_Netlist.csv' if fastercap else None,
                    report=f'{prefix}_Report.json' if fastercap else None)
+
+
+class _LayoutPreparationPaths(NamedTuple):
+    exported_gds: str
+    dummy_schematic: str
+
+    @classmethod
+    def of(cls, args: argparse.Namespace) -> _LayoutPreparationPaths:
+        directory = Path(args.output_dir_path)
+        cell = args.effective_cell_name
+        return cls(exported_gds=str(directory / f'{cell}_exported.gds.gz'),
+                   dummy_schematic=str(directory / f'{cell}_dummy_schematic.spice'))
 
 
 @functools.cache
@@ -398,7 +424,8 @@ class KpexCLI:
             add_argument_with_former_name(group_pex, "--out-netlist", "--out_netlist", "-o",
                                           dest="output_netlist_path", default=None,
                                           help="Optional additional output path of the netlist, of one engine only, "
-                                               "in the --netlist-format (default is none)")
+                                               "in the --netlist-format. The directory must exist before "
+                                               "extraction starts (default is none)")
             # NOTE: deprecated, the name of --out-netlist before --netlist-format
             group_pex.add_argument("--out_spice", dest="output_spice_path", default=None, help=argparse.SUPPRESS)
             add_argument_with_former_name(group_pex, "--netlist-format", "--netlist_format", dest="netlist_format",
@@ -557,18 +584,12 @@ class KpexCLI:
 
 
     @staticmethod
-    def _add_magic_arguments(parser: argparse.ArgumentParser, env: Env) -> None:
+    def _add_magic_arguments(parser: argparse.ArgumentParser):
         group_magic = parser.add_argument_group("MAGIC Options")
 
-        default_magicrc_path = env.default_magicrc_path
-        if default_magicrc_path:
-            magicrc_help = f"Path to magicrc configuration file (default is '{default_magicrc_path}')"
-        else:
-            magicrc_help = "Path to magicrc configuration file "\
-                           "(default not available, PDK and PDK_ROOT must be set!)"
-
-        group_magic.add_argument('--magicrc', dest='magicrc_path', default=default_magicrc_path,
-                                  help=magicrc_help)
+        group_magic.add_argument('--magicrc', dest='magicrc_path',
+                                 help="MAGIC configuration file (default $PDK_ROOT/<pdk>/libs.tech/magic/"
+                                      "<pdk>.magicrc for the selected --pdk)")
         add_argument_with_former_name(group_magic, "--magic-mode", "--magic_mode", dest='magic_pex_mode',
                                       default=MagicPEXMode.DEFAULT, type=MagicPEXMode, choices=list(MagicPEXMode),
                                       help=render_enum_help(topic='magic_mode', enum_cls=MagicPEXMode))
@@ -849,7 +870,7 @@ class KpexCLI:
         KpexCLI._add_extraction_options(parser_extract)
         KpexCLI._add_tech_arguments(parser_extract)
         KpexCLI._add_fastercap_arguments(parser_extract)
-        KpexCLI._add_magic_arguments(parser_extract, env)
+        KpexCLI._add_magic_arguments(parser_extract)
         if arg_list is None:
             arg_list = sys.argv[1:]
         # Help may list installed PDKs. Extraction from a file must never read their catalogs.
@@ -898,6 +919,8 @@ class KpexCLI:
                                      'or the original --gds or --lvsdb for a layout extraction')
             if args.from_pex_input_path is None and args.pdk is None:
                 parser_extract.error('the following arguments are required: --pdk')
+            if args.run_magic and args.magicrc_path is None:
+                args.magicrc_path = env.magicrc_path(args.pdk)
             if args.coupling_policy is not None or args.pex_mode == PEXMode.C:
                 if not args.run_2_5D:
                     parser_extract.error('--mode C and --coupling apply to the analytical engine and need --2.5D')
@@ -956,7 +979,8 @@ class KpexCLI:
         if problems:
             parser = parser_extract if args.command == 'extract' else parser_pex25d
             parser.error('\n'.join(problems))
-        args.out_result_checked = False  # NOTE: until the output directory exists, which the run lies in (see main)
+        # None until a decision is possible. False means validation rejected the destination.
+        args.out_result_checked = None
         args.default_result_checked = False
 
         # The engine switches only exist on 'extract'. Defaulting them here keeps
@@ -1256,9 +1280,7 @@ class KpexCLI:
         # check if we find magicrc
         if args.run_magic:
             if args.magicrc_path is None:
-                error(f"magicrc not available, requires any those:\n"
-                      f"\t• set environmental variables PDK_ROOT / PDK\n"
-                      f"\t• pass argument --magicrc")
+                error("Set PDK_ROOT for the selected --pdk or pass --magicrc")
                 found_errors = True
             else:
                 result = validate_files([args.magicrc_path])
@@ -1405,14 +1427,11 @@ class KpexCLI:
 
             create_run_directory(run_dir_id)
             if export_gds:
-                args.effective_gds_path = os.path.join(args.output_dir_path,
-                                                       f"{args.effective_cell_name}_exported.gds.gz")
-                info(f"Exporting cell {args.effective_cell_name} and its hierarchy to {args.effective_gds_path}")
+                args.effective_gds_path = _LayoutPreparationPaths.of(args).exported_gds
             if getattr(args, 'prepare_only', False) and args.out_pex_input_path is None:
                 args.out_pex_input_path = KpexCLI.kpex_2_5d_output_path(args, 'input.pb')
             if args.input_mode == InputMode.GDS:
-                args.effective_schematic_path = os.path.join(args.output_dir_path,
-                                                             f"{args.effective_cell_name}_dummy_schematic.spice")
+                args.effective_schematic_path = _LayoutPreparationPaths.of(args).dummy_schematic
 
         if args.cache_dir_path is None:
             args.cache_dir_path = os.path.join(args.output_dir_base_path, '.kpex_cache')
@@ -1497,19 +1516,37 @@ class KpexCLI:
                     if not needs_lvs:
                         protected.append((f'the LVS database {database} of an earlier result', database))
             outputs = KpexCLI.other_output_files(args)
+            # Metadata from this run must leave room for a different engine or mode on a retry.
+            # Keep those names out of the selected engine's checks against its own inputs and outputs.
+            active = {path for _, path in protected}
+            metadata_files = list(protected)
+            for path in KpexCLI.named_engine_files(args):
+                try:
+                    KpexCLI.checked_output_entry(path)
+                except (OSError, RuntimeError) as exc:
+                    message = f"Cannot check engine output {path}: {exc}"
+                    error(message)
+                    raise ArgumentValidationError(message) from exc
+                if path not in active:
+                    metadata_files.append((f'the file {path}', path))
             directories = KpexCLI.required_directories(protected + outputs)
             if args.run_fastercap or args.run_fastcap:
                 geometry_dir = KpexCLI.geometry_directory(args)
                 directories.append((f'the directory {geometry_dir}', geometry_dir))
             # A rejected run still records its failure. Enable each copy only if safe to write independently.
             pex_input = KpexCLI.pex_input_output(args)
-            problems = output_alias_problems(KpexCLI.out_result_file(args), protected + directories + pex_input)
-            paths = [metadata, *(path for _, path in protected + pex_input)]
+            metadata_directories = KpexCLI.required_directories(metadata_files + outputs)
+            geometry_dir = KpexCLI.geometry_directory(args)
+            metadata_directories.append((f'the directory {geometry_dir}', geometry_dir))
+            problems = output_alias_problems(KpexCLI.out_result_file(args),
+                                             metadata_files + metadata_directories + pex_input)
+            paths = [metadata, *(path for _, path in metadata_files + pex_input)]
             problems.extend(KpexCLI.out_result_problems(args, paths, directories_only=True))
             if not args.out_result_checked and not problems:
+                args.out_result_checked = False  # Do not retry if creating the directory fails.
                 KpexCLI.prepare_out_result(args, create=True)
             args.out_result_checked = not problems
-            default_problems = output_alias_problems([default], inputs + protected + directories)
+            default_problems = output_alias_problems([default], inputs + metadata_files + metadata_directories)
             # Only --out-result may name the run's own copy, which is written again after the netlists (#810).
             default_problems.extend(output_alias_problems(outputs, [default]))
             args.default_result_checked = not default_problems
@@ -1531,8 +1568,8 @@ class KpexCLI:
                 problems.extend(KpexCLI.unsafe_preparation_files(KpexCLI.gds_preparation_files(args)))
                 if needs_lvs:
                     database = Path(KpexCLI.run_lvs_database_path(args))
-                    # Even a cache hit copies the database in place. Cache entries themselves are
-                    # read or atomically replaced, and remain reserved against conflicting outputs.
+                    # Check before looking up the cache. On a miss KLayout can write the
+                    # database in place, even though a hit now replaces it atomically.
                     problems.extend(KpexCLI.unsafe_preparation_files([database]))
                     if previous_database is not None:
                         problems.append(f"Preparing here could replace the LVS database {previous_database} of an "
@@ -1551,9 +1588,23 @@ class KpexCLI:
                 error(problem)
                 found_errors = True
 
+        # A copy inside the new run directory is valid. Check once it exists and the
+        # options have passed the alias checks, before running LVS or any engine.
+        if not found_errors and args.command == 'extract' and args.output_netlist_path is not None:
+            destination = args.output_netlist_path
+            try:
+                check_file_spelling(destination)
+                if not Path(destination).parent.is_dir() or os.path.isdir(destination):
+                    error(f"--out-netlist {destination}: choose a file in an existing directory")
+                    sys.exit(ExitCode.USAGE)
+            except OSError as exc:
+                error(f"--out-netlist {destination!r}: {exc}")
+                sys.exit(ExitCode.USAGE)
+
         # Validate paths before writing scratch files, even when the executable check below fails.
         if not found_errors and args.saved_result is None:
             if export_gds:
+                info(f"Exporting cell {args.effective_cell_name} and its hierarchy to {args.effective_gds_path}")
                 try:
                     write_output_file(args.layout.cell(args.effective_cell_name).write, args.effective_gds_path)
                 except (OSError, RuntimeError) as exc:
@@ -1647,7 +1698,7 @@ class KpexCLI:
             # The exact panel and preview names become known only during export. Check any links that
             # appeared since validation before opening a file through them.
             try:
-                if self.solver_output_entry(path) is None:
+                if self.checked_output_entry(path) is None:
                     return
                 for reserved in protected:
                     if same_file(path, reserved):
@@ -1837,7 +1888,11 @@ class KpexCLI:
                   log_path=paths.log)
         self.run_result.add_file(FileKind.LOG, paths.log, engine=ExtractionEngine.MAGIC)
 
-        magic_pex_run = parse_magic_pex_run(Path(magic_run_dir))
+        # Do not parse unrelated files or directories left by other runs.
+        extracted = [Path(paths.extraction)]
+        if paths.resistance is not None and os.path.isfile(paths.resistance):
+            extracted.append(Path(paths.resistance))
+        magic_pex_run = parse_magic_pex_run(Path(magic_run_dir), ext_files=extracted)
 
         if paths.report is not None:
             report = rdb.ReportDatabase('')
@@ -2321,30 +2376,94 @@ class KpexCLI:
             sys.exit(ExitCode.USAGE)
 
     @staticmethod
-    def out_result_may_alias_run_files(args: argparse.Namespace) -> bool:
+    def _earlier_run_entries(out_dir: Path) -> Iterator[Path]:
+        """Inspect the output levels of earlier runs, including linked directories.
+
+        Run files are directly in <input>__<cell> or in one engine subdirectory. Do not
+        recurse into unrelated project trees, or through cycles of directory links.
+        """
+        engine_dirs = {_SOLVER_INPUT_DIRECTORY.casefold(), _GEOMETRY_DIRECTORY.casefold()}
+        engine_dirs.update(f'{_MAGIC_DIRECTORY_PREFIX}{mode}'.casefold() for mode in MagicPEXMode)
+        for run in out_dir.iterdir():
+            # A hidden layout may have an empty stem, and stems can themselves contain '__'.
+            if '__' not in run.name:
+                continue
+            yield run
+            if run.is_dir():
+                for path in run.iterdir():
+                    if not path.is_dir():
+                        yield path
+                    elif path.name.casefold() in engine_dirs:
+                        yield path
+                        yield from path.iterdir()
+
+    @classmethod
+    def out_result_may_alias_run_files(cls, args: argparse.Namespace, *, failed_early: bool = False) -> bool:
         """
         :param args: once --out-dir is created and resolved, so that its run directories can be listed (#811)
         :return: whether --out-result or a parent could name a file known only to validate_args. In an existing
                  run directory even an individual file can link outside --out-dir. Defer both creation and writing
-                 until the cell identifies those files, without scanning the contents of previous runs.
+                 until the cell identifies those files. Only inspect earlier runs if validation failed
+                 before deciding whether the destination is safe.
         """
         if args.out_result_path is None:
             return False
         if (getattr(args, 'from_result_path', None) is not None or getattr(args, 'prepare_only', False)
                 or getattr(args, 'from_pex_input_path', None) is not None):
             return True
-        # A separate cache can contain files of this cell even on the first run in --out-dir.
-        if args.cache_lvs and args.cache_dir_path is not None and args.gds_path and not args.lvsdb_path:
-            return True
         out_dir = Path(args.output_dir_base_path)
+        cache = None
+        if args.cache_lvs and args.gds_path and not args.lvsdb_path:
+            if args.cache_dir_path is not None:
+                cache = Path(args.cache_dir_path) / args.pdk
+            elif failed_early:  # Even a catalog error can precede setup of the default cache.
+                cache = out_dir / '.kpex_cache' / args.pdk
         destination = write_destination(args.out_result_path)
-        # NOTE: same_file, also for another spelling of an existing directory, e.g. its case on macOS
-        if any(same_file(parent, out_dir) for parent in destination.parents):
-            return True
         try:
-            return any(entry.is_dir() or entry.is_symlink() for entry in out_dir.iterdir())
-        except OSError:
-            return True  # NOTE: e.g. a directory that the run may write and search, but not list
+            if any(same_file(parent, out_dir) for parent in destination.parents):
+                return True
+            if not failed_early:
+                return cache is not None or any(entry.is_dir() or entry.is_symlink() for entry in out_dir.iterdir())
+            # Validation stopped before it could check all of this run's files.
+            if destination.is_symlink() or (destination.exists() and destination.stat().st_nlink > 1):
+                return True
+
+            def linked_to_result(path: Path) -> bool:
+                # A dangling link can still reserve a name. Resolve strictly first to
+                # distinguish it from a cycle, including on Python 3.13 and later.
+                with contextlib.suppress(FileNotFoundError):
+                    path.resolve(strict=True)
+                return (bool(cls.out_result_problems(args, [path]))
+                        or any(same_file(destination, parent) for parent in path.resolve().parents))
+
+            for path in cls._earlier_run_entries(out_dir):
+                if (path.is_symlink() or path.is_junction()) and linked_to_result(path):
+                    return True
+
+            if cache is not None:
+                # The default and separate caches have the same per-PDK layout. Reserve both the
+                # cache tree and all directories needed to reach it, including steps before '..'.
+                required = cls.required_directories([('LVS cache', cache)])
+                if (cls.out_result_problems(args, [cache])
+                        or output_alias_problems(cls.out_result_file(args), required)):
+                    return True
+                if cache.is_symlink() or cache.is_junction():
+                    return True
+                if cache.resolve().exists() and not cache.is_dir():
+                    # Creating a missing component before '..' could expose the entry
+                    # that made validation fail. Do not create it via --out-result.
+                    return True
+                pending = [cache] if cache.is_dir() else []
+                while pending:
+                    for path in pending.pop().iterdir():
+                        if path.is_symlink() or path.is_junction():
+                            if path.is_dir() or linked_to_result(path):
+                                return True
+                        elif path.is_dir():
+                            pending.append(path)
+            return False
+        except (OSError, RuntimeError):
+            return True  # A directory can't be listed, or a link can't be resolved.
 
     @staticmethod
     def unsafe_preparation_files(paths: Iterable[Path], *, allow_hardlinks: bool = False) -> Iterator[str]:
@@ -2364,13 +2483,17 @@ class KpexCLI:
     @classmethod
     def lvs_output_files(cls, args: argparse.Namespace) -> Iterator[Path]:
         """LVS outputs apart from the run's database, which a saved result refers to."""
-        directory = cls.run_directory(args)
-        yield directory / f'{args.effective_cell_name}_lvs.log'
-        yield directory / f'{args.effective_cell_name}_extracted.cir'
+        yield from cls.lvs_run_files(args)
         if args.cache_lvs:
             cache = cls.lvs_cache_entry(args)
             yield Path(cache.lvsdb_path)
             yield Path(cache.fingerprint_path)
+
+    @classmethod
+    def lvs_run_files(cls, args: argparse.Namespace) -> Iterator[Path]:
+        directory = cls.run_directory(args)
+        yield directory / f'{args.effective_cell_name}_lvs.log'
+        yield directory / f'{args.effective_cell_name}_extracted.cir'
 
     @staticmethod
     def gds_preparation_files(args: argparse.Namespace) -> Iterator[Path]:
@@ -2401,8 +2524,46 @@ class KpexCLI:
         yield from cls.unsafe_preparation_files(cls.in_place_2_5d_outputs(args))
         # The default SPICE writer replaces a regular file. An explicit copy opens it in place.
         pex_input = cls.pex_input_output(args)
-        yield from cls.unsafe_preparation_files(path for item, path in cls.other_output_files(args)
+        # A later output can make a parent before '..' traversable, exposing an existing link.
+        # Diagnose that collision before rejecting a missing directory, also for VACASK options.
+        yield from cls.unsafe_preparation_files(write_destination(path) for item, path in cls.other_output_files(args)
                                                 if (item, path) not in pex_input)
+
+    @classmethod
+    def named_engine_files(cls, args: argparse.Namespace) -> Iterator[Path]:
+        """Names known from the cell alone, including files a later run can write."""
+        yield from (Path(path) for path in _LayoutPreparationPaths.of(args))
+        yield Path(cls.run_lvs_database_path(args))
+        yield from cls.lvs_run_files(args)
+        for mode in MagicPEXMode:
+            paths = _MagicOutputPaths.for_mode(cls.run_directory(args), args.effective_cell_name, mode,
+                                               analyze=True, pre_flatten=True)
+            yield from (Path(path) for path in paths if path is not None)
+        for engine in (ExtractionEngine.FASTERCAP, ExtractionEngine.FASTCAP2):
+            yield from (Path(path) for path in _FieldSolverOutputPaths.of(args, engine) if path is not None)
+        yield from cls.solver_deck_files(args)
+        yield from cls.extraction_layout_paths(args)
+        for stem in (cls.fastercap_result_stem(args), cls.kpex_2_5d_result_stem(args),
+                     cls.connectivity_snapshot_stem(args), cls.extraction_geometry_stem(args)):
+            for encoding in ProtobufEncoding:
+                yield Path(stem + encoding.suffix)
+        for name in ('input.pb', 'report.rdb.gz', 'netlist.csv'):
+            yield Path(cls.kpex_2_5d_output_path(args, name))
+        spice = cls.kpex_2_5d_output_path(args, 'netlist.spice')
+        for netlist in (spice, reduced_netlist_path(spice)):
+            for format_name in NetlistFormat:
+                converted = Path(netlist).with_suffix(format_name.file_extension)
+                yield converted
+                if format_name == NetlistFormat.VACASK:
+                    yield Path(vacask_output_paths(converted)[1])
+
+    @classmethod
+    def solver_deck_files(cls, args: argparse.Namespace) -> Iterator[Path]:
+        from .fastercap.deck_paths import DeckPaths
+        from .fastercap.pex25d_exporter import FasterCapSceneExporter
+        scene = cls.field_solver_scene_path(args)
+        yield scene
+        yield from DeckPaths.of(scene.parent, FasterCapSceneExporter.default_prefix)
 
     @classmethod
     def other_run_files(cls, args: argparse.Namespace, needs_lvs: bool) -> Iterator[Path]:
@@ -2415,11 +2576,7 @@ class KpexCLI:
         if args.run_magic:
             yield from (Path(path) for path in _MagicOutputPaths.of(args) if path is not None)
         if args.run_fastercap or args.run_fastcap:
-            from .fastercap.deck_paths import DeckPaths
-            from .fastercap.pex25d_exporter import FasterCapSceneExporter
-            scene = cls.field_solver_scene_path(args)
-            yield scene
-            yield from DeckPaths.of(scene.parent, FasterCapSceneExporter.default_prefix)
+            yield from cls.solver_deck_files(args)
             yield from cls.solver_geometry_files(args)
         for enabled, engine in ((args.run_fastercap, ExtractionEngine.FASTERCAP),
                                 (args.run_fastcap, ExtractionEngine.FASTCAP2)):
@@ -2436,7 +2593,7 @@ class KpexCLI:
             yield Path(cls.kpex_2_5d_output_path(args, 'netlist.spice'))
 
     @staticmethod
-    def solver_output_entry(path: Path) -> Optional[os.stat_result]:
+    def checked_output_entry(path: Path) -> Optional[os.stat_result]:
         """A missing link target can be written later. A link loop cannot be checked for aliases."""
         try:
             entry = path.lstat()
@@ -2464,7 +2621,7 @@ class KpexCLI:
             try:
                 for path in directory.iterdir():
                     if path.name.rstrip('. ').casefold().endswith(suffixes):
-                        entry = cls.solver_output_entry(path)
+                        entry = cls.checked_output_entry(path)
                         if entry is not None and (stat.S_ISLNK(entry.st_mode) or entry.st_nlink > 1):
                             yield path
             except FileNotFoundError:
@@ -2494,11 +2651,11 @@ class KpexCLI:
 
     @classmethod
     def geometry_directory(cls, args: argparse.Namespace) -> Path:
-        return cls.run_directory(args) / 'Geometries'
+        return cls.run_directory(args) / _GEOMETRY_DIRECTORY
 
     @classmethod
     def field_solver_scene_path(cls, args: argparse.Namespace) -> Path:
-        return cls.run_directory(args) / 'FasterCap_Input_Files' / 'FasterCap_Input.pex25d.scene.pb'
+        return cls.run_directory(args) / _SOLVER_INPUT_DIRECTORY / 'FasterCap_Input.pex25d.scene.pb'
 
     @classmethod
     def extraction_layout_paths(cls, args: argparse.Namespace) -> Tuple[Path, Path, Path, Path]:
@@ -3121,7 +3278,7 @@ class KpexCLI:
                     else:
                         warning(f"Cache hit: Reusing cached LVSDB")
                         subproc(lvs_cache_entry.lvsdb_path)
-                        shutil.copy(lvs_cache_entry.lvsdb_path, lvsdb_path)
+                        copy_file_atomically(lvs_cache_entry.lvsdb_path, lvsdb_path)
                         lvs_needed = False
 
                 if lvs_needed:
@@ -3299,15 +3456,23 @@ class KpexCLI:
                 for problem in problems:
                     error(problem)
                 sys.exit(ExitCode.USAGE)
-            args.out_result_checked = not self.out_result_may_alias_run_files(args)
-            self.prepare_out_result(args, create=args.out_result_checked)
+            written_early = not self.out_result_may_alias_run_files(args)
+            self.prepare_out_result(args, create=written_early)
+            if written_early:
+                args.out_result_checked = True
             self.identify_run(argv, args)
-            written_early = args.out_result_checked
             if not self.run_result.write(announce=False):
                 sys.exit(ExitCode.USAGE)
             try:
                 self.setup_logging(args, stack)
             finally:
+                if args.out_result_checked is None:
+                    args.out_result_checked = not self.out_result_may_alias_run_files(args, failed_early=True)
+                    if args.out_result_checked:
+                        self.prepare_out_result(args, create=True)
+                if args.out_result_path is not None and not args.out_result_checked:
+                    error(f"--out-result {args.out_result_path} was not updated. "
+                          "An existing file may still hold an earlier result.")
                 self.identify_run(argv, args)  # NOTE: with the cell and the run directory, as far as they are known
             if not written_early and not self.run_result.write(announce=False):
                 sys.exit(ExitCode.USAGE)

@@ -118,7 +118,7 @@ def rewrite_deb822_stanza(block: str, rewrite_uri: Callable[[str], str]) -> str:
         retained = True
         return match[1] + uri
 
-    # Drop empty continuations, which would end the stanza before Signed-By.
+    # Deleting the last URI on a continuation must not leave a stanza separator.
     for index in deb822_field_lines(lines, "URIs"):
         line = lines[index]
         continuation = line[0].isspace()
@@ -154,8 +154,8 @@ def rewrite_source(source: Path, text: str) -> Tuple[str, List[str], bool]:
         return uri
 
     if source.suffix == ".sources":
-        # Preserve blank lines between stanzas and before the first field.
-        blocks = re.split(r"(^[ \t]*\n)", text, flags=re.MULTILINE)
+        # Only empty lines separate stanzas. A space or tab continues a field.
+        blocks = re.split(r"(^\n)", text, flags=re.MULTILINE)
         for index in range(0, len(blocks), 2):
             blocks[index] = rewrite_deb822_stanza(blocks[index], rewrite_uri)
         return "".join(blocks), archives, uses_mirrors

@@ -22,7 +22,7 @@
 # --------------------------------------------------------------------------------
 #
 
-"""Named loads and directed couplings from a finite PCB scene and a native FasterCap report."""
+"""Total net capacitances and directed couplings from a finite PCB scene and a native FasterCap report."""
 
 from __future__ import annotations
 
@@ -86,7 +86,11 @@ def _net_capacitance(matrix: np.ndarray, selected: str, ids: Sequence[str],
 
 
 def pcb_capacitance(scene: PEX25DScene, report: Path, net: str, *, expected_input: str) -> PCBCapacitance:
-    """Load Cii and -Q_other/V_drive with the other named nets and enclosure clamped.
+    """Return total capacitance Cii and directed couplings -Q_other/V_drive.
+
+    The native diagonal holds all other conductors at zero volts. In the
+    reduced matrix, floating bodies carry zero net charge while other named
+    nets and the enclosure remain at zero volts.
 
     In charge-row form Q = C @ V. Partitioning into retained and floating
     bodies gives the Schur complement Crr - Crf @ solve(Cff, Cfr) under Qf = 0. This preserves
