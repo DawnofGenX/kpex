@@ -1599,6 +1599,37 @@ def test_lvsdb_input_checks_python_module_without_needing_executable(version: st
     assert any('KLayout Python module' in message and '0.30.14' in message for message in messages) == (not accepted)
 
 
+@pytest.mark.parametrize('extension,rename,flatten', [
+    ('oas', False, False), ('oas.gz', False, False), ('oas', True, False), ('oas', False, True),
+    ('gds', False, False), ('gds.gz', False, False),
+])
+def test_magic_checks_the_actual_input_format(
+        tmp_path: Path, extension: str, rename: bool, flatten: bool):
+    layout = kdb.Layout()
+    layout.read(NFET_GDS_PATH)
+    path = tmp_path / f'input.{extension}'
+    layout.write(str(path))
+    if rename:
+        path = path.rename(tmp_path / 'renamed.gds')
+    magicrc = tmp_path / 'magicrc'
+    magicrc.touch()
+    argv = ['kpex', 'extract', '--pdk', 'sky130A', '--magic', '--gds', str(path),
+            '--magicrc', str(magicrc), '--out-dir', str(tmp_path / 'out')]
+    if flatten:
+        argv.append('--magic-pre-flatten')
+    with mock.patch.dict(os.environ, {'KPEX_MAGIC_EXE': sys.executable}), \
+            mock.patch('kpex.kpex_cli.check_tool_versions', return_value=True), \
+            mock.patch.object(KpexCLI, 'run_magic_extraction') as extract:
+        code, output = run_cli(KpexCLI().main, argv)
+    if extension.startswith('oas') and not flatten:
+        assert code == 1, output
+        assert 'GDS2' in output and '--magic-pre-flatten' in output and 'Traceback' not in output
+        extract.assert_not_called()
+    else:
+        assert code == 0, output
+        extract.assert_called_once()
+
+
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Tool Versions", "MAGIC")
 @pytest.mark.parametrize('version,mode,prune,accepted', [

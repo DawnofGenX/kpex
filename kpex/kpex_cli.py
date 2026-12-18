@@ -30,6 +30,7 @@ import contextlib
 from datetime import datetime
 from enum import StrEnum
 import functools
+import gzip
 import logging
 import os
 import os.path
@@ -615,7 +616,8 @@ class KpexCLI:
         add_argument_with_former_name(group_magic, "--magic-pre-flatten", "--magic_pre_flatten",
                                       dest='magic_pre_flatten',
                                       action='store_true', default=False,
-                                      help="Flatten GDS before reading it with Magic (default is %(default)s).")
+                                      help="Flatten the input layout and write a GDS2 copy for MAGIC. "
+                                           "Required for direct OASIS input.")
         add_argument_with_former_name(group_magic, "--magic-unique", "--magic_unique", dest='magic_unique_mode',
                                       default=MagicUniqueMode.DEFAULT, type=MagicUniqueMode,
                                       choices=list(MagicUniqueMode),
@@ -1085,6 +1087,18 @@ class KpexCLI:
         return found_errors
 
     @staticmethod
+    def _is_gds2(path: str) -> bool:
+        # KLayout detects the format by content. MAGIC's "gds read"
+        # expects a six-byte HEADER record with a two-byte integer.
+        with open(path, 'rb') as stream:
+            header = stream.read(4)
+            if header.startswith(b'\x1f\x8b'):
+                stream.seek(0)
+                with gzip.GzipFile(fileobj=stream) as compressed:
+                    header = compressed.read(4)
+        return header == b'\x00\x06\x00\x02'
+
+    @staticmethod
     def validate_args(args: argparse.Namespace):
         found_errors = False
         args.saved_result = None
@@ -1336,6 +1350,10 @@ class KpexCLI:
 
                 if not hasattr(args, 'effective_gds_path'):
                     args.effective_gds_path = args.gds_path
+                    if args.run_magic and not args.magic_pre_flatten and not KpexCLI._is_gds2(args.gds_path):
+                        error(f"--magic requires GDS2 input. Use --magic-pre-flatten to convert {args.gds_path} "
+                              "to a flattened GDS2 layout or supply a GDS2 file")
+                        found_errors = True
         if args.lvsdb_path is not None:
             info(f"LVSDB input file passed, bypassing LVS")
             args.input_mode = InputMode.LVSDB
