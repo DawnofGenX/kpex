@@ -23,7 +23,6 @@ syntax = "proto3";
 
 package kpex.layout;
 
-import "kpex/layout/layer_ref.proto";
 import "kpex/layout/layer_region.proto";
 
 message Device {

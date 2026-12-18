@@ -33,6 +33,8 @@ import importlib
 import os
 from pathlib import Path
 import re
+import subprocess
+import sys
 import tomllib
 from typing import *
 
@@ -82,6 +84,20 @@ def deck_files(deck_path: str) -> List[str]:
             assert os.path.isfile(included_path), f"{deck_path} includes {match.group(1)}, which is missing"
             files += deck_files(included_path)
     return files
+
+
+@allure.parent_suite(parent_suite)
+@allure.tag(*tags)
+def test_protobuf_schemas_compile_without_warnings(tmp_path: Path):
+    # Compile descriptors only. The generated Python modules in the checkout may be in use.
+    pytest.importorskip('grpc_tools', reason='Requires the protobuf build dependencies')
+    schemas = Path(REPO_DIR, 'protos')
+    result = subprocess.run(
+        [sys.executable, '-m', 'grpc_tools.protoc', '-I.', '--fatal_warnings',
+         f'--descriptor_set_out={tmp_path / "schemas.pb"}',
+         *(path.relative_to(schemas).as_posix() for path in sorted(schemas.rglob('*.proto')))],
+        cwd=schemas, capture_output=True, encoding='utf-8', errors='replace')
+    assert result.returncode == 0, result.stderr
 
 
 @allure.parent_suite(parent_suite)

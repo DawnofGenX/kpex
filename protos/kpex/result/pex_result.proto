@@ -23,7 +23,6 @@ syntax = "proto3";
 
 package kpex.result;
 
-import "kpex/c/capacitance.proto";
 import "kpex/klayout/lvs_input_fingerprint.proto";
 import "kpex/r/r_network.proto";
 import "kpex/result/artifact.proto";
