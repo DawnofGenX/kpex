@@ -963,9 +963,14 @@ def test_out_result_records_early_failure_after_success(tmp_path: Path, input_op
     assert code == 0, output
     assert json.loads(result.read_text(encoding='utf-8'))['stage'] == 'done'
     # A symlink in an unrelated project tree must not suppress the new result.
-    unrelated = out / 'other'
-    unrelated.mkdir()
-    (unrelated / 'link').symlink_to(tmp_path, target_is_directory=True)
+    if input_option == '--gds':
+        unrelated = out / '__pycache__'
+        unrelated.mkdir()
+        (unrelated / 'link').symlink_to(tmp_path, target_is_directory=True)
+    else:
+        earlier = tmp_path / 'earlier'
+        earlier.mkdir()
+        (out / 'other__cell').symlink_to(earlier, target_is_directory=True)
     cache = tmp_path / 'separate-cache'
     cache.mkdir()
     missing = tmp_path / ('missing.gds' if input_option == '--gds' else 'missing.lvsdb.gz')
@@ -982,18 +987,32 @@ def test_out_result_records_early_failure_after_success(tmp_path: Path, input_op
 
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File")
-@pytest.mark.parametrize('link', ['symlink', 'hardlink', 'parent', 'cache'])
+@pytest.mark.parametrize('link', ['symlink', 'hardlink', 'parent', 'cache', 'linked-run', 'cycle',
+                                  'hidden', 'leading-underscores', 'linked-engine'])
 def test_early_failure_preserves_earlier_run_links(tmp_path: Path, link: str):
     out = tmp_path / 'out'
     cache = tmp_path / 'separate-cache'
-    generated = (cache / 'sky130A' / 'nested' / 'input.lvsdb.gz' if link == 'cache' else
-                 out / 'nfet_li1__nfet_li1' / 'nfet_li1_k25d_pex_netlist.spice')
-    generated.parent.mkdir(parents=True)
+    # A hidden layout has an empty stem. Leading double underscores in a stem are legal too.
+    run = out / {'hidden': '__nfet_li1', 'leading-underscores': '__input__nfet_li1'}.get(link, 'nfet_li1__nfet_li1')
+    generated = run / 'nfet_li1_k25d_pex_netlist.spice'
+    if link == 'cache':
+        generated = cache / 'sky130A' / 'nested' / 'input.lvsdb.gz'
+    if link == 'linked-engine':
+        generated = run / 'magic_CC' / 'nfet_li1.ext'
+    if link in ('linked-run', 'linked-engine'):
+        earlier = tmp_path / 'earlier'
+        earlier.mkdir()
+        generated.parent.parent.mkdir(parents=True)
+        generated.parent.symlink_to(earlier, target_is_directory=True)
+    else:
+        generated.parent.mkdir(parents=True)
     target = tmp_path / 'external'
     if link != 'parent':
         target.write_bytes(b'earlier output')
     if link == 'hardlink':
         generated.hardlink_to(target)
+    elif link == 'cycle':
+        generated.symlink_to(generated.name)
     else:
         generated.symlink_to(target)
     result = target / 'subdir' / 'run.json' if link == 'parent' else target
@@ -1001,8 +1020,11 @@ def test_early_failure_preserves_earlier_run_links(tmp_path: Path, link: str):
                                             '--gds', str(tmp_path / 'missing.gds'), '--out-dir', str(out),
                                             '--cache-dir', str(cache), '--out-result', str(result)])
     assert code == 1, output
+    assert f'--out-result {result} was not updated' in ' '.join(output.split())
     if link == 'parent':
         assert not target.exists()
+    elif link == 'cycle':
+        assert generated.is_symlink() and target.read_bytes() == b'earlier output'
     else:
         assert generated.samefile(target) and target.read_bytes() == b'earlier output'
 
