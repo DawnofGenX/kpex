@@ -40,15 +40,17 @@ import pytest
 
 from kpex.common.artifacts import ArtifactError, ProtobufEncoding
 from kpex.common.connectivity_snapshot import (
-    snapshot_substrate_net_name, validate_connectivity_snapshot,
+    snapshot_substrate_net_name, snapshot_top_circuit, validate_connectivity_snapshot,
 )
-from kpex.common.extraction_geometry import read_extraction_geometry, write_extraction_geometry
+from kpex.common.extraction_geometry import (
+    read_extraction_geometry, validate_extraction_geometry, write_extraction_geometry,
+)
 from kpex.common.pex_input import connectivity_sha256, pex_input_technology, prepare_pex_input, read_pex_input
 from kpex.common.pex_result import read_pex_result
 from kpex.klayout.connectivity_snapshot import export_connectivity_snapshot
 from kpex.klayout.extraction_geometry import (
     KLAYOUT_COORDINATE_MAX, KLAYOUT_COORDINATE_MIN, ExtractionGeometryRegions, export_extraction_geometry,
-    simple_polygons,
+    _contact_components, polygon_message, simple_polygons,
 )
 from kpex.klayout.lvsdb_extractor import KLayoutExtractionContext, LVSDBError
 from kpex.pex25d.validator import ring_is_simple, ring_strictly_inside, rings_meet
@@ -309,6 +311,45 @@ def test_resistance_extractor_must_match_mode(tmp_path: Path, mode: PEXMode):
                        report_path=str(tmp_path / 'report.rdb'), report_caps=False, r_extractor=backend)
 
 
+@pytest.mark.parametrize('pdk,design,model,terminal,placements,fingers', [
+    (PDKName.SKY130A, 'nfet_li1_redux_orientations', None, 'G', 8, 1),
+    (PDKName.IHP_SG13G2, 'bjt_npn13g2_nx4_npn13g2l_npn13g2v_pnpmpa', 'npn13G2', 'E', 1, 4),
+])
+def test_saved_contacts_follow_device_placements_and_fingers(
+        tmp_path: Path, pdk: PDKName, design: str, model: Optional[str], terminal: str,
+        placements: int, fingers: int):
+    context = prepared(pdk, ('test_patterns', design + '.gds.gz'), False)
+    snapshot, digest, geometry = exported(context)
+    reference = write_extraction_geometry(tmp_path / 'geometry.pb', tmp_path, geometry, snapshot, digest)
+    saved = read_extraction_geometry(tmp_path / reference.path, sha256=reference.sha256, snapshot=snapshot,
+                                     snapshot_sha256=digest)
+    regions = ExtractionGeometryRegions(saved, snapshot, context.tech)
+    circuit = snapshot_top_circuit(snapshot)
+    net_ids = {net.name: net.id for net in circuit.nets}
+    layer_ids = {layer.lvs_layer_name: layer.id for layer in saved.layers}
+    devices = [d for d in context.top_circuit.each_device() if model is None or d.device_class().name == model]
+    assert len(devices) == placements
+    assert len({d.trans.rot() for d in devices}) == placements
+    device_class, = [c for c in snapshot.device_classes if c.name == devices[0].device_class().name]
+    index = list(device_class.terminal_names).index(terminal)
+    contacts = list(regions._terminal_contacts({device_class.id}, index, set(layer_ids.values())))
+    assert len(contacts) == placements * fingers
+
+    # Query the original LVS database directly, independently of the abstract placement cache.
+    for device in devices:
+        terminal_id = device.device_class().terminal_id(terminal)
+        net = device.net_for_terminal(terminal_id)
+        ref, = [t for t in net.each_terminal() if t.device().id() == device.id() and t.terminal_id() == terminal_id]
+        expected = [(layer_ids[context.lvsdb.layer_name(layer)], polygon)
+                    for layer, shapes in context.lvsdb.shapes_of_terminal(ref).items()
+                    for polygon in shapes.each()]
+        actual = [(c.layer_id, polygon) for c in contacts
+                  if (c.circuit_id, c.device_id, c.terminal_index, c.net_id) ==
+                  (circuit.id, device.id(), index, net_ids[net.expanded_name()]) for polygon in c.pieces]
+        assert len(expected) == fingers
+        assert sorted(actual) == sorted(expected)
+
+
 def test_device_without_layout_geometry_has_no_terminal_regions():
     # NOTE: as the LVS script can create devices, rather than extract them, e.g. to map models
     lvsdb = kdb.LayoutVsSchematic()
@@ -551,6 +592,149 @@ def with_shapes(*polygons) -> ExtractionGeometry:
     geometry.layers[0].ClearField('net_shapes')
     geometry.layers[0].net_shapes.add(net_id=1).polygons.extend(polygons)
     return geometry
+
+
+def test_terminal_contact_identity_is_local_to_circuit_device_terminal_net_and_layer():
+    snapshot = mosfet_snapshot()
+    top = snapshot_top_circuit(snapshot)
+    top.id = snapshot.top_circuit_id = 17
+    # Repeated labels and even coincident shapes must not alias two different terminals.
+    top.ports[2].name = top.ports[1].name
+    other = top.devices.add()
+    other.CopyFrom(top.devices[0])
+    other.id = 99
+    other.terminal_net_ids[1] = 3
+    top.devices[0].terminal_net_ids[2] = 2
+    validate_connectivity_snapshot(snapshot)
+    geometry = mosfet_geometry()
+    geometry.connectivity_snapshot_sha256 = hashlib.sha256(snapshot.SerializeToString()).hexdigest()
+    geometry.ClearField('terminal_regions')
+    geometry.layers[0].lvs_layer_name = 'poly_con'
+    geometry.layers.add(id=2 ** 64 - 1, lvs_layer_name='another')
+    shape = polygon(0, 0, 10, 0, 10, 10, 0, 10)
+    for device, index, layer in [(1, 1, 1), (99, 1, 1), (1, 2, 1), (1, 1, 2 ** 64 - 1)]:
+        geometry.terminal_regions.add(device_id=device, terminal_index=index, layer_id=layer, polygons=[shape])
+    # A missing footprint and an empty region both produce no contacts.
+    geometry.terminal_regions.add(device_id=99, terminal_index=1, layer_id=2)
+    validate_extraction_geometry(geometry, snapshot, geometry.connectivity_snapshot_sha256)
+    regions = ExtractionGeometryRegions(geometry, snapshot, tech_info(PDKName.SKY130A))
+    contacts = [c for index in (1, 2) for c in regions._terminal_contacts({1}, index, {1, 2, 2 ** 64 - 1})]
+    assert sorted((c.circuit_id, c.device_id, c.terminal_index, c.net_id, c.layer_id) for c in contacts) == [
+        (17, 1, 1, 2, 1), (17, 1, 1, 2, 2 ** 64 - 1), (17, 1, 2, 2, 1), (17, 99, 1, 3, 1)]
+    assert regions.mos_channels.area() == 100
+
+
+def test_gate_contacts_rejoin_fragments_but_separate_point_neighbors_and_hole_islands():
+    geometry = mosfet_geometry()
+    geometry.layers[0].lvs_layer_name = 'poly_con'
+    set_bounds(geometry, 0, 0, 125, 110)
+    gate = geometry.terminal_regions[0]
+    # A hole at an outside corner needs several simple polygons in the saved representation.
+    source = with_holes(0, 0, 100, 100, (0, 0, 60, 10, 10, 60))
+    pieces = simple_polygons(source)
+    assert len(pieces) > 1
+    island = kdb.Polygon(kdb.Box(20, 20, 30, 30))
+    # Two pieces overlap and one abuts them. Only a single point touches the first contact.
+    neighbors = [kdb.Polygon(kdb.Box(x, 100, x + 10, 110)) for x in (100, 110, 115)]
+    tech = tech_info(PDKName.SKY130A)
+    rectangle = kdb.Polygon(kdb.Box(100, 100, 125, 110))
+    expected = sorted([kdb.Region(source).merged()[0], island, rectangle])
+    for end in (neighbors, [rectangle]):
+        footprints = [*pieces, island, *end]
+        for order in (footprints, reversed(footprints)):
+            gate.ClearField('polygons')
+            gate.polygons.extend(polygon_message(p) for p in order)
+            regions = ExtractionGeometryRegions(geometry, mosfet_snapshot(), tech)
+            contacts = list(regions._terminal_contacts({1}, 1, {1}))
+            assert sorted(sorted(c.pieces) for c in contacts) == sorted([sorted(pieces), [island], sorted(end)])
+            assert sorted(kdb.Region(list(c.pieces)).merged()[0] for c in contacts) == expected
+            assert (regions.mos_channels ^ kdb.Region(footprints).merged()).is_empty()
+
+
+@pytest.mark.parametrize('tip', [9, 10, 11], ids=['thin-overlap', 'point-only', 'gap'])
+def test_terminal_contact_components_partition_coincident_and_angled_fragments(tip: int):
+    # At (9, 9) the wedge intersects the square in much less than one square DBU.
+    # Moving its tip by one DBU leaves only a shared vertex. Keep both copies of the square.
+    square = kdb.Polygon(kdb.Box(0, 0, 10, 10))
+    wedge = klayout_polygon_of(tip, tip, tip + 3, tip + 11, tip + 2, tip + 10)
+    pieces = [square, wedge, square.dup(), kdb.Polygon(kdb.Box(10, 1, 15, 3))]
+    groups = list(_contact_components(pieces))
+    assert sorted(i for group in groups for i in group) == list(range(len(pieces)))
+    assert sorted(groups) == ([[0, 1, 2, 3]] if tip == 9 else [[0, 2, 3], [1]])
+
+
+@pytest.mark.parametrize('x', [31, 32, 33], ids=['vertex', 'segment', 'overlap'])
+def test_terminal_contact_components_distinguish_nearly_parallel_edges(x: int):
+    # Both edges start at the origin. A one-unit change at the far end takes the
+    # slope 1/x through 1/32, leaving only the vertex in common when x is 31.
+    lower = klayout_polygon_of(0, 0, 32, 1, 32, -10)
+    upper = klayout_polygon_of(0, 0, x, 1, 32, 11)
+    assert sorted(_contact_components([lower, upper])) == ([[0], [1]] if x == 31 else [[0, 1]])
+
+
+def test_terminal_contact_components_keep_oblique_edges_across_a_narrow_gap_apart():
+    # 20y - 9x is at least 362 on the upper triangle and at most 361 on the lower.
+    # A grid-rounded edge intersection incorrectly reports a common segment.
+    upper = klayout_polygon_of(2, 19, 31, 39, 22, 28)
+    lower = klayout_polygon_of(8, 3, 5, 20, 31, 32)
+    assert sorted(_contact_components([upper, lower])) == [[0], [1]]
+
+
+@pytest.mark.parametrize('count', [2, 3], ids=['thin-tip', 'bridge'])
+def test_gate_contacts_count_an_oblique_bridge_only_once(count: int):
+    # At x=19 the second triangle spans 7 + 105/23 to 7 + 155/23, strictly containing
+    # the first tip (19, 13). A rounded intersection can lose this overlap. With the third
+    # triangle a rounded union can split it and assign its polygon to both components.
+    pieces = [klayout_polygon_of(19, 13, 38, 39, 36, 32),
+              klayout_polygon_of(24, 7, 1, 28, 1, 38),
+              klayout_polygon_of(38, 30, 1, 34, 9, 37)][:count]
+    geometry = mosfet_geometry()
+    geometry.layers[0].lvs_layer_name = 'poly_con'
+    gate = geometry.terminal_regions[0]
+    gate.ClearField('polygons')
+    gate.polygons.extend(polygon_message(p) for p in pieces)
+    regions = ExtractionGeometryRegions(geometry, mosfet_snapshot(), tech_info(PDKName.SKY130A))
+    contacts = list(regions._terminal_contacts({1}, 1, {1}))
+    assert sorted(p for c in contacts for p in c.pieces) == sorted(pieces)
+    assert len(contacts) == 1
+
+
+def test_gate_contacts_keep_original_fragments_until_final_channel_union():
+    # Merging the first two triangles before the third rounds the intersection at (24, 12)
+    # to (23, 12) on KLayout 0.30.14. Grouping by terminal must not move this edge.
+    snapshot = mosfet_snapshot()
+    top = snapshot_top_circuit(snapshot)
+    other = top.devices.add()
+    other.CopyFrom(top.devices[0])
+    other.id = 2
+    first = klayout_polygon_of(9, 5, 26, 12, 24, 9)
+    second = klayout_polygon_of(30, 3, 9, 34, 33, 10)
+    third = klayout_polygon_of(15, 5, 19, 12, 33, 13)
+    geometry = mosfet_geometry()
+    geometry.layers[0].lvs_layer_name = 'poly_con'
+    geometry.ClearField('terminal_regions')
+    geometry.terminal_regions.add(device_id=1, terminal_index=1, layer_id=1,
+                                  polygons=[polygon_message(first), polygon_message(second)])
+    geometry.terminal_regions.add(device_id=2, terminal_index=1, layer_id=1, polygons=[polygon_message(third)])
+    regions = ExtractionGeometryRegions(geometry, snapshot, tech_info(PDKName.SKY130A))
+    expected = kdb.Region([first, second, third]).merged()
+    assert list(regions.mos_channels.each()) == list(expected.each())
+
+
+def test_only_selected_gate_contacts_need_klayout_coordinates():
+    geometry = mosfet_geometry()
+    geometry.layers[0].lvs_layer_name = 'poly_con'
+    # Wide coordinates are legal on the wire. Neither a different terminal on gate poly
+    # nor a gate marker on another layer participates in the channel mask.
+    outside = polygon(0, 0, KLAYOUT_COORDINATE_MAX + 1, 0, 0, 1)
+    geometry.terminal_regions.add(device_id=1, terminal_index=0, layer_id=1, polygons=[outside])
+    geometry.terminal_regions.add(device_id=1, terminal_index=1, layer_id=2, polygons=[outside])
+    snapshot = mosfet_snapshot()
+    validate_extraction_geometry(geometry, snapshot, geometry.connectivity_snapshot_sha256)
+    regions = ExtractionGeometryRegions(geometry, snapshot, tech_info(PDKName.SKY130A))
+    assert regions.mos_channels.area() == 400
+    with pytest.raises(ArtifactError, match='outside the coordinates of KLayout'):
+        list(regions._terminal_contacts({1}, 1, {2}))
 
 
 def test_only_selected_lvs_layers_are_converted(monkeypatch: pytest.MonkeyPatch):
