@@ -22,7 +22,7 @@
 # --------------------------------------------------------------------------------
 #
 
-"""Report one named net's load and both directions of each FasterCap coupling in pF."""
+"""Report one named net's total capacitance and both directions of each FasterCap coupling in pF."""
 
 import argparse
 from pathlib import Path
@@ -40,9 +40,9 @@ from kpex.plugin_api.v1 import ExportError
 from kpex.util.stdio import use_utf8_stdio
 
 
-def print_load(title: str, values: NetCapacitance, net: str):
+def print_capacitance(title: str, values: NetCapacitance, net: str):
     print(f'\n{title}')
-    print(f'  Cii on {net!r} = {values.diagonal_f * 1e12:.9g} pF')
+    print(f'  Total capacitance Cii on {net!r} = {values.diagonal_f * 1e12:.9g} pF')
     print(f'  {"Body":32} {"-Q(body)/V(net) [pF]":>23} {"-Q(net)/V(body) [pF]":>23} {"Reciprocity":>13}')
     for pair in values.couplings:
         body = pair.body
@@ -76,10 +76,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             data = MessageToJson(result.native, preserving_proto_field_name=True)
             with args.native_matrix.open('x', encoding='utf-8') as stream:
                 stream.write(data + '\n')
-        print_load('Native matrix with all other conductors held at zero volts', result.clamped, args.net)
+        print_capacitance('Native matrix with all other conductors held at zero volts', result.clamped, args.net)
         if result.zero_floating_charge is not None:
-            print_load('Named-terminal response with zero net charge on each floating body',
-                       result.zero_floating_charge, args.net)
+            print_capacitance('Named-terminal response with zero net charge on each floating body',
+                              result.zero_floating_charge, args.net)
     except (FasterCapError, ExportError, ValueError, OSError) as exc:
         print(f'{parser.prog}: {exc}', file=sys.stderr)
         return 2
