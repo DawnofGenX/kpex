@@ -22,8 +22,10 @@
 # --------------------------------------------------------------------------------
 #
 
+import gzip
 import json
 from pathlib import Path
+import re
 from typing import List
 
 from google.protobuf.json_format import Parse
@@ -37,6 +39,7 @@ from kpex.fastercap.pex25d_exporter import FasterCapSceneExporter
 from kpex.pex25d.electrical import BodyKind, ElectricalBody
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import MaxwellCapacitanceMatrix
 from kpex_protobuf.kpex.pex25d.pex25d_scene_pb2 import PEX25DScene
+from tests.common.cli_runner import run_cli_process
 from tests.common.fastercap_report import numerical_report
 from tests.common.numeric_assertions import approx
 from tests.common.pcb_coupon import COUPON, WALLS
@@ -190,3 +193,51 @@ def test_reciprocity_discrepancy_is_visible_without_repairing_native_data(tmp_pa
     output = capsys.readouterr().out
     assert 'Reciprocity' in output
     assert "net 'GND' (finite reference) 2 3 40%" in ' '.join(output.split())
+
+
+@pytest.mark.parametrize('drive,ground,labels', [('SIG', 'GND', ['SIG', 'GND']),
+                                                  ('信号', '接地', ['KPEX_BODY_1', 'KPEX_BODY_2'])])
+def test_redirected_couplings_keep_names_and_both_directions(
+        tmp_path: Path, drive: str, ground: str, labels: List[str]):
+    # A redirected Windows console can fail at the heading after the raw
+    # matrix was saved. Non-ASCII names must also survive the same pipe.
+    source = COUPON.replace('SIG', f'"{drive}"').replace('GND', f'"{ground}"')
+    scene = pex25d.resolve(pex25d.read_text(source.encode('utf-8')), strict=True)
+    path = tmp_path / 'archive-via.pex25d.scene.pb'
+    pex25d.write(scene, str(path))
+    report = report_for(tmp_path, [[4, -2], [-3, 6]], labels)
+    raw = tmp_path / 'raw.pb.json'
+    result = run_cli_process('examples.pcb.report_capacitance',
+                             [str(path), str(report), '--net', drive, '--native-matrix', str(raw)],
+                             env={'PYTHONIOENCODING': 'cp1252'}, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert f"Cii on '{drive}' = 4 pF" in result.stdout
+    assert f"net '{ground}' (finite reference) 2 3 40%" in ' '.join(result.stdout.split())
+    assert Parse(raw.read_text(encoding='utf-8'), MaxwellCapacitanceMatrix()).conductor_ids == labels
+
+
+@pytest.mark.parametrize('truncated', [True, False])
+def test_damaged_compressed_scene_reports_path_without_matrix(
+        tmp_path: Path, truncated: bool, capsys: pytest.CaptureFixture[str]):
+    scene = pex25d.resolve(pex25d.read_text(COUPON.encode('utf-8')), strict=True)
+    path = tmp_path / 'archive-via.pex25d.scene.pb.gz'
+    data = gzip.compress(scene.SerializeToString())
+    # A missing trailer and an invalid deflate block fail in different readers.
+    path.write_bytes(data[:-3] if truncated else data[:10] + bytes([255]) * 35)
+    report = report_for(tmp_path, [[4, -2], [-3, 6]], ['SIG', 'GND'])
+    raw = tmp_path / 'raw.pb.json'
+    assert main([str(path), str(report), '--net', 'SIG', '--native-matrix', str(raw)]) == 2
+    output = capsys.readouterr()
+    assert str(path) in output.err and 'Traceback' not in output.err
+    assert not output.out and not raw.exists()
+
+
+@pytest.mark.parametrize('example', ['board', 'via'])
+def test_board_solver_instructions_resolve_locally(example: str):
+    directory = Path(__file__).resolve().parents[2] / 'examples' / 'pcb' / example
+    page = (directory / 'README.md').read_text(encoding='utf-8')
+    match = re.search(r'\[solver resource controls\]\(([^)#]+)#([^)]+)\)', page)
+    assert match
+    target = (directory / match[1]).read_text(encoding='utf-8')
+    assert match[2] in {h.lower().replace(' ', '-') for h in re.findall(r'^## (.+)$', target, re.M)}
+    assert '5 GiB' in target and 'swap' in target

@@ -19,7 +19,7 @@ pex25d export via.pex25d.scene.pb --to fastercap --delaunay-b 0.2 --delaunay-ama
   --out-dir via-deck --prefix via
 ```
 
-Apply the [solver resource controls](../microstrip/README.md#prepare-a-series)
+Apply the [solver resource controls](../README.md#solver-resource-controls)
 for a numerical run. The historical `FasterCap` arguments in `via-deck` were
 `-b -v -m0.00001 -t0.00001 -d1 --report=report.json via.lst`.
 Read the saved report with the resolved scene from the repository root.
