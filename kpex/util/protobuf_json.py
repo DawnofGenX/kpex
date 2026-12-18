@@ -26,7 +26,7 @@
 
 from __future__ import annotations
 
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import json
 from typing import Any, Callable, Dict, Optional, TypeVar
 
@@ -69,6 +69,8 @@ def _check_representation(value: Any, descriptor: Descriptor):
             values = item if field.is_repeated and isinstance(item, list) else [item]
             member = field
         for scalar in values:
+            if member.type in (FieldDescriptor.TYPE_FLOAT, FieldDescriptor.TYPE_DOUBLE) and isinstance(scalar, bool):
+                raise ParseError(f'Boolean is not a number for {descriptor.full_name}.{field.name}')
             if member.type == FieldDescriptor.TYPE_ENUM and isinstance(scalar, bool):
                 raise ParseError(f'Boolean is not an enum value for {descriptor.full_name}.{field.name}')
             integer_type = member.type in (
@@ -76,6 +78,14 @@ def _check_representation(value: Any, descriptor: Descriptor):
                 FieldDescriptor.TYPE_UINT32, FieldDescriptor.TYPE_UINT64, FieldDescriptor.TYPE_SINT32,
                 FieldDescriptor.TYPE_SINT64, FieldDescriptor.TYPE_FIXED32, FieldDescriptor.TYPE_FIXED64,
                 FieldDescriptor.TYPE_SFIXED32, FieldDescriptor.TYPE_SFIXED64)
+            # Parse also accepts quoted numeric values. Its float fallback
+            # can round a fractional digit away before the integral check.
+            if integer_type and isinstance(scalar, str) and (
+                    member.enum_type is None or scalar not in member.enum_type.values_by_name):
+                try:
+                    scalar = Decimal(scalar)
+                except InvalidOperation as exc:
+                    raise ParseError(f'Invalid integer for {descriptor.full_name}.{field.name}') from exc
             if integer_type and isinstance(scalar, Decimal) and (
                     not scalar.is_finite() or scalar != scalar.to_integral_value()):
                 raise ParseError(f'Nonintegral number for {descriptor.full_name}.{field.name}')

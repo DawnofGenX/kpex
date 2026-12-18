@@ -251,8 +251,13 @@ class GerberCouponImporter(PEX25DImporter):
             if not settings.bare_board:
                 _place_solder_masks(file, board, connectivity, stack, grid)
             low, high = file.domain_box.box.lower_left, file.domain_box.box.upper_right
-            bottom = min(low.z, *(d.slab.zlow for d in file.dielectrics))
-            top = max(high.z, *(d.slab.zhigh for d in file.dielectrics))
+            # An etched-away outer foil contributes no material. The
+            # enclosing air starts at surviving copper, laminate or mask.
+            active = {shape.layer for shape in file.shapes}
+            material = [metal for metal in file.metals if metal.name in active]
+            material.extend(d.slab for d in file.dielectrics)
+            bottom = min(layer.zlow for layer in material)
+            top = max(layer.zhigh for layer in material)
             low.z = board_grid_coordinate(bottom * grid - Fraction(str(settings.air_below_um)), grid)
             high.z = board_grid_coordinate(top * grid + Fraction(str(settings.air_above_um)), grid)
         except (LVSDBError, TechDefError) as exc:

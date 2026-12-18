@@ -46,6 +46,7 @@ import argparse
 import contextlib
 import json
 import os
+from pathlib import Path
 import shlex
 import sys
 from typing import *
@@ -607,12 +608,39 @@ class Pex25DCLI:
             subproc(path)
         info(f"Wrote {len(written)} file(s) with '{args.exporter_name}' to {args.output_dir_path}")
 
+    @staticmethod
+    def _protect_import_inputs(args: argparse.Namespace):
+        """Check both writers before loading plugins or emitting diagnostics."""
+        from ..common.path_validation import output_alias_problems
+
+        outputs = []
+        if not args.output_spec.is_stdio:
+            outputs.append(('Imported artifact', Path(args.output_spec.path)))
+        if args.diagnostics_path and args.diagnostics_path != STDIO_PATH:
+            outputs.append(('Diagnostics', Path(args.diagnostics_path)))
+        if not outputs:
+            return
+
+        sources = [Path(args.source_path), *(Path(p) for p in args.supporting_files.values())]
+        protected = [(f'input {path}', path) for path in sources]
+        # An output outside the fabrication directory can still be a hard
+        # link to an individual member. Only existing destinations can alias
+        # files inside the directory.
+        if any(path.exists() for _, path in outputs):
+            for source in sources:
+                if source.is_dir():
+                    protected.extend((f'input {p}', p) for p in source.rglob('*') if p.is_file())
+        problems = output_alias_problems(outputs, protected)
+        if problems:
+            raise ArgumentValidationError('\n'.join(problems))
+
     def run_import(self, args: argparse.Namespace,
                    report: DiagnosticsReport) -> Optional[Tuple[str, str]]:
         from .codec import save_artifact
         from .importers import import_file
         from .validator import validate
 
+        self._protect_import_inputs(args)
         message = import_file(args.source_path, args.importer_name,
                               supporting_files=args.supporting_files,
                               options=args.plugin_options, report=report)
