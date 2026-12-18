@@ -262,8 +262,16 @@ class Point:
     def __sub__(self, other: Point) -> Point:
         return Point(self.x - other.x, self.y - other.y, self.z - other.z)
 
+    @staticmethod
+    def _coordinate(value: float) -> str:
+        # Keep simple grid decimals when the only difference is the last
+        # bit of the DBU conversion. A translated subdivision can need
+        # more digits to remain on the segment shared by adjacent panels.
+        compact = '%.12g' % value
+        return compact if abs(float(compact) - value) <= math.ulp(value) else str(value)
+
     def to_fastcap(self) -> str:
-        return '%.12g %.12g %.12g' % (self.x, self.y, self.z)
+        return ' '.join(map(self._coordinate, (self.x, self.y, self.z)))
 
 
 @dataclass(frozen=True)
@@ -371,6 +379,9 @@ class FasterCapModelGenerator:
         self.diel_vdata: Dict[VKey, kdb.Region] = {}
         self.cond_data: Dict[HCondKey, List[Triangle]] = {}
         self.cond_vdata: Dict[VKey, kdb.Region] = {}
+        # Index slanted walls by their dominant Cartesian coordinate. Both
+        # endpoints are already representable on the input integer grid.
+        self._wall_vertices: Dict[VKey, Dict[int, kdb.Point]] = {}
 
     def reset(self):
         self.layers_in = {}
@@ -587,6 +598,45 @@ class FasterCapModelGenerator:
 
         self.z = z
 
+    @staticmethod
+    def _append_triangles(data: List[Triangle], triangles: Iterable[Triangle]):
+        for triangle in triangles:
+            data.append(triangle)
+            debug(f"  {triangle}")
+
+    def _attainable_delaunay_b(self, polygon: kdb.Polygon) -> float:
+        # A constrained mesh cannot widen an input corner. Asking for a
+        # larger minimum angle can make refinement split it indefinitely.
+        # KLayout winds the hull clockwise and holes counterclockwise, so a
+        # positive cross product of the rays marks a convex interior angle.
+        bound = self.delaunay_b
+        if not bound:
+            return bound
+        for ring in range(-1, polygon.holes()):
+            points = list(polygon.each_point_hull() if ring < 0 else polygon.each_point_hole(ring))
+            for i, p in enumerate(points):
+                previous, following = points[i - 1], points[(i + 1) % len(points)]
+                ux, uy = previous.x - p.x, previous.y - p.y
+                vx, vy = following.x - p.x, following.y - p.y
+                cross = ux * vy - uy * vx
+                if cross > 0 and ux * vx + uy * vy > 0:
+                    # b = 2 sin(min_angle). Round toward the feasible side.
+                    limit = 2 * cross / (math.hypot(ux, uy) * math.hypot(vx, vy))
+                    bound = min(bound, math.nextafter(limit, 0.0))
+        return bound
+
+    def _horizontal_triangles(self, layer: kdb.Region) -> Iterator[Triangle]:
+        # Region.delaunay rounds newly inserted midpoints to the nearest
+        # database unit, moving them off sloping edges. DPolygon preserves
+        # these subdivisions on the original line, including hole rims.
+        for polygon in layer.each_merged():
+            if polygon.is_rectilinear():
+                surface, bound = kdb.Region(polygon), self.delaunay_b
+            else:
+                surface, bound = polygon.to_dtype(1.0), self._attainable_delaunay_b(polygon)
+            for t in surface.delaunay(self.delaunay_amax / self.dbu ** 2, bound):
+                yield Triangle(*(Point(p.x * self.dbu, p.y * self.dbu, self.z) for p in t.each_point_hull()))
+
     def generate_hdiel(self,
                        below: Optional[str],
                        above: Optional[str],
@@ -597,27 +647,34 @@ class FasterCapModelGenerator:
             self.diel_data[k] = []
         data = self.diel_data[k]
 
-        for t in layer.delaunay(self.delaunay_amax / self.dbu ** 2, self.delaunay_b):
-            # NOTE: normal is facing downwards (to "below")
-            pl = list(map(lambda pt: Point(pt.x * self.dbu, pt.y * self.dbu, self.z),
-                           t.each_point_hull()))
-            tri = Triangle(*pl)
-            data.append(tri)
-            debug(f"  {tri}")
+        self._append_triangles(data, self._horizontal_triangles(layer))
 
     def generate_v_surface(self,
                            kk: HDielKey | HCondKey,
                            edge: kdb.Edge) -> Tuple[VKey, kdb.Box]:
         debug(f"Generating vertical {kk.topic} surface {kk}  with edge {edge}")
 
-        el = math.sqrt(edge.sq_length())
-        de = kdb.DVector(edge.d().x / el, edge.d().y / el)
-        ne = kdb.DVector(edge.d().y / el, -edge.d().x / el)
+        # The difference of two valid grid coordinates can overflow
+        # Edge.d() and reverse the panel normal. Subtract as Python ints.
+        dx, dy = edge.p2.x - edge.p1.x, edge.p2.y - edge.p1.y
+        length = math.hypot(dx, dy)
+        de = kdb.DVector(dx / length, dy / length)
+        ne = kdb.DVector(de.y, -de.x)
         p0 = ne * ne.sprod(kdb.DPoint(edge.p1) - kdb.DPoint()) + kdb.DPoint()
-        x1 = (edge.p1 - p0).sprod(de)
-        x2 = (edge.p2 - p0).sprod(de)
-
         key = VKey(kk, p0, de)
+
+        if de.x and de.y:
+            # Even a short edge can be more than INT32_MAX away along
+            # this plane from a disconnected piece of the same net.
+            if abs(de.x) >= abs(de.y):
+                x1, x2 = edge.p1.x, edge.p2.x
+            else:
+                x1, x2 = edge.p1.y, edge.p2.y
+            vertices = self._wall_vertices.setdefault(key, {})
+            vertices[x1], vertices[x2] = edge.p1, edge.p2
+        else:
+            x1 = round((kdb.DPoint(edge.p1) - p0).sprod(de))
+            x2 = round((kdb.DPoint(edge.p2) - p0).sprod(de))
         surface = kdb.Box(x1,
                           math.floor(self.z / self.dbu + 0.5),
                           x2,
@@ -648,13 +705,7 @@ class FasterCapModelGenerator:
             self.cond_data[k] = []
         data = self.cond_data[k]
 
-        for t in layer.delaunay(self.delaunay_amax / self.dbu ** 2, self.delaunay_b):
-            # NOTE: normal is facing downwards (to "below")
-            pl = list(map(lambda pt: Point(pt.x * self.dbu, pt.y * self.dbu, self.z),
-                           t.each_point_hull()))
-            tri = Triangle(*pl)
-            data.append(tri)
-            debug(f"  {tri}")
+        self._append_triangles(data, self._horizontal_triangles(layer))
 
     def generate_hcond_out(self,
                            net_name: str,
@@ -667,15 +718,8 @@ class FasterCapModelGenerator:
             self.cond_data[k] = []
         data = self.cond_data[k]
 
-        for t in layer.delaunay(self.delaunay_amax / self.dbu ** 2, self.delaunay_b):
-            # NOTE: normal is facing downwards (into conductor)
-            pl = list(map(lambda pt: Point(pt.x * self.dbu, pt.y * self.dbu, self.z),
-                           t.each_point_hull()))
-            tri = Triangle(*pl)
-            # now it is facing outside (to "above")
-            tri = tri.reversed()
-            data.append(tri)
-            debug(f"  {tri}")
+        # Reverse the downward-facing triangles on top of a conductor.
+        self._append_triangles(data, (t.reversed() for t in self._horizontal_triangles(layer)))
 
     def generate_vcond(self,
                        net_name: str,
@@ -690,19 +734,39 @@ class FasterCapModelGenerator:
 
         self.cond_vdata[key].insert(surface)
 
-    def triangulate(self, p0: kdb.DPoint, de: kdb.DVector, region: kdb.Region, data: List[Triangle]):
-        def convert_point(pt: kdb.Point) -> Point:
-            pxy = (p0 + de * pt.x) * self.dbu
-            pz = pt.y * self.dbu
-            return Point(pxy.x, pxy.y, pz)
+    def _oblique_triangles(self, key: VKey, region: kdb.Region) -> Iterator[Triangle]:
+        vertices = self._wall_vertices[key]
+        component = key.de.x if abs(key.de.x) >= abs(key.de.y) else key.de.y
+        # Recover true signed distance along the wall in double precision
+        # before meshing, so the area and angle bounds use physical lengths.
+        scale = 1.0 / component
+        stretch = kdb.Matrix2d(scale, 1.0)
+        for polygon in region.each_merged():
+            start = polygon.bbox().left
+            origin = kdb.DPoint(vertices[start])
+            surface = stretch * polygon.to_dtype(1.0).moved(-start, 0)
+            for t in surface.delaunay(self.delaunay_amax / self.dbu ** 2, self.delaunay_b):
+                corners = []
+                for p in t.each_point_hull():
+                    index = start + round(p.x * component)
+                    if index in vertices and p.x == (index - start) * scale:
+                        xy = vertices[index]
+                    else:
+                        xy = origin + key.de * p.x
+                    corners.append(Point(xy.x * self.dbu, xy.y * self.dbu, p.y * self.dbu))
+                yield Triangle(*corners)
 
-        for t in region.delaunay(self.delaunay_amax / self.dbu ** 2, self.delaunay_b):
-            # NOTE: normal is facing outwards (to "left")
-            pl = list(map(convert_point, t.each_point_hull()))
-            tri = Triangle(*pl)
-            # now it is facing outside (to "above")
-            data.append(tri)
-            debug(f"  {tri}")
+    def triangulate(self, key: VKey, region: kdb.Region, data: List[Triangle]):
+        if key in self._wall_vertices:
+            self._append_triangles(data, self._oblique_triangles(key, region))
+            return
+
+        def convert_point(pt: kdb.Point) -> Point:
+            pxy = (key.p0 + key.de * pt.x) * self.dbu
+            return Point(pxy.x, pxy.y, pt.y * self.dbu)
+
+        mesh = region.delaunay(self.delaunay_amax / self.dbu ** 2, self.delaunay_b)
+        self._append_triangles(data, (Triangle(*map(convert_point, t.each_point_hull())) for t in mesh))
 
     def finalize(self):
         for k, r in self.diel_vdata.items():
@@ -712,7 +776,7 @@ class FasterCapModelGenerator:
                 self.diel_data[k.kk] = []
             data = self.diel_data[k.kk]
 
-            self.triangulate(p0=k.p0, de=k.de, region=r, data=data)
+            self.triangulate(key=k, region=r, data=data)
 
         for k, r in self.cond_vdata.items():
             debug(f"Finishing vertical conductor plane {k.kk} at {k.p0} / {k.de}")
@@ -721,7 +785,7 @@ class FasterCapModelGenerator:
                 self.cond_data[k.kk] = []
             data = self.cond_data[k.kk]
 
-            self.triangulate(p0=k.p0, de=k.de, region=r, data=data)
+            self.triangulate(key=k, region=r, data=data)
 
         dk: Dict[HDielKey, List[Triangle]] = {}
 
@@ -915,11 +979,19 @@ class FasterCapModelGenerator:
 
         return errors
 
+    def _check_dbu(self) -> float:
+        # The double-precision mesh bisects constrained segments. Preserve
+        # those fractional coordinates when matching T-junctions by integer
+        # direction. With 32-bit input, 16 fractional bits leave five guard
+        # bits for the floating-point coordinate conversion.
+        return self.dbu / (1 << 16) if self._wall_vertices else self.dbu
+
     def _normed_edges(self, triangles: List[Triangle]) -> List[Edge]:
         edges = []
+        check_dbu = self._check_dbu()
 
-        def normed_dbu(p: Point):
-            return Point(*tuple(map(lambda c: math.floor(c / self.dbu + 0.5),
+        def normed_dbu(p: Point) -> Point:
+            return Point(*tuple(map(lambda c: math.floor(c / check_dbu + 0.5),
                                     (p.x, p.y, p.z))))
 
         for t in triangles:
@@ -931,7 +1003,8 @@ class FasterCapModelGenerator:
         return edges
 
     def _point2s(self, p: Point) -> str:
-        return f"(%.12g, %.12g, %.12g)" % (p.x * self.dbu, p.y * self.dbu, p.z * self.dbu)
+        check_dbu = self._check_dbu()
+        return f"(%.12g, %.12g, %.12g)" % (p.x * check_dbu, p.y * check_dbu, p.z * check_dbu)
 
     def _edge2s(self, e: Edge) -> str:
         return f"{self._point2s(e.p0)}-{self._point2s(e.p1)}"
@@ -944,7 +1017,7 @@ class FasterCapModelGenerator:
         that shares one of its end points, until no edge can be split further.
         Then each piece of the longer edge can be matched with its reverse edge.
 
-        The end points are on the database unit grid, so an edge is a number of steps along its reduced
+        The end points are on the check grid, so an edge is a number of steps along its reduced
         integer direction, which finds the antiparallel edges at a point exactly.
         Each split revisits only the edges at the points it changes, not all edges.
         """
