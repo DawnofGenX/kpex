@@ -223,6 +223,7 @@ from .version import __version__
 
 PROGRAM_NAME = "kpex"
 CLI_LOG_NAMES: Final[Tuple[str, str]] = ('kpex_plain.log', 'kpex.log')
+_MAGIC_DIRECTORY_PREFIX: Final[str] = 'magic_'
 
 # The options of 'kpex pex25d' that name the files of its artifacts, '-' for standard output, and their attributes
 PEX25D_OUTPUT_OPTIONS: Final[Tuple[Tuple[str, str], ...]] = (('--out-file', 'pex25d_file_path'),
@@ -243,18 +244,28 @@ class _MagicOutputPaths(NamedTuple):
     log: str
     script: str
     netlist: str
+    extraction: str
+    resistance: Optional[str]
     report: Optional[str]
     flattened_gds: Optional[str]
 
     @classmethod
     def of(cls, args: argparse.Namespace) -> _MagicOutputPaths:
-        directory = Path(args.output_dir_path) / f'magic_{args.magic_pex_mode}'
-        cell = args.effective_cell_name
-        prefix = directory / f'{cell}_MAGIC_{args.magic_pex_mode}'
+        return cls.for_mode(Path(args.output_dir_path), args.effective_cell_name, args.magic_pex_mode,
+                            analyze=args.magic_analyze, pre_flatten=args.magic_pre_flatten)
+
+    @classmethod
+    def for_mode(cls, run: Path, cell: str, mode: MagicPEXMode, *,
+                 analyze: bool, pre_flatten: bool) -> _MagicOutputPaths:
+        # The script flattens the selected cell before "extract all".
+        directory = run / f'{_MAGIC_DIRECTORY_PREFIX}{mode}'
+        prefix = directory / f'{cell}_MAGIC_{mode}'
         return cls(log=f'{prefix}_Output.txt', script=f'{prefix}_Script.tcl',
                    netlist=str(directory / f'{cell}.pex.spice'),
-                   report=str(directory / f'{cell}_MAGIC_report.rdb.gz') if args.magic_analyze else None,
-                   flattened_gds=str(directory / f'{cell}.gds') if args.magic_pre_flatten else None)
+                   extraction=str(directory / f'{cell}.ext'),
+                   resistance=str(directory / f'{cell}.res.ext') if mode in (MagicPEXMode.R, MagicPEXMode.RC) else None,
+                   report=str(directory / f'{cell}_MAGIC_report.rdb.gz') if analyze else None,
+                   flattened_gds=str(directory / f'{cell}.gds') if pre_flatten else None)
 
 
 class _FieldSolverOutputPaths(NamedTuple):
@@ -1458,7 +1469,7 @@ class KpexCLI:
         #       stays unwritten, as it could be one of them (#804)
         result_files = KpexCLI.result_files(args, needs_lvs) if hasattr(args, 'output_dir_path') else None
         if result_files is not None:
-            if needs_lvs and args.run_2_5D and args.cache_lvs:
+            if needs_lvs and args.cache_lvs:
                 # A hit reads both entries. A miss replaces them atomically, so extra hard links
                 # are harmless. Reject special files and symlinks before resolving paths.
                 cache = KpexCLI.lvs_cache_entry(args)
@@ -1467,7 +1478,8 @@ class KpexCLI:
                 # Creating a directory before '..' can expose an existing entry even when
                 # only a parent symlink contains '..'. Leave the final links unresolved.
                 entries += [write_destination(path) for path in entries]
-                problem = next(KpexCLI.unsafe_preparation_files(entries, allow_hardlinks=True), None)
+                problem = next(KpexCLI.unsafe_preparation_files(
+                    entries, allow_hardlinks=True, description='preparation file'), None)
                 if not problem and same_file(cached_database, Path(KpexCLI.run_lvs_database_path(args))):
                     problem = f"Cached LVS database {cached_database} is also the run's database"
                 if problem:
@@ -1516,7 +1528,7 @@ class KpexCLI:
                 problems.extend(output_alias_problems(pex_input, inputs + protected + directories))
                 problems.extend(output_alias_problems(KpexCLI.required_directories(pex_input),
                                                       inputs + protected + outputs))
-            if args.command == 'extract' and args.saved_result is None:
+            if args.saved_result is None:
                 problems.extend(KpexCLI.unsafe_preparation_files(KpexCLI.gds_preparation_files(args)))
                 if needs_lvs:
                     database = Path(KpexCLI.run_lvs_database_path(args))
@@ -1526,8 +1538,10 @@ class KpexCLI:
                     if previous_database is not None:
                         problems.append(f"Preparing here could replace the LVS database {previous_database} of an "
                                         "earlier result, choose a different --out-dir")
+            if args.command == 'pex25d':
+                problems.extend(KpexCLI.unsafe_requested_outputs(outputs))
             if args.run_magic:
-                problems.extend(KpexCLI.unsafe_preparation_files(KpexCLI.magic_outputs(args)))
+                problems.extend(KpexCLI.unsafe_magic_outputs(args))
             if args.run_fastercap:
                 solver_paths = _FieldSolverOutputPaths.of(args, ExtractionEngine.FASTERCAP)
                 problems.extend(KpexCLI.unsafe_solver_outputs(solver_paths, args.output_netlist_path))
@@ -1794,10 +1808,7 @@ class KpexCLI:
         magic_run_dir = os.path.dirname(paths.script)
         output_netlist_path = paths.netlist
         os.makedirs(magic_run_dir, exist_ok=True)
-        self.require_unlinked_outputs(self.magic_outputs(args))
-        # extract all writes a file per cell, including cells not named on the command line.
-        self.require_unlinked_outputs(path for path in Path(magic_run_dir).iterdir()
-                                      if path.name.rstrip('. ').casefold().endswith('.ext'))
+        self.require_safe_outputs(self.unsafe_magic_outputs(args))
 
         layout = kdb.Layout()
         layout.read(args.effective_gds_path)
@@ -1834,10 +1845,14 @@ class KpexCLI:
                   magicrc_path=args.magicrc_path,
                   script_path=paths.script,
                   log_path=paths.log)
+        self.require_safe_outputs(self.unsafe_magic_outputs(args))
         self.run_result.add_file(FileKind.LOG, paths.log, engine=ExtractionEngine.MAGIC)
 
-        self.require_unlinked_outputs(self.magic_outputs(args))
-        magic_pex_run = parse_magic_pex_run(Path(magic_run_dir))
+        # Do not parse unrelated files or directories left by other runs.
+        extracted = [Path(paths.extraction)]
+        if paths.resistance is not None and os.path.isfile(paths.resistance):
+            extracted.append(Path(paths.resistance))
+        magic_pex_run = parse_magic_pex_run(Path(magic_run_dir), ext_files=extracted)
 
         if paths.report is not None:
             report = rdb.ReportDatabase('')
@@ -2349,7 +2364,8 @@ class KpexCLI:
             return True  # NOTE: e.g. a directory that the run may write and search, but not list
 
     @staticmethod
-    def unsafe_preparation_files(paths: Iterable[Path], *, allow_hardlinks: bool = False) -> Iterator[str]:
+    def unsafe_preparation_files(paths: Iterable[Path], *, allow_hardlinks: bool = False,
+                                 description: str = 'output file') -> Iterator[str]:
         """An in-place write through a link could change an unrelated input or result."""
         for path in paths:
             try:
@@ -2357,11 +2373,11 @@ class KpexCLI:
             except FileNotFoundError:
                 continue
             except OSError as exc:
-                yield f"Cannot check preparation file {path}: {exc}"
+                yield f"Cannot check {description} {path}: {exc}"
             else:
                 if not stat.S_ISREG(entry.st_mode) or (not allow_hardlinks and entry.st_nlink != 1):
                     expected = 'a regular file' if allow_hardlinks else 'an unlinked regular file'
-                    yield f"Unsafe preparation file {path}, expected {expected}"
+                    yield f"Unsafe {description} {path}, expected {expected}"
 
     @staticmethod
     def require_safe_outputs(problems: Iterator[str]):
@@ -2377,15 +2393,24 @@ class KpexCLI:
     def unsafe_solver_outputs(cls, paths: _FieldSolverOutputPaths, requested: Optional[str]) -> Iterator[str]:
         yield from cls.unsafe_preparation_files(paths.in_place_files())
         # KLayout replaces regular netlists but may follow a symbolic link before replacement.
-        netlists = (paths.expanded_netlist, paths.reduced_netlist, requested)
-        yield from cls.unsafe_preparation_files((Path(path) for path in netlists if path is not None),
-                                                 allow_hardlinks=True)
+        netlists = (Path(paths.expanded_netlist), Path(paths.reduced_netlist))
+        yield from cls.unsafe_preparation_files(netlists, allow_hardlinks=True)
+        if requested:
+            yield from cls.unsafe_requested_outputs([('--out-netlist', Path(requested))], allow_hardlinks=True)
 
-    @staticmethod
-    def magic_outputs(args: argparse.Namespace) -> Iterator[Path]:
-        for path in (*_MagicOutputPaths.of(args), args.output_netlist_path):
-            if path is not None:
-                yield Path(path)
+    @classmethod
+    def unsafe_requested_outputs(cls, outputs: Iterable[Tuple[str, Path]], *,
+                                 allow_hardlinks: bool = False) -> Iterator[str]:
+        for option, path in outputs:
+            for problem in cls.unsafe_preparation_files([path], allow_hardlinks=allow_hardlinks):
+                yield f'{option}: {problem}'
+
+    @classmethod
+    def unsafe_magic_outputs(cls, args: argparse.Namespace) -> Iterator[str]:
+        paths = (Path(path) for path in _MagicOutputPaths.of(args) if path is not None)
+        yield from cls.unsafe_preparation_files(paths)
+        if args.output_netlist_path:
+            yield from cls.unsafe_requested_outputs([('--out-netlist', Path(args.output_netlist_path))])
 
     @classmethod
     def lvs_output_files(cls, args: argparse.Namespace) -> Iterator[Path]:
@@ -3149,8 +3174,7 @@ class KpexCLI:
                         lvs_needed = False
 
                 if lvs_needed:
-                    if getattr(args, 'command', None) == 'extract':
-                        self.require_unlinked_outputs([Path(lvs_log_path), Path(lvs_netlist_path)])
+                    self.require_unlinked_outputs([Path(lvs_log_path), Path(lvs_netlist_path)])
                     lvs_runner = LVSRunner()
                     try:
                         lvs_runner.run_klayout_lvs(exe_path=args.klayout_exe_path,
@@ -3338,7 +3362,11 @@ class KpexCLI:
             try:
                 match args.command:
                     case 'pex25d':
-                        self.run_pex25d_generation(args=args, tech_info=tech_info)
+                        try:
+                            self.run_pex25d_generation(args=args, tech_info=tech_info)
+                        except ArtifactError as exc:
+                            error(str(exc))
+                            sys.exit(ExitCode.DIAGNOSTIC_ERRORS)
                     case _:
                         try:
                             self.run_extraction(args=args, tech_info=tech_info)
@@ -3405,6 +3433,8 @@ class KpexCLI:
                     dielectric_filter=args.dielectric_filter,
                     domain_margin_um=args.pex25d_domain_margin))
 
+            # LVS may have exposed links since validation. Check both destinations before writing either.
+            self.require_safe_outputs(self.unsafe_requested_outputs(self.other_output_files(args)))
             if args.pex25d_file_spec is not None:
                 save_artifact(pex25d_file, args.pex25d_file_spec,
                               comments=args.pex25d_comments)

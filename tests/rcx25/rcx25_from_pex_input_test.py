@@ -517,7 +517,7 @@ def test_linked_output_cannot_corrupt_a_different_previous_result(tmp_path: Path
         assert run.code == 0, run.output
         assert not path.samefile(result)
     else:
-        assert_rejected(run, 'Unsafe preparation file')
+        assert_rejected(run, 'Unsafe output file')
 
 
 @pytest.mark.parametrize('reemit', [False, True], ids=['extract', 'from-result'])

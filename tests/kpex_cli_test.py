@@ -1101,7 +1101,9 @@ def run_to_engine_validation(out_dir: Path, engine: str, *options: str) -> Tuple
     if engine == '--magic':
         magicrc = out_dir / 'magicrc'
         magicrc.touch()
-        args += ['--gds', NFET_GDS_PATH, '--magicrc', str(magicrc), '--magic-mode', 'CC']
+        args += ['--gds', NFET_GDS_PATH, '--magicrc', str(magicrc)]
+        if '--magic-mode' not in options:
+            args += ['--magic-mode', 'CC']
     else:
         args += ['--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH)]
     with mock.patch.dict(os.environ, {'KPEX_MAGIC_EXE': sys.executable, 'KPEX_FASTCAP_EXE': sys.executable,
@@ -1201,6 +1203,9 @@ def test_unresolvable_panel_link_keeps_both_results_unwritten(tmp_path: Path):
     ('--magic', 'magic_CC/nfet_li1_MAGIC_CC_Script.tcl'),
     ('--magic', 'magic_CC/nfet_li1_MAGIC_CC_Output.txt'),
     ('--magic', 'magic_CC/nfet_li1.pex.spice'),
+    ('--magic', 'magic_CC/nfet_li1.ext'),
+    ('--magic', 'magic_R/nfet_li1.res.ext'),
+    ('--magic', 'magic_RC/nfet_li1.res.ext'),
     ('--magic', 'magic_CC/nfet_li1_MAGIC_report.rdb.gz'),
     ('--magic', 'copy.spice'),
 ])
@@ -1214,9 +1219,13 @@ def test_engine_output_link_cannot_destroy_an_earlier_result(tmp_path: Path, eng
     options = ['--magic-analyze', 'y'] if engine == '--magic' else []
     if relative == 'copy.spice':
         options += ['--out-netlist', str(path)]
+    elif relative.endswith('.res.ext'):
+        options += ['--magic-mode', relative.split('/')[0].removeprefix('magic_')]
     code, output = run_to_engine_validation(tmp_path, engine, *options)
     assert code == 1, output
-    assert str(path) in ' '.join(output.split())
+    assert f'Unsafe output file {path}' in ' '.join(output.split())
+    if relative == 'copy.spice':
+        assert '--out-netlist' in output
     assert path.samefile(saved) and saved.read_bytes() == b'earlier result'
 
 
@@ -1237,34 +1246,118 @@ def test_solver_netlist_must_not_follow_a_symlink(tmp_path: Path, engine: str):
 
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File", "MAGIC")
-@pytest.mark.parametrize('linked', ['subcell.ext', 'copy.spice'])
+@pytest.mark.parametrize('linked', ['nfet_li1_MAGIC_CC_Script.tcl', 'copy.spice', 'subcell.ext'])
 def test_magic_rechecks_links_before_writing(tmp_path: Path, linked: str):
     saved = tmp_path / 'earlier.pb'
-    saved.write_bytes(b'earlier result')
+    saved.write_bytes(b'earlier result\xff')
     directory = tmp_path / 'nfet_li1__nfet_li1' / 'magic_CC'
     directory.mkdir(parents=True)
     copy = tmp_path / 'copy.spice'
-    if linked == 'subcell.ext':
-        (directory / linked).hardlink_to(saved)
+
+    def after_validation(**kwargs: Any) -> bool:
+        # The script writes the flattened top cell only. An unrelated .ext file is harmless.
+        if linked != 'copy.spice':
+            (directory / linked).hardlink_to(saved)
+        return True
 
     def simulate_magic(**kwargs: str):
-        # The link at the requested destination appears while MAGIC is running.
-        assert linked == 'copy.spice', 'MAGIC would overwrite the linked extraction file'
+        assert not linked.endswith('.tcl'), 'the script already overwrote the saved result'
+        (directory / 'nfet_li1.ext').write_text('timestamp 1\n', encoding='utf-8')
         (directory / 'nfet_li1.pex.spice').write_text('.subckt nfet_li1 D S\n.ends\n', encoding='utf-8')
-        copy.hardlink_to(saved)
+        if linked == 'copy.spice':
+            copy.hardlink_to(saved)
 
     magicrc = tmp_path / 'magicrc'
     magicrc.touch()
     with mock.patch.dict(os.environ, KPEX_MAGIC_EXE=sys.executable), \
-            mock.patch('kpex.kpex_cli.check_tool_versions', return_value=True), \
-            mock.patch('kpex.kpex_cli.run_magic', side_effect=simulate_magic), \
-            mock.patch('kpex.kpex_cli.parse_magic_pex_run'):
+            mock.patch('kpex.kpex_cli.check_tool_versions', side_effect=after_validation), \
+            mock.patch('kpex.kpex_cli.run_magic', side_effect=simulate_magic):
         code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--magic',
                                                 '--gds', NFET_GDS_PATH, '--magicrc', str(magicrc),
                                                 '--magic-mode', 'CC', '--out-dir', str(tmp_path),
                                                 '--out-netlist', str(copy)])
+    assert saved.read_bytes() == b'earlier result\xff'
+    if linked == 'subcell.ext':
+        assert code == 0 and copy.is_file(), output
+    else:
+        assert code == 1 and linked in output, output
+
+
+@pytest.mark.parametrize('phase', ['log', 'matrix'])
+def test_fastcap_rechecks_outputs_before_and_after_launch(tmp_path: Path, phase: str):
+    from argparse import Namespace
+    from kpex.common.artifacts import ArtifactError
+
+    args = Namespace(output_dir_path=str(tmp_path), effective_cell_name='cell', fastcap_exe_path=sys.executable)
+    saved = tmp_path / 'earlier.pb'
+    saved.write_bytes(b'earlier result')
+    log = tmp_path / 'cell_FastCap2_Output.txt'
+    matrix = tmp_path / 'cell_FastCap2_Result_Matrix_Raw.csv'
+    if phase == 'log':
+        log.hardlink_to(saved)
+
+    def simulate_fastcap(**kwargs: str):
+        assert phase == 'matrix', 'FastCap2 would overwrite its linked log'
+        matrix.hardlink_to(saved)
+
+    with mock.patch('kpex.kpex_cli.run_fastcap', side_effect=simulate_fastcap) as launch, \
+            pytest.raises(ArtifactError) as failure:
+        KpexCLI().run_fastcap_extraction(args, mock.Mock(), 'unused.lst', None)
+    assert launch.called == (phase == 'matrix')
+    assert str(log if phase == 'log' else matrix) in str(failure.value)
     assert saved.read_bytes() == b'earlier result'
-    assert code == 1 and linked in output, output
+
+
+def test_fastercap_rechecks_matrix_link_created_during_solve(tmp_path: Path):
+    from packaging.version import Version
+    from kpex.common.artifacts import ArtifactError
+    from kpex.tool_version_constraints import Tool
+    from tests.common.saved_fastercap_result import (
+        CELL_NAME, fastercap_console, fastercap_extraction_args, fastercap_process, write_fastercap_deck,
+    )
+
+    saved = tmp_path / 'earlier.pb'
+    saved.write_bytes(b'earlier result')
+    matrix = tmp_path / f'{CELL_NAME}_FasterCap_Result_Matrix_Raw.csv'
+    files = write_fastercap_deck(tmp_path / 'deck')
+    console = fastercap_console(['g1_A', 'g2_B'], [[3e-9, -1e-9], [-1e-9, 2e-9]])
+    with mock.patch.object(Tool, 'detect_version', return_value=Version('6.2.1')), \
+            fastercap_process(console, None) as launch:
+        process = launch.side_effect
+
+        def link_matrix(*args: Any, **kwargs: Any) -> mock.Mock:
+            matrix.hardlink_to(saved)
+            return process(*args, **kwargs)
+
+        launch.side_effect = link_matrix
+        with pytest.raises(ArtifactError) as failure:
+            KpexCLI().run_fastercap_extraction(fastercap_extraction_args(tmp_path), mock.Mock(),
+                                               files.deck(['A', 'B']), str(files.scene), None, mock.Mock())
+    assert str(matrix) in str(failure.value)
+    assert matrix.samefile(saved) and saved.read_bytes() == b'earlier result'
+
+
+@pytest.mark.parametrize('name', ['nfet_li1_lvs.log', 'nfet_li1_dummy_schematic.spice', 'nfet_li1.lvsdb.gz',
+                                  'file.pex25d.pb', 'scene.pex25d.scene.pb'])
+def test_pex25d_preserves_earlier_results_behind_output_links(tmp_path: Path, name: str):
+    saved = tmp_path / 'earlier.pb'
+    saved.write_bytes(b'earlier result')
+    run = tmp_path / 'nfet_li1__nfet_li1'
+    run.mkdir()
+    path = run / name
+    path.hardlink_to(saved)
+    options = ['--out-file', str(run / 'file.pex25d.pb'), '--out-scene', str(run / 'scene.pex25d.scene.pb')]
+    if name.endswith('.pb'):
+        options += ['--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH)]
+    else:
+        options += ['--gds', NFET_GDS_PATH, '--cache-lvs', 'n']
+    with mock.patch.dict(os.environ, KPEX_KLAYOUT_EXE=sys.executable), \
+            mock.patch('kpex.kpex_cli.check_tool_versions', return_value=True), \
+            mock.patch('kpex.kpex_cli.LVSRunner.run_klayout_lvs', side_effect=AssertionError('starts LVS')):
+        code, output = run_cli(KpexCLI().main, ['kpex', 'pex25d', '--pdk', 'sky130A',
+                                                '--out-dir', str(tmp_path), *options])
+    assert saved.read_bytes() == b'earlier result'
+    assert code == 1 and str(path) in ' '.join(output.split()), output
 
 
 @allure.parent_suite("Unit Tests")
@@ -1302,7 +1395,7 @@ def test_solver_output_linked_during_export_cannot_truncate_files(tmp_path: Path
     assert code == 1, output
     assert saved.read_bytes() == b'earlier result'
     problem = {'loop': f'Cannot check solver output {path}', 'metadata': f'{path} would overwrite',
-               'earlier': f'Unsafe preparation file {path}'}[target]
+               'earlier': f'Unsafe output file {path}'}[target]
     assert problem in ' '.join(output.split())
     assert run_result(run)['exit_code'] == 1
 
