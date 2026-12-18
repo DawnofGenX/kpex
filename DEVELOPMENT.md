@@ -979,6 +979,18 @@ Expanded, reduced and converted VACASK netlists retain this order. The result JS
 the actual SPICE interface. This replaces the order inherited from KLayout, so positional
 calls to earlier netlists need to be regenerated from the new `.SUBCKT` interface.
 
+### Resistance materials and solver settings
+
+For modes `R` and `RC`, the selected LVS layer names grouped by GDS layer and datatype, together with the
+resolved technology, determine the conductor sheets and the cuts that join them. Sheet resistance is in
+Ω per square. Each contact or via specifies its lower and upper conductor and the resistance of one cut
+times its area in Ω·µm². An ideal implant endpoint has exactly zero resistance.
+
+Resolving these properties needs no KLayout bindings. The KLayout adapter assigns layer IDs and adds
+the solver settings to `RExtractorTech`. These settings select square counting or tessellation for wires
+and for substrate, wells and implants, control triangulation and via merging, and specify whether to
+simplify the network. Building the geometry and extracting the network still require KLayout.
+
 ### Device capacitance comparisons
 
 `kpex extract --check-device-caps` compares the coupling within metal capacitor recognition

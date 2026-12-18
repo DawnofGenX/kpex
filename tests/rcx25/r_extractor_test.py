@@ -48,6 +48,7 @@ import kpex_protobuf.kpex.layout.location_pb2 as location_pb2
 import kpex_protobuf.kpex.r.r_network_pb2 as r_network_pb2
 import kpex_protobuf.kpex.result.pex_result_pb2 as pex_result_pb2
 import kpex_protobuf.kpex.tech.tech_pb2 as tech_pb2
+from tests.common.cli_runner import run_python_script
 from tests.common.klayout_resistor_networks import Node, Resistor, ResistorNetwork
 from tests.common.lvsdb_fixtures import lvsdb_fixture_path
 from tests.common.pdk_test_config import PDKName, PDKTestConfig
@@ -141,6 +142,71 @@ class RExtractorPinsOfTopCircuitTest(unittest.TestCase):
     def test_net_without_labels_has_no_pins(self):
         self.assertEqual({}, self.pins_kept('$2', {}))
 
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("R", "Tech")
+def test_resistance_materials_and_request_without_klayout():
+    check = run_python_script("""
+import sys
+sys.modules['klayout'] = None
+from kpex.pdk_config import PDK
+from kpex.rcx25.r._materials import Conductor, Via, resistance_materials
+from kpex.tech_info import TechInfo
+
+tech = TechInfo.from_json(PDK.IHP_SG13G2.config.tech_pb_json_path, None)
+# A cut can be the first reference to both conductors. Keep that order for layer ID assignment.
+materials = resistance_materials(tech, [
+    ((6, 4401), 'cont_nsd_con'), ((7, 0), 'nsd_fet'), ((8, 0), 'metal1_n_mom'),
+    ((19, 0), 'via1_drw'), ((10, 0), 'metal2_n_mom'),
+])
+assert not materials.unmodeled_layers and not materials.wells_without_resistance
+assert materials.layers == [
+    Via((6, 4401), 'Cont', 'cont_nsd_con', (7, 0), (8, 0), 17.0 * 0.16 ** 2),
+    Conductor((7, 0), 'nSD', 'nsd_fet', 0.0, False),
+    Conductor((8, 0), 'Metal1', 'metal1_n_mom', 0.11, True),
+    Via((19, 0), 'Via1', 'via1_drw', (8, 0), (10, 0), 9.0 * 0.19 ** 2),
+    Conductor((10, 0), 'Metal2', 'metal2_n_mom', 0.088, True),
+]
+
+from kpex.klayout._resistance_tech import KLayoutResistanceOptions
+from kpex_protobuf.kpex.klayout.r_extractor_tech_pb2 import RExtractorTech
+
+ids = {}
+request = RExtractorTech()
+options = KLayoutResistanceOptions(RExtractorTech.ALGORITHM_TESSELATION, RExtractorTech.ALGORITHM_SQUARE_COUNTING,
+                                   0.5, 0.0, 0.0, True)
+options.populate(request, materials, lambda layer, datatype: ids.setdefault((layer, datatype), len(ids)))
+assert [(c.layer.id, c.resistance) for c in request.conductors] == [(1, 0.0), (2, 0.11), (4, 0.088)]
+assert [(v.layer.id, v.bottom_conductor.id, v.top_conductor.id, v.resistance) for v in request.vias] == [
+    (0, 1, 2, 17.0 * 0.16 ** 2), (3, 2, 4, 9.0 * 0.19 ** 2)]
+""")
+    assert check.returncode == 0, check.stderr
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("R", "Tech")
+def test_numerical_options_leave_materials_and_connections_unchanged():
+    original = r_extractor(ihp_sg13g2_tech())
+    before = original.prepare_r_extractor_tech_pb(RExtractorTech())
+    # Reverse the two algorithms and change every other solver option on the same extracted layout.
+    square = RExtractorTech.ALGORITHM_SQUARE_COUNTING
+    tessellation = RExtractorTech.ALGORITHM_TESSELATION
+    changed = RExtractor(original.pex_context, substrate_algorithm=square, wire_algorithm=tessellation,
+                         delaunay_b=0.3125, delaunay_amax=0.25, via_merge_distance=0.1, skip_simplify=True)
+    after = changed.prepare_r_extractor_tech_pb(RExtractorTech())
+
+    assert not before.skip_simplify and after.skip_simplify
+    assert {v.merge_distance for v in before.vias} == {0.0}
+    assert {v.merge_distance for v in after.vias} == {0.1}
+    assert {(c.triangulation_min_b, c.triangulation_max_area) for c in after.conductors} == {(0.3125, 0.25)}
+    for request, implant, metal in [(before, tessellation, square), (after, square, tessellation)]:
+        algorithms = {c.layer.lvs_layer_name: c.algorithm for c in request.conductors}
+        assert algorithms['nsd_fet'] == implant
+        assert algorithms['metal1_n_mom'] == metal
+    assert [(c.layer, c.resistance) for c in before.conductors] == [(c.layer, c.resistance) for c in after.conductors]
+    assert [(v.layer, v.bottom_conductor, v.top_conductor, v.resistance) for v in before.vias] == [
+        (v.layer, v.bottom_conductor, v.top_conductor, v.resistance) for v in after.vias]
 
 
 @allure.parent_suite("Unit Tests")
