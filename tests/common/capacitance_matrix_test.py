@@ -32,7 +32,8 @@ import tempfile
 from typing import *
 import unittest
 
-from kpex.common.capacitance_matrix import CapacitanceMatrix, symmetrized_capacitance_matrix
+from kpex.common.capacitance_matrix import CapacitanceMatrix, _netlist_capacitances, symmetrized_capacitance_matrix
+from tests.common.cli_runner import run_python_script
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import (
     ElectrostaticBoundaryConditions as Boundary, MaxwellCapacitanceMatrix as Matrix,
 )
@@ -188,3 +189,48 @@ class SymmetrizedTest(unittest.TestCase):
         for name, matrix in cases.items():
             with self.subTest(name), self.assertRaises(ValueError):
                 symmetrized_capacitance_matrix(matrix)
+
+    def test_netlist_branches_follow_conductor_identity_and_reference(self):
+        # Each unit is exactly representable. Independent branches AB=2, AG=3, BG=1
+        # and remainders A=4, B=5, G=6 determine the diagonal and the expected totals.
+        unit = 2.0 ** -50
+        rows = [[9, -2, -3], [-2, 8, -1], [-3, -1, 10]]
+        for order, names in [([0, 1, 2], ['A', 'B', 'G']), ([2, 0, 1], ['ref', 'a', 'b'])]:
+            native = maxwell_matrix(names, [[rows[i][j] * unit for j in order] for i in order])
+            original = native.SerializeToString()
+            matrix = symmetrized_capacitance_matrix(native)
+            for reference, expected in [(2, {(0, 1): 2, (0, 2): 7, (1, 2): 6}),
+                                        (0, {(0, 1): 7, (0, 2): 9, (1, 2): 1})]:
+                totals = {}
+                for i, _, other, value in _netlist_capacitances(matrix, order.index(reference)):
+                    pair = tuple(sorted((order[i], order[other])))
+                    totals[pair] = totals.get(pair, 0.0) + value
+                self.assertEqual({pair: n * unit for pair, n in expected.items()}, totals)
+            self.assertEqual(original, native.SerializeToString())
+
+    def test_netlist_cells_preserve_signed_remainders_and_order(self):
+        # Keep distinct cell indices when a mutual and a remainder share endpoints.
+        matrix = CapacitanceMatrix(['A', 'G', 'B'], [[2, -3, 0], [-3, 6, 1], [0, 1, 1]])
+        self.assertEqual([(0, 1, 1, 3), (0, 0, 1, -1), (1, 2, 2, -1), (2, 2, 1, 2)],
+                         list(_netlist_capacitances(matrix, 1)))
+        for empty in (CapacitanceMatrix([], []), CapacitanceMatrix(['G'], [[4]]),
+                      CapacitanceMatrix(['G', 'A'], [[1, -0.0], [-0.0, 0.0]])):
+            self.assertEqual([], list(_netlist_capacitances(empty, 0)))
+
+    def test_reference_remainder_keeps_subtraction_order(self):
+        # The smaller mutual term would vanish if added to the larger one first.
+        large, small = 2.0 ** -50, 2.0 ** -104
+        matrix = CapacitanceMatrix(['A', 'B', 'G'], [[large + 4 * small, -large, -small],
+                                                     [-large, large, 0.0], [-small, 0.0, small]])
+        self.assertEqual([(0, 1, 1, large), (0, 2, 2, small), (0, 0, 2, 3 * small)],
+                         list(_netlist_capacitances(matrix, 2)))
+
+    def test_netlist_capacitances_without_klayout(self):
+        check = run_python_script("""
+import sys
+sys.modules['klayout'] = None
+from kpex.common.capacitance_matrix import CapacitanceMatrix, _netlist_capacitances
+matrix = CapacitanceMatrix(['A', 'G'], [[5, -2], [-2, 3]])
+assert list(_netlist_capacitances(matrix, 1)) == [(0, 1, 1, 2), (0, 0, 1, 3)]
+""")
+        self.assertEqual(0, check.returncode, check.stderr)

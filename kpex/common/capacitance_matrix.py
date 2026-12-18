@@ -106,6 +106,32 @@ def symmetrized_capacitance_matrix(matrix: MaxwellCapacitanceMatrix) -> Capacita
     return CapacitanceMatrix(conductor_names=list(matrix.conductor_ids), rows=rows)
 
 
+def _netlist_capacitances(matrix: CapacitanceMatrix, reference_index: int) -> Iterator[Tuple[int, int, int, float]]:
+    """Yield the matrix cell (i, j), second terminal index and nonzero capacitance in farads.
+
+    The first terminal is conductor i. Keep the cell for device names and diagnostics,
+    including the diagonal contribution to the reference. Pass signed values through
+    so the netlist writer can report negative terms without altering the solver data.
+    """
+    # https://www.fastfieldsolvers.com/Papers/The_Maxwell_Capacitance_Matrix_WP110301_R03.pdf
+    axes = range(matrix.dimension)
+    for i in axes:
+        row = matrix[i]
+        # The diagonal includes all mutual terms. Preserve the subtraction order
+        # even when the small remainder to infinity nearly cancels.
+        remainder = row[i]
+        for j in axes:
+            coefficient = row[j]
+            if i == j or coefficient == 0.0:
+                continue
+            mutual = -coefficient
+            remainder -= mutual
+            if j > i:
+                yield i, j, j, mutual
+        if i != reference_index and remainder != 0.0:
+            yield i, i, reference_index, remainder
+
+
 def aggregate_capacitance_matrix(matrix: CapacitanceMatrix,
                                  nets_of_parts: List[str],
                                  omit_reference: Callable[[int], bool],
