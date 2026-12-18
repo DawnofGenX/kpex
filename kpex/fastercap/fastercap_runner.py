@@ -222,19 +222,19 @@ def _run_fastercap_command(args: Sequence[str], log_path: str, *, report_path: O
     info(f'FasterCap succeeded after {result.duration_seconds:.4g}s')
 
 
-def _matrix_text(path: Path, sha256: Optional[str]) -> str:
+def _solver_text(path: Path, sha256: Optional[str], *, errors: str = 'strict') -> str:
     """Check the very bytes being decoded, before any text-mode newline conversion."""
     data = path.read_bytes()
     if sha256 is not None and hashlib.sha256(data).hexdigest() != sha256:
         from ..common.artifacts import ArtifactError
         raise ArtifactError(f"Artifact '{path}' has changed (SHA256 mismatch)")
-    return data.decode('utf-8')
+    return data.decode('utf-8', errors=errors)
 
 
 def fastercap_parse_capacitance_matrix(log_path: str, *, _sha256: Optional[str] = None) -> CapacitanceMatrix:
     """Read the final complete square matrix; preserve native labels and signs."""
     try:
-        lines = _matrix_text(Path(log_path), _sha256).splitlines()
+        lines = _solver_text(Path(log_path), _sha256).splitlines()
         starts = [i for i, line in enumerate(lines) if line.strip() == 'Capacitance matrix is:']
         if not starts:
             raise ValueError('no capacitance matrix')

@@ -39,7 +39,7 @@ from packaging.version import Version
 
 from ..common.capacitance_matrix import CapacitanceMatrix
 from .fastercap_error import FasterCapError
-from .fastercap_runner import _matrix_text
+from .fastercap_runner import _solver_text
 
 
 def _object(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
@@ -87,7 +87,7 @@ def read_numerical_report(path: Path, *, expected_input: Optional[str] = None,
     capacitance results. Complex and 2D matrices need different result contracts.
     """
     try:
-        data = json.loads(_matrix_text(path, _sha256), object_pairs_hook=_object,
+        data = json.loads(_solver_text(path, _sha256), object_pairs_hook=_object,
                           parse_constant=_invalid_constant)
         if _integer(data['schema_version'], 'schema_version') != 1:
             raise ValueError('unsupported numerical report schema version')

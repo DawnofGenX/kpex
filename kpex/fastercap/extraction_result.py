@@ -31,10 +31,10 @@ import os
 from pathlib import Path
 import shutil
 import stat
-from typing import Mapping, Optional, Tuple, TYPE_CHECKING
+from typing import Collection, Mapping, Optional, Tuple, TYPE_CHECKING
 
 from .fastercap_error import FasterCapError
-from .result_collection import CAPACITANCE_DERIVATION, _FasterCapSources, collect_native_fastercap_matrix
+from .result_collection import CAPACITANCE_DERIVATION, _FasterCapSources
 from ..common.artifacts import ArtifactError, artifact_path, artifact_reference, sha256_file, verify_artifacts
 from ..common.pex_result import PEX_RESULT_SCHEMA_VERSION
 from ..common.solver_identity import host_solver_identity
@@ -46,7 +46,7 @@ if TYPE_CHECKING:
     from ..common.solver_runner import SolverInputs, SolverRunResult
     from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
     from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import MaxwellCapacitanceMatrix
-    from kpex_protobuf.kpex.result.pex_result_pb2 import PEXResult
+    from kpex_protobuf.kpex.result.pex_result_pb2 import FieldSolverCapacitanceResult, PEXResult
     from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverIdentity
     from .pex25d_exporter import FasterCapDeck
 
@@ -208,15 +208,12 @@ class _CompletedLayout:
             log = self.run.log.reference(case.log, root)
         except OSError as exc:
             raise ArtifactError(f"Cannot verify captured solver log '{case.log}': {exc}") from exc
-        sources = _FasterCapSources(log, output)
-        with sources.verified(root, self.run.arguments) as (console, report, expected_input):
-            native = collect_native_fastercap_matrix(console, case.conductor_ids, numerical_report=report,
-                                                      expected_input=expected_input,
-                                                      expected_version=inputs.solver.version or None,
-                                                      _source_sha256=sources.matrix_sha256)
-        return fastercap_extraction_result(
-            cell_name=case.cell_name, scene=case.scene, inputs=inputs, sources=sources, run=self.run,
-            controlled_environment=case.controlled_environment, native_matrix=native)
+        result = _layout_evidence(
+            cell_name=case.cell_name, scene=case.scene, inputs=inputs, sources=_FasterCapSources(log, output),
+            run=self.run, controlled_environment=case.controlled_environment)
+        field = result.top_cell_extraction_result.c_result.field_solver_result
+        field.native_matrix.CopyFrom(_collect_layout_matrix(root, field, case.conductor_ids))
+        return result
 
 
 def fastercap_extraction_result(*,
@@ -234,13 +231,21 @@ def fastercap_extraction_result(*,
     :param run: of a successful run
     :param native_matrix: as collected from the report, or else the log
     """
+    verify_artifacts(inputs.root, [scene, *inputs.artifacts])
+    result = _layout_evidence(cell_name=cell_name, scene=scene, inputs=inputs, sources=sources,
+                              run=run, controlled_environment=controlled_environment)
+    result.top_cell_extraction_result.c_result.field_solver_result.native_matrix.CopyFrom(native_matrix)
+    return result
+
+
+def _layout_evidence(*, cell_name: str, scene: ArtifactReference, inputs: SolverInputs, sources: _FasterCapSources,
+                     run: SolverRunResult, controlled_environment: Mapping[str, str]) -> PEXResult:
     from kpex_protobuf.kpex.result.pex_result_pb2 import PEXResult
     from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverArtifactRole, SolverExecution
 
     result = PEXResult(schema_version=PEX_RESULT_SCHEMA_VERSION, kpex_version=__version__)
     result.top_cell_extraction_result.cell_name = cell_name
     capacitance = result.top_cell_extraction_result.c_result.field_solver_result
-    verify_artifacts(inputs.root, [scene, *inputs.artifacts])
     capacitance.solver.CopyFrom(inputs.solver)
     execution = capacitance.execution
     execution.status = SolverExecution.SUCCEEDED
@@ -256,5 +261,25 @@ def fastercap_extraction_result(*,
     if sources.report is not None:
         capacitance.outputs.add(artifact=sources.report, role=SolverArtifactRole.NUMERICAL_REPORT)
     capacitance.derivation = CAPACITANCE_DERIVATION
-    capacitance.native_matrix.CopyFrom(native_matrix)
     return result
+
+
+def _collect_layout_matrix(root: Path, field: FieldSolverCapacitanceResult,
+                           conductor_ids: Collection[str]) -> MaxwellCapacitanceMatrix:
+    """Collect live or relocated FasterCap evidence with independent conductor IDs from the deck."""
+    from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverArtifactRole
+
+    if field.solver.name != FASTERCAP_BACKEND_NAME or field.derivation != CAPACITANCE_DERIVATION:
+        raise FasterCapError('Expected a FasterCap surface-charge result')
+    if not field.inputs or not field.HasField('scene'):
+        raise FasterCapError('Missing FasterCap input or physical scene')
+    if len(field.outputs) > 1 or any(output.role != SolverArtifactRole.NUMERICAL_REPORT for output in field.outputs):
+        raise FasterCapError('Expected at most one FasterCap numerical report')
+    sources = _FasterCapSources(field.log, field.outputs[0].artifact if field.outputs else None)
+    if tuple(field.source_artifacts) != sources.artifacts:
+        raise FasterCapError('The native matrix sources differ from the recorded FasterCap outputs')
+    native = sources.collect(root, field.execution, field.solver.version, field.inputs[0].path, conductor_ids)
+    verify_artifacts(root, [field.scene, *field.inputs])
+    if field.HasField('native_matrix') and field.native_matrix.SerializeToString() != native.SerializeToString():
+        raise FasterCapError('Saved native matrix differs from the FasterCap output')
+    return native

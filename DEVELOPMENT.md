@@ -606,6 +606,15 @@ a `kpex.result.PEXResult` with `schema_version` 1, listed as `pex_result`. It ha
   each with its path relative to the result's directory and the SHA256 of its bytes
 - the log and report that the matrix is collected from
 
+The internal `FasterCap` collector can reparse the saved report or console log
+without launching a solver. The caller supplies the deck's conductor IDs
+independently of the matrix. Collection checks the recorded command and solver
+version, verifies the artifact hashes and compares the native labels, order
+and values with the saved matrix. After relocation, it opens only the referenced
+files under the result directory. Absolute input and report arguments must agree
+on the original run directory. For a relative input, only the shared path suffix
+can be checked because the original working directory is absent.
+
 The result is binary protobuf, compact and fast to read. `--pex-result-format json` saves it
 as protobuf JSON instead, `<cell>_FasterCap_Result.pb.json`, which suits small results kept
 under version control. A rerun removes the result of an earlier run in either encoding.

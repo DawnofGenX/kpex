@@ -106,6 +106,12 @@ def test_conductor_outside_the_solver_input_is_rejected():
         native_fastercap_matrix(CapacitanceMatrix(['g1_A', 'g2_Z'], [[2e-15, -1e-15], [-1e-15, 2e-15]]), {'A'})
 
 
+def test_native_collection_rejects_repeated_input_conductor(tmp_path: Path):
+    # A two-axis matrix cannot represent a requested third axis, even one with the same name.
+    with pytest.raises(FasterCapError, match='repeats a conductor'):
+        collect_native_fastercap_matrix(write_log(tmp_path, LOG), ['B', 'A', 'B'])
+
+
 def test_report_and_console_give_the_same_native_matrix(tmp_path: Path):
     log = write_log(tmp_path)
     report = write_report(tmp_path, ['g1_A', 'g2_B'], [[9e-9, -2e-9], [-3e-9, 8e-9]])
@@ -140,3 +146,9 @@ def test_calibration_collects_its_measured_signals_of_exactly_the_prepared_condu
     native, measured = collect_fastercap_matrix(log, ['A'], 'G')
     assert list(native.conductor_ids) == ['A', 'G']
     assert [list(row.values) for row in measured.rows] == [[9e-15]]
+
+
+@pytest.mark.parametrize('signals,ground', [([], 'B'), (['A'], ''), (['A'], 'A'), (['A', 'A'], 'B')])
+def test_measurement_requires_distinct_signals_and_ground(tmp_path: Path, signals: List[str], ground: str):
+    with pytest.raises(FasterCapError, match='distinct nonempty identities'):
+        collect_fastercap_matrix(write_log(tmp_path), signals, ground)

@@ -575,6 +575,94 @@ def test_report_failure_never_uses_successful_console_matrix(
             tmp_path / 'runs/cases/plates/numerical-report.json').read_bytes()
 
 
+@pytest.mark.parametrize('report_version', ['6.4.0'])
+@pytest.mark.parametrize('change', ['undeclared', 'wrong-report', 'other-root', 'wrong-role', 'missing-command'])
+def test_offline_collection_requires_requested_report(preparation: Path, report_solver: Callable,
+                                                      report_version: str, tmp_path: Path, change: str):
+    from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCheckpoint, CalibrationRunManifest
+    from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverArtifactRole
+
+    # Interrupted runs are collectable without a batch completion digest. The first
+    # checkpoint still identifies a report-capable run with a rounded console matrix.
+    root = tmp_path / 'runs'
+    result = solve_calibration(preparation, root)
+    (root / 'completed.pb.json').unlink()
+    manifest = read_message(result.manifest_path, CalibrationRunManifest())
+    case = manifest.cases[0]
+    path = root / case.checkpoint_path
+    checkpoint = read_message(path, CalibrationRunCheckpoint())
+    arguments = checkpoint.execution.arguments
+    assert arguments[-2].startswith('--report=')
+    if change == 'undeclared':
+        case.ClearField('outputs')
+        checkpoint.ClearField('outputs')
+    elif change == 'wrong-role':
+        case.outputs[0].role = checkpoint.outputs[0].role = SolverArtifactRole.MESH
+    elif change == 'wrong-report':
+        arguments[-2] = '--report=' + str(root / manifest.cases[1].outputs[0].path)
+    elif change == 'other-root':
+        arguments[-2] = '--report=' + str(tmp_path / 'other' / case.outputs[0].path)
+    else:
+        del arguments[-2]
+    write_message(result.manifest_path, manifest, replace=True)
+    write_message(path, checkpoint, replace=True)
+    again = collect_calibration(result.manifest_path, tmp_path / 'again')
+    first, second = read_message(again.manifest_path, CalibrationCollection()).cases
+    assert first.status == CalibrationCaseResult.INVALID_RESULT and not first.evaluations
+    assert 'report' in ' '.join(first.diagnostics).lower()
+    assert second.status == CalibrationCaseResult.COLLECTED
+    assert second.evaluations[0].measured_matrix.rows[0].values[0] == 7.000000000123456e-9 / 1e6
+
+
+@pytest.mark.parametrize('report_version', ['6.4.0'])
+def test_collection_checks_statistics_against_captured_log(preparation: Path, report_solver: Callable,
+                                                          report_version: str, tmp_path: Path):
+    from tests.common.saved_fastercap_result import transient_solver_read
+
+    result = solve_calibration(preparation, tmp_path / 'runs')
+    output = tmp_path / 'again'
+    relative = 'cases/plates/solver.log'
+    original = (result.manifest_path.parent / relative).read_bytes()
+    changed = original.replace(b'refinement: 123', b'refinement: 987')
+    assert original != changed
+    path = output / 'runs' / relative
+    with transient_solver_read(path, original, changed) as reads:
+        again = collect_calibration(result.manifest_path, output)
+    assert reads and path.read_bytes() == original
+    first, second = read_message(again.manifest_path, CalibrationCollection()).cases
+    assert first.status == CalibrationCaseResult.INVALID_RESULT and not first.evaluations
+    assert not first.HasField('solver_statistics') and 'SHA256' in ' '.join(first.diagnostics)
+    assert second.status == CalibrationCaseResult.COLLECTED
+    assert statistics_message(second.solver_statistics).refined_panels == 123
+
+
+@pytest.mark.parametrize('report_version', ['6.4.0'])
+def test_qualification_checks_actual_report_bytes(preparation: Path, report_solver: Callable,
+                                                 report_version: str, tmp_path: Path):
+    from kpex.calibration.qualification_evidence import read_collection, read_measurement
+    from tests.common.saved_fastercap_result import transient_solver_read
+
+    result = solve_calibration(preparation, tmp_path / 'runs')
+    # A changed result can agree with a temporary report, but not with the
+    # report identified by the checkpoint and collection.
+    path = result.collection_path
+    collection = read_message(path, CalibrationCollection())
+    case = collection.cases[0]
+    evaluation = case.evaluations[0]
+    evaluation.native_matrix.rows[0].values[0] = 9e-9 / 1e6
+    evaluation.measured_matrix.rows[1].values[1] = 9e-9 / 1e6
+    write_message(path, collection, replace=True)
+    run = read_collection(path, sha256_file(path))
+    report = path.parent / 'runs' / run.manifest.cases[0].outputs[0].path
+    original = report.read_bytes()
+    changed = original.replace(b'5.000000000123456e-09', b'9e-09')
+    assert original != changed
+    with transient_solver_read(report, original, changed) as reads, \
+            pytest.raises((ArtifactError, CalibrationError), match='SHA256 mismatch'):
+        read_measurement(run, case.case_id)
+    assert reads and report.read_bytes() == original
+
+
 def test_changed_numerical_report_is_rejected(preparation: Path, report_solver: Callable, tmp_path: Path):
     result = solve_calibration(preparation, tmp_path / 'runs')
     (tmp_path / 'runs/cases/plates/numerical-report.json').write_text('{}', encoding='utf-8')

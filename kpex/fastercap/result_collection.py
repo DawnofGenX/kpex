@@ -24,14 +24,16 @@
 
 """Collect FasterCap electrical data without KLayout or solver execution."""
 
-from contextlib import contextmanager
 from dataclasses import dataclass
-from pathlib import Path
+import ntpath
+from pathlib import Path, PureWindowsPath
 import re
-from typing import Collection, Final, Iterator, List, Optional, Pattern, Sequence, Tuple, TYPE_CHECKING
+from typing import Collection, Final, List, Optional, Pattern, Tuple, TYPE_CHECKING
+
+from packaging.version import InvalidVersion, Version
 
 from .fastercap_error import FasterCapError
-from .fastercap_runner import fastercap_parse_capacitance_matrix
+from .fastercap_runner import _supports_numerical_report, fastercap_parse_capacitance_matrix
 from ..common.artifacts import verify_artifacts
 from ..common.capacitance_matrix import CapacitanceMatrix
 from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import (
@@ -41,6 +43,7 @@ from kpex_protobuf.kpex.result.capacitance_matrix_pb2 import (
 
 if TYPE_CHECKING:
     from kpex_protobuf.kpex.result.artifact_pb2 import ArtifactReference
+    from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverExecution
 
 # FasterCap labels each conductor of its input g<group>_<name>, the name as the input file gives it
 NATIVE_LABEL: Final[Pattern[str]] = re.compile(r'g[0-9]+_(.+)')
@@ -67,16 +70,57 @@ class _FasterCapSources:
     def matrix_sha256(self) -> str:
         return (self.report if self.report is not None else self.log).sha256
 
-    @contextmanager
-    def verified(self, root: Path, arguments: Sequence[str]) -> Iterator[Tuple[Path, Optional[Path], Optional[str]]]:
-        # A relocated report still names the original, possibly quoted, input.
-        if self.report is not None and not arguments:
-            raise FasterCapError('Requested numerical report or recorded solver arguments are missing')
+    def collect(self, root: Path, execution: 'SolverExecution', version: str,
+                primary_input: str, conductor_ids: Collection[str]) -> Matrix:
+        """Collect from one successful execution, without looking up its executable or original directory."""
+        from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverExecution
+
+        arguments = execution.arguments
+        if (execution.status != SolverExecution.SUCCEEDED or not execution.HasField('return_code')
+                or execution.return_code != 0 or len(arguments) < 2):
+            raise FasterCapError('Expected a successful FasterCap execution with recorded arguments')
+        try:
+            supports_report = _supports_numerical_report(Version(version) if version else None)
+        except InvalidVersion as exc:
+            raise FasterCapError(f"Invalid recorded FasterCap version '{version}'") from exc
+        # Only the recorded input may be relative. FasterCap needs literal
+        # quotes around that argument if the path contains whitespace.
+        expected_input = arguments[-1]
+        if expected_input.startswith('"') and expected_input.endswith('"'):
+            expected_input = expected_input[1:-1]
+        input_root = _recorded_root(expected_input, primary_input)
+        requested = [arg.removeprefix('--report=') for arg in arguments[1:-1] if arg.startswith('--report=')]
+        if supports_report != (self.report is not None) or len(requested) != int(supports_report):
+            raise FasterCapError('Numerical report does not match the recorded FasterCap command and version')
+        if self.report is not None:
+            report_root = _recorded_root(requested[0], self.report.path)
+            if report_root is None or (input_root is not None and input_root != report_root):
+                raise FasterCapError('Numerical report and solver input disagree on the original run directory')
+
         paths = verify_artifacts(root, self.artifacts)
-        expected_input = arguments[-1].removeprefix('"').removesuffix('"') if self.report is not None else None
-        yield paths[0], paths[1] if self.report is not None else None, expected_input
-        # Do not publish a matrix if the files changed while the parser read them.
+        native = collect_native_fastercap_matrix(
+            paths[0], conductor_ids, numerical_report=paths[1] if self.report is not None else None,
+            expected_input=expected_input, expected_version=version, _source_sha256=self.matrix_sha256)
         verify_artifacts(root, self.artifacts)
+        return native
+
+
+def _recorded_root(argument: str, relative: str) -> Optional[Tuple[str, ...]]:
+    """Compare original command paths lexically. Never open them on the collecting machine."""
+    # Split either platform's separators. Tuple comparison preserves case.
+    path = PureWindowsPath(ntpath.normpath(argument))
+    expected = PureWindowsPath(relative).parts
+    if path.root:
+        if expected and path.parts[-len(expected):] == expected:
+            return path.parts[:-len(expected)]
+    else:
+        # The command's cwd is not recorded. It can be inside or above the
+        # artifact root, so only the common suffix can be checked.
+        parts = tuple(part for part in path.parts if part != '..')
+        count = min(len(parts), len(expected))
+        if count and parts[-count:] == expected[-count:]:
+            return None
+    raise FasterCapError(f"Recorded FasterCap input or report '{argument}' does not name '{relative}'")
 
 
 def native_fastercap_matrix(parsed: CapacitanceMatrix, conductor_ids: Collection[str]) -> Matrix:
@@ -94,10 +138,13 @@ def native_fastercap_matrix(parsed: CapacitanceMatrix, conductor_ids: Collection
         names.append(match.group(1))
     if len(set(names)) != len(names):
         raise FasterCapError('Native matrix repeats a conductor')
-    unknown = sorted(set(names) - set(conductor_ids))
+    expected = set(conductor_ids)
+    if len(expected) != len(conductor_ids):
+        raise FasterCapError('Solver input repeats a conductor')
+    unknown = sorted(set(names) - expected)
     if unknown:
         raise FasterCapError(f'Native matrix has conductors that the solver input has not: {unknown}')
-    missing = sorted(set(conductor_ids) - set(names))
+    missing = sorted(expected - set(names))
     if missing:
         raise FasterCapError(f'Native matrix lacks conductors of the solver input: {missing}')
     native = Matrix(unit=Matrix.FARAD, conductor_ids=names, native_labels=parsed.conductor_names,
@@ -141,11 +188,20 @@ def collect_fastercap_matrix(log: Path, signals: List[str], ground: str, *,
     :return: the native matrix of the signals and the finite ground, exactly those,
              and the principal submatrix of the signals with the ground held at zero
     """
-    if not signals or len(set(signals)) != len(signals) or ground in signals or not ground:
-        raise FasterCapError('Measured conductors and ground must be distinct nonempty identities')
-    native = collect_native_fastercap_matrix(log, {*signals, ground}, numerical_report=numerical_report,
+    conductors = _measured_conductors(signals, ground)
+    native = collect_native_fastercap_matrix(log, conductors, numerical_report=numerical_report,
                                              expected_input=expected_input, expected_version=expected_version,
                                              _source_sha256=_source_sha256)
+    return native, _grounded_matrix(native, signals, ground)
+
+
+def _measured_conductors(signals: List[str], ground: str) -> List[str]:
+    if not signals or not all(signals) or len(set(signals)) != len(signals) or ground in signals or not ground:
+        raise FasterCapError('Measured conductors and ground must be distinct nonempty identities')
+    return [*signals, ground]
+
+
+def _grounded_matrix(native: Matrix, signals: List[str], ground: str) -> Matrix:
     names = list(native.conductor_ids)
     measured = Matrix(unit=Matrix.FARAD, conductor_ids=signals,
                       conductor_selection=Matrix.GROUNDED_PRINCIPAL_SUBMATRIX,
@@ -154,4 +210,4 @@ def collect_fastercap_matrix(log: Path, signals: List[str], ground: str, *,
     positions = [names.index(name) for name in signals]
     for i in positions:
         measured.rows.add(values=[native.rows[i].values[j] for j in positions])
-    return native, measured
+    return measured
