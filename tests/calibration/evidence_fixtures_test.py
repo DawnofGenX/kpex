@@ -72,8 +72,8 @@ def test_synthetic_inputs_preserve_qualification_and_artifact_integrity(
         return rows
 
     results = []
-    original_export = FasterCapSceneExporter.export
-    with mock.patch.object(FasterCapSceneExporter, 'export', autospec=True, side_effect=original_export) as exports:
+    original_export = FasterCapSceneExporter.export_deck
+    with mock.patch.object(FasterCapSceneExporter, 'export_deck', autospec=True, side_effect=original_export) as exports:
         for export_geometry in (True, False):
             root = tmp_path / ('exported' if export_geometry else 'synthetic')
             root.mkdir()

@@ -24,6 +24,7 @@
 
 """Run lifecycle, reproducible evidence and schema boundaries."""
 
+from dataclasses import replace
 import errno
 import json
 import math
@@ -58,6 +59,10 @@ pytestmark = allure.parent_suite('Unit Tests')
 
 @pytest.fixture
 def preparation(tmp_path: Path, pattern_data: Dict[str, Any], tech_info: TechInfo) -> Path:
+    return _prepare_patterns(tmp_path, pattern_data, tech_info)
+
+
+def _prepare_patterns(tmp_path: Path, pattern_data: Dict[str, Any], tech_info: TechInfo) -> Path:
     source = tmp_path / 'patterns.json'
     source.write_text(json.dumps(pattern_data), encoding='utf-8')
     return prepare_calibration(tech_info, read_patterns(source), tmp_path / 'patterns').manifest_path
@@ -342,12 +347,95 @@ def test_parallel_results_keep_specification_order_and_thread_limits(preparation
     assert [case.case_id for case in collection.cases] == ['plates', 'wires']
 
 
+@pytest.mark.parametrize('reference,valid', [
+    ('substrate', True), ('A return', False), ('substrate return', False), ('substrate\treturn', False),
+])
+def test_calibration_reference_must_be_one_native_token(tmp_path: Path, tech_info: TechInfo,
+                                                         pattern_data: Dict[str, Any], fake_solver: Callable,
+                                                         reference: str, valid: bool):
+    from kpex.common import solver_runner
+    from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunManifest
+
+    # PEX25D preserves quoted names. In an unquoted FasterCap N record the
+    # first token can even collide with a signal, as in "A return".
+    tech_info.process_substrate_layer.name = reference
+    pattern_data['patterns'] = pattern_data['patterns'][:1]
+    manifest = _prepare_patterns(tmp_path, pattern_data, tech_info)
+    measurement = read_preparation(manifest).manifest.cases[0].measurement
+    assert measurement.reference.profile == reference
+    root = tmp_path / 'runs'
+    with mock.patch.object(solver_runner, 'run_solver', wraps=solver_runner.run_solver) as launched:
+        run = solve_calibration(manifest, root)
+    case, = read_message(run.manifest_path, CalibrationRunManifest()).cases
+    if valid:
+        assert launched.call_count == 1
+        assert run.successful_cases == 1
+        return
+    assert launched.call_count == 0
+    assert not case.inputs and not (root / 'cases' / case.case_id / 'inputs').exists()
+    record, = read_message(run.collection_path, CalibrationCollection()).cases
+    assert record.status == CalibrationCaseResult.EXECUTION_FAILED and not record.evaluations
+    assert 'whitespace' in record.execution.diagnostic and repr(reference) in record.execution.diagnostic
+
+
+@pytest.mark.parametrize('fault', ['missing-reference', 'missing-signal', 'renamed', 'duplicate'])
+def test_inconsistent_calibration_deck_never_launches(preparation: Path, fake_solver: Callable, tmp_path: Path,
+                                                      fault: str):
+    from kpex.common import solver_runner
+    from kpex.fastercap import pex25d_exporter
+    from kpex_protobuf.kpex.calibration.solving_pb2 import CalibrationRunCheckpoint, CalibrationRunManifest
+    from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverExecution
+
+    damaged, control = read_preparation(preparation).manifest.cases
+    measurement = damaged.measurement
+    target = measurement.reference.profile if fault == 'missing-reference' else measurement.conductor_order[0]
+    build = pex25d_exporter.build_fastercap_model
+    exports = []
+
+    def export_model(*args: Any, **kwargs: Any) -> Any:
+        generator = build(*args, **kwargs)
+        if not exports:
+            # Drop actual panels before the list file and its axis list are
+            # generated. A repeated ID can arise only in the returned list.
+            if fault == 'duplicate':
+                names = generator.conductor_names()
+                generator.conductor_names = mock.Mock(return_value=[*names, target])
+            elif fault == 'renamed':
+                generator.cond_data = {
+                    replace(key, net_name='unexpected') if key.net_name == target else key: panels
+                    for key, panels in generator.cond_data.items()
+                }
+            else:
+                generator.cond_data = {key: panels for key, panels in generator.cond_data.items()
+                                       if key.net_name != target}
+        exports.append(generator.conductor_names())
+        return generator
+
+    root = tmp_path / 'runs'
+    with mock.patch.object(pex25d_exporter, 'build_fastercap_model', export_model), \
+         mock.patch.object(solver_runner, 'run_solver', wraps=solver_runner.run_solver) as launched:
+        run = solve_calibration(preparation, root)
+    assert exports[0].count(target) == (2 if fault == 'duplicate' else 0)
+    assert [Path(call.args[1]).parent.name for call in launched.call_args_list] == [control.id]
+    first = read_message(run.manifest_path, CalibrationRunManifest()).cases[0]
+    checkpoint = read_message(root / first.checkpoint_path, CalibrationRunCheckpoint())
+    assert checkpoint.execution.status == SolverExecution.FAILED
+    assert target in checkpoint.execution.diagnostic and 'conductor' in checkpoint.execution.diagnostic
+    assert not checkpoint.execution.arguments and not checkpoint.HasField('log')
+    assert not first.inputs and not (root / first.log_path).exists()
+    assert not (root / 'cases' / damaged.id / 'inputs').exists()
+    failed, collected = read_message(run.collection_path, CalibrationCollection()).cases
+    assert failed.status == CalibrationCaseResult.EXECUTION_FAILED and not failed.evaluations
+    assert collected.status == CalibrationCaseResult.COLLECTED
+
+
 def test_export_order_does_not_define_primary_input(preparation: Path, fake_solver: Callable, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     from kpex.fastercap.pex25d_exporter import FasterCapSceneExporter
-    export = FasterCapSceneExporter.export
+    export = FasterCapSceneExporter.export_deck
     def reordered(self: Any, *args: Any, **kwargs: Any) -> Any:
-        return list(reversed(export(self, *args, **kwargs)))
-    monkeypatch.setattr(FasterCapSceneExporter, 'export', reordered)
+        deck = export(self, *args, **kwargs)
+        return replace(deck, paths=deck.paths[::-1], conductor_ids=deck.conductor_ids[::-1])
+    monkeypatch.setattr(FasterCapSceneExporter, 'export_deck', reordered)
     result = solve_calibration(preparation, tmp_path / 'runs')
     assert result.successful_cases == 2
 
@@ -411,12 +499,12 @@ def test_mesh_angle_keeps_existing_exporter_bounds(
         monkeypatch: pytest.MonkeyPatch):
     from kpex.fastercap.pex25d_exporter import FasterCapSceneExporter
     from kpex.util.number_range import DELAUNAY_B_MAX
-    export = FasterCapSceneExporter.export
+    export = FasterCapSceneExporter.export_deck
     observed = []
     def record(self: Any, *args: Any, **kwargs: Any) -> Any:
         observed.append(kwargs['options']['delaunay_b'])
         return export(self, *args, **kwargs)
-    monkeypatch.setattr(FasterCapSceneExporter, 'export', record)
+    monkeypatch.setattr(FasterCapSceneExporter, 'export_deck', record)
     result = solve_calibration(preparation, tmp_path / 'runs',
                                options=FasterCapSolveOptions(mesh_min_angle_deg=angle))
     assert result.successful_cases == 2
