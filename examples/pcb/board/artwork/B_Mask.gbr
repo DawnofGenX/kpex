@@ -1,0 +1,9 @@
+%FSLAX46Y46*%
+%MOMM*%
+%TF.FileFunction,Soldermask,Bot*%
+%TF.FilePolarity,Negative*%
+%LPD*%
+%ADD10R,0.56X0.56*%
+D10*
+X600000Y600000D03*
+M02*

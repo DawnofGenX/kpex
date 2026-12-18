@@ -1,0 +1,11 @@
+%FSLAX46Y46*%
+%MOMM*%
+%TF.FileFunction,Copper,L4,Bot*%
+%TF.FilePolarity,Positive*%
+%LPD*%
+%ADD10R,0.66X0.66*%
+D10*
+%TO.N,SIG*%
+X600000Y600000D03*
+%TD*%
+M02*

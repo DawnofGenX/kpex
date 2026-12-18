@@ -46,6 +46,7 @@ import argparse
 import contextlib
 import json
 import os
+from pathlib import Path
 import shlex
 import sys
 from typing import *
@@ -607,12 +608,55 @@ class Pex25DCLI:
             subproc(path)
         info(f"Wrote {len(written)} file(s) with '{args.exporter_name}' to {args.output_dir_path}")
 
+    @staticmethod
+    def _protect_import_inputs(args: argparse.Namespace):
+        """Check both writers before loading plugins or emitting diagnostics."""
+        from ..common.path_validation import check_file_spelling, output_alias_problems
+
+        outputs: List[Tuple[str, Path]] = []
+
+        def add_output(label: str, raw: str):
+            path = Path(raw)
+            try:
+                # Check the original spelling, including missing components
+                # before '..', while neither writer has created directories.
+                check_file_spelling(raw)
+                try:
+                    path.resolve(strict=True)
+                except FileNotFoundError:
+                    pass  # A new file or output directory is permitted.
+            except (OSError, RuntimeError) as exc:
+                raise ArgumentValidationError(f'{label} path {raw}: {exc}') from exc
+            outputs.append((label, path))
+
+        if not args.output_spec.is_stdio:
+            add_output('Imported artifact', args.output_spec.path)
+        if args.diagnostics_path and args.diagnostics_path != STDIO_PATH:
+            add_output('Diagnostics', args.diagnostics_path)
+        if not outputs:
+            return
+
+        sources = [Path(args.source_path), *(Path(p) for p in args.supporting_files.values())]
+        protected = [(f'input {path}', path) for path in sources]
+        # An initially dangling output link can start reaching a directory
+        # member when the other writer creates its parent directory.
+        for source in sources:
+            if source.is_dir():
+                protected.extend((f'input {p}', p) for p in source.rglob('*') if p.is_file())
+        try:
+            problems = output_alias_problems(outputs, protected)
+        except (OSError, RuntimeError) as exc:
+            raise ArgumentValidationError(f'Cannot compare import paths: {exc}') from exc
+        if problems:
+            raise ArgumentValidationError('\n'.join(problems))
+
     def run_import(self, args: argparse.Namespace,
                    report: DiagnosticsReport) -> Optional[Tuple[str, str]]:
         from .codec import save_artifact
         from .importers import import_file
         from .validator import validate
 
+        self._protect_import_inputs(args)
         message = import_file(args.source_path, args.importer_name,
                               supporting_files=args.supporting_files,
                               options=args.plugin_options, report=report)

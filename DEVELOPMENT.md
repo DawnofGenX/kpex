@@ -1086,7 +1086,9 @@ Path("selected.pb.json").write_text(MessageToJson(selection), encoding="utf-8")
 ```
 
 Save the selected dataset with the scene for its value sources, assumptions
-and job conflicts. `board_stack_sha256` identifies that dataset. For a rectangular maskless coupon,
+and job conflicts. `board_stack_sha256` identifies that dataset. The
+`Gerber` importer also records the settings digest and, when present,
+the job digest and conflict policy. For a rectangular maskless coupon,
 `bare_board_file(selection, units, domain, reference)` builds the physical
 profiles before the caller adds conductor shapes and terminals.
 
@@ -1285,6 +1287,8 @@ coordinates come from matching copper flashes and drill hits in the source files
 |---|---|---:|---:|---|
 | [LibrePCB can2usb v1](https://www.ucamco.com/files/downloads/file_en/502/gerber-job-format-x3-librepcb-sample-1_en.zip) | `66268be7613e01ce2dae411dfc2f6f65da01e2956056642c99bb110b74d06c10` | 69 / 2 | 60 / 24 | `CAN_RX` (23.81225, 10.75275), both foils |
 | [KiCad Li-ion charger rev. 04](https://www.ucamco.com/files/downloads/file_en/515/gerber-layer-format-x3-li-ion-charger_en.zip) | `8230075136b9a14b94d3bcdcb00beb25a043671e2f7b0da8f174c27b8d567de1` | 234 / 4 | 218 / 164 | `VDD` (54.102, −69.723), all four foils |
+
+Both complete archives also pass `pex25d import --from gerber` and `pex25d resolve --strict`. To repeat the scene checks, use an open exterior with finite `GND`, a bare board, 25 µm plating and 500 µm air above and below. For CAN2USB select `jlcpcb-2layer-1.6mm` with `d887`. For the charger select `JLC04161H-7628`, `fabrication` and `PREFER_JOB`. The latter retains the job's four 35 µm foils and three 480.1 µm plies. Permittivities come from the selected preset. These assumed materials and plating thicknesses make the archives reproducible geometry fixtures.
 
 ```sh
 poetry run python - can2usb.zip charger.zip <<'PYTHON'

@@ -26,7 +26,7 @@
 Translation of external scene descriptions into an unresolved ``PEX25DFile``.
 
 The CLI exposes this operation as ``pex25d import``. Importers are plugins in the
-``klayout_pex.importers.v1`` entry-point group; ``openrcx-uf`` is built in.
+``klayout_pex.importers.v1`` entry-point group, alongside the built-in Gerber and OpenRCX UF readers.
 Resolving and validating the result stay with the caller.
 """
 
@@ -89,6 +89,7 @@ def importer_registry() -> ImporterRegistry:
     """Discover installed importers alongside the built-in implementations."""
     from ..plugin.importer_registry import ImporterRegistry
     return ImporterRegistry({
+        'gerber': create_gerber_importer,
         'openrcx-uf': create_openrcx_uf_importer,
     })
 
@@ -97,3 +98,9 @@ def create_openrcx_uf_importer() -> PEX25DImporter:
     """OpenRCX Universal Pattern Format (UF) 3D patterns with one ground plane."""
     from ..openrcx.pex25d_importer import OpenRCXUFImporter
     return OpenRCXUFImporter()
+
+
+def create_gerber_importer() -> PEX25DImporter:
+    """Rigid Gerber boards with finite copper, through holes, slots and optional patterned masks."""
+    from ..gerber.pex25d_importer import GerberCouponImporter
+    return GerberCouponImporter()

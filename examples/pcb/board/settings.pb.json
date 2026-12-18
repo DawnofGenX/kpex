@@ -1,0 +1,12 @@
+{
+  "stack_preset": "JLC04161H-7628",
+  "material_scenario": "fabrication",
+  "bare_board": false,
+  "plating_um": 25,
+  "air_above_um": 500,
+  "air_below_um": 500,
+  "electrical_reference": {
+    "exterior": "OPEN",
+    "net": "GND"
+  }
+}

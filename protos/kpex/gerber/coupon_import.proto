@@ -1,0 +1,71 @@
+// --------------------------------------------------------------------------------
+// SPDX-FileCopyrightText: 2024-2026 Martin Jan Köhler and Harald Pretl
+// Johannes Kepler University, Institute for Integrated Circuits.
+//
+// This file is part of KPEX
+// (see https://github.com/iic-jku/kpex).
+//
+// This program is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+//
+// This program is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of
+// MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+// GNU General Public License for more details.
+//
+// You should have received a copy of the GNU General Public License
+// along with this program. If not, see <http://www.gnu.org/licenses/>.
+// SPDX-License-Identifier: GPL-3.0-or-later
+// --------------------------------------------------------------------------------
+syntax = "proto3";
+
+package kpex.gerber;
+
+import "kpex/pex25d/pex25d_ground.proto";
+
+// Protobuf JSON passed to pex25d import --from gerber --supporting settings=...
+message GerberCouponSettings {
+    // Omit when using --supporting stack=<TechnologyDataset protobuf JSON>.
+    string stack_preset = 1;
+    string material_scenario = 2;
+
+    enum ConflictPolicy {
+        REJECT = 0;
+        PREFER_JOB = 1;
+        PREFER_PRESET = 2;
+    }
+    ConflictPolicy stack_conflicts = 3;
+
+    // True explicitly omits both solder masks. Otherwise both faces need
+    // registered mask artwork and a coating profile in the material scenario.
+    bool bare_board = 4;
+    // With no drill input, declare the artwork free of drilled holes explicitly.
+    bool hole_free = 5;
+    // Vertical clearance beyond the outermost foil or coating on each face.
+    double air_above_um = 6;
+    double air_below_um = 7;
+
+    // An optional grounded wall box uses integer coordinates on the 1 nm
+    // Gerber artwork grid. The physical board outline sets the laminate window.
+    kpex.pex25d.ElectricalReference electrical_reference = 8;
+
+    message NetSeed {
+        uint32 layer = 1; // 1-based fabrication order from the top.
+        optional double x_um = 2;
+        optional double y_um = 3;
+        string net = 4;
+    }
+    repeated NetSeed seeds = 9;
+
+    // Keys are paths relative to the input directory or archive root.
+    // Values use the external Gerber FileFunction and FilePolarity spellings.
+    message ArtworkMapping {
+        string file_function = 1;
+        string file_polarity = 2;
+    }
+    map<string, ArtworkMapping> file_mappings = 10;
+    // Wall thickness outside the finished bore. Required for plated through holes/slots.
+    optional double plating_um = 11;
+}
