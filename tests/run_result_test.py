@@ -30,7 +30,9 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 import json
+import os
 from pathlib import Path
+import stat
 from typing import *
 
 import allure
@@ -39,6 +41,24 @@ import pytest
 from kpex.log import error, warning
 from kpex.pex25d.diagnostics import ExitCode
 from kpex.run_result import RESULT_FILE_NAME, RunResult, Stage
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.skipif(os.name != 'posix', reason='POSIX permission bits')
+@pytest.mark.parametrize('mask', [0o002, 0o027, 0o077])
+def test_both_result_files_follow_umask_on_every_write(tmp_path: Path, mask: int):
+    result = RunResult(run_dir=str(tmp_path), out_result_path=str(tmp_path / 'other' / 'run.json'))
+    previous = os.umask(mask)
+    try:
+        # Even the last stage replaces both copies. Match ordinary output creation each time.
+        for stage in (Stage.ARGUMENTS, Stage.DONE):
+            result.enter(stage)
+            for path in (tmp_path / RESULT_FILE_NAME, tmp_path / 'other' / 'run.json'):
+                assert stat.S_IMODE(path.stat().st_mode) == 0o666 & ~mask
+                assert json.loads(path.read_text(encoding='utf-8'))['stage'] == stage
+    finally:
+        os.umask(previous)
 
 
 @allure.parent_suite("Unit Tests")

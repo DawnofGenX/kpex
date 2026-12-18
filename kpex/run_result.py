@@ -40,8 +40,8 @@ from enum import StrEnum
 import json
 import logging
 import os
-import tempfile
 from typing import *
+from uuid import uuid4
 
 from .common.path_validation import write_destination
 from .extraction_engine import ExtractionEngine
@@ -234,12 +234,17 @@ class RunResult:
             try:
                 directory = os.path.dirname(path)
                 os.makedirs(directory, exist_ok=True)
-                # Close before replacing on Windows. The context removes the file if the write or replace fails.
-                with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=directory,
-                                                 prefix='.kpex-', suffix='.tmp', delete_on_close=False) as f:
-                    f.write(text)
-                    f.close()
-                    os.replace(f.name, path)
+                # Exclusive creation applies the process umask like any other output. A named
+                # temporary file would force 0600. Only clean up a file we actually created.
+                temporary = os.path.join(directory, f'.kpex-{uuid4().hex}.tmp')
+                stream = open(temporary, 'x', encoding='utf-8')
+                try:
+                    with stream:
+                        stream.write(text)
+                    os.replace(temporary, path)  # close first on Windows
+                except BaseException:
+                    os.unlink(temporary)
+                    raise
             except OSError as e:
                 all_written = False
                 if path not in self._failed_paths:
