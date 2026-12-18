@@ -375,7 +375,7 @@ def test_leading_nc_comments_do_not_hide_drill_inventory(tmp_path: Path, signatu
 
 @pytest.mark.parametrize('command,line', [
     ('%LPC*%', 9), ('%LPC*%', 14), ('%LMX*%', 14), ('%TO.N,other*%', 14),
-    ('G04 #@! TO.N,other*', 14), ('G75*', 14), ('D10*', 14),
+    ('G04 #@! TO.N,other*', 14), ('G54D10*', 14), ('D10*', 14), ('D03*', 14),
 ])
 def test_region_rejects_non_contour_commands(tmp_path: Path, command: str, line: int):
     # A polarity change on either side of the contour used to erase 4 mm²
@@ -386,6 +386,27 @@ def test_region_rejects_non_contour_commands(tmp_path: Path, command: str, line:
     top.insert(line - 1, command)
     with pytest.raises(GerberError, match=rf'top\.gbr:{line}: .*region'):
         read_artwork(write_job(tmp_path, board('\n'.join(top))))
+
+
+def test_plain_comment_between_region_draws_preserves_the_fill(tmp_path: Path):
+    # Gerber §4.10.4.8 places G04 comments inside a contour.
+    square = rectangle(3000000, 3000000, 5000000, 5000000).splitlines()
+    square.insert(2, 'G04 first fully-coincident linear segment*')
+    top = image('Copper,L1,Top', '\n'.join(['G36*', *square, 'G37*']))
+    assert (read_artwork(write_job(tmp_path, board(top))).copper[1] ^ box(3, 3, 5, 5)).is_empty()
+
+
+@pytest.mark.parametrize('mode', ['G74', 'G75'])
+def test_region_accepts_quadrant_mode_before_an_arc(tmp_path: Path, mode: str):
+    # Rounded corner of radius 1 mm at (4, 4), with the quadrant mode
+    # declared inside the region as in rounded pads from KiCad.
+    drawing = ('G36*\nX3000000Y3000000D02*\nX4000000Y3000000D01*\n'
+               f'{mode}*\nG03*\nX5000000Y4000000I0J1000000D01*\nG01*\n'
+               'X5000000Y5000000D01*\nX3000000Y5000000D01*\nX3000000Y3000000D01*\nG37*')
+    copper = read_artwork(write_job(tmp_path, board(image('Copper,L1,Top', drawing)))).copper[1]
+    # The first probe lies inside the arc but outside its straight chord.
+    assert (box(4.55, 3.35, 4.65, 3.45) - copper).is_empty()
+    assert (box(4.85, 3.05, 4.95, 3.15) & copper).is_empty()
 
 
 @pytest.mark.parametrize('clear', [False, True])

@@ -328,19 +328,18 @@ def normalized_artwork(text: str, filename: str, profile: bool, *,
     repeated_commands = 0
     for cmd in commands(text, filename):
         body = cmd.body
-        # Gerber §§4.10.1, 5.4. Check before skipping attributes, including
-        # comment attributes. KLayout applies the polarity at G37 to the fill.
-        comment = not cmd.extended and re.match(r'^(?:G04|G4(?!\d))', body)
-        if contours.start_line is not None and (cmd.extended or comment):
-            raise GerberError(f'{filename}:{cmd.line}: {body[:40]} is not allowed inside a region')
+        # Check before skipping attributes, including comment attributes
+        # (§5.4). KLayout applies the polarity at G37 to the whole fill.
         attribute = cmd.attribute()
+        if contours.start_line is not None and (cmd.extended or attribute):
+            raise GerberError(f'{filename}:{cmd.line}: {body[:40]} is not allowed inside a region')
         if attribute:
             if attribute.command == 'TA' and attribute.name == '.AperFunction' and attribute.values:
                 purpose = decode_attribute(attribute.values[0], f'{filename}:{cmd.line}')
                 if purpose == 'NonMaterial' or (purpose == 'Profile' and not profile):
                     raise GerberError(f'{filename}:{cmd.line}: unsupported drawing aperture {purpose} in material image')
             continue
-        if comment:
+        if not cmd.extended and re.match(r'^(?:G04|G4(?!\d))', body):
             continue
         if source_lines is not None:
             source_lines.append(cmd.line)
@@ -403,7 +402,8 @@ def normalized_artwork(text: str, filename: str, profile: bool, *,
         else:
             compact = ''.join(body.split())
             for code in re.findall(r'G(\d+)', compact):
-                if contours.start_line is not None and int(code) not in (1, 2, 3, 36, 37):
+                # Some writers set quadrant mode immediately before a contour arc.
+                if contours.start_line is not None and int(code) not in (1, 2, 3, 36, 37, 74, 75):
                     raise GerberError(f'{filename}:{cmd.line}: G{code} is not allowed inside a region')
                 if int(code) not in (1, 2, 3, 36, 37, 54, 74, 75):
                     raise GerberError(f'{filename}:{cmd.line}: unsupported command G{code}')
