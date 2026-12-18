@@ -1452,6 +1452,19 @@ class KpexCLI:
         #       stays unwritten, as it could be one of them (#804)
         result_files = KpexCLI.result_files(args, needs_lvs) if hasattr(args, 'output_dir_path') else None
         if result_files is not None:
+            if needs_lvs and args.run_2_5D and args.cache_lvs:
+                # A hit reads both entries. A miss replaces them atomically, so extra hard links
+                # are harmless. Reject special files and symlinks before resolving paths.
+                cache = KpexCLI.lvs_cache_entry(args)
+                cached_database = Path(cache.lvsdb_path)
+                entries = [cached_database, Path(cache.fingerprint_path)]
+                problem = next(KpexCLI.unsafe_preparation_files(entries, allow_hardlinks=True), None)
+                if not problem and same_file(cached_database, Path(KpexCLI.run_lvs_database_path(args))):
+                    problem = f"Cached LVS database {cached_database} is also the run's database"
+                if problem:
+                    error(problem)
+                    raise ArgumentValidationError(problem)
+
             metadata = KpexCLI.run_directory(args) / RESULT_FILE_NAME
             default = (f'the result file {metadata} of the run', metadata)
             inputs = KpexCLI.input_files(args)
@@ -2309,7 +2322,7 @@ class KpexCLI:
             return True  # NOTE: e.g. a directory that the run may write and search, but not list
 
     @staticmethod
-    def unsafe_preparation_files(paths: Iterable[Path]) -> Iterator[str]:
+    def unsafe_preparation_files(paths: Iterable[Path], *, allow_hardlinks: bool = False) -> Iterator[str]:
         """An in-place write through a link could change an unrelated input or result."""
         for path in paths:
             try:
@@ -2319,8 +2332,9 @@ class KpexCLI:
             except OSError as exc:
                 yield f"Cannot check preparation file {path}: {exc}"
             else:
-                if not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1:
-                    yield f"Unsafe preparation file {path}, expected an unlinked regular file"
+                if not stat.S_ISREG(entry.st_mode) or (not allow_hardlinks and entry.st_nlink != 1):
+                    expected = 'a regular file' if allow_hardlinks else 'an unlinked regular file'
+                    yield f"Unsafe preparation file {path}, expected {expected}"
 
     @classmethod
     def lvs_output_files(cls, args: argparse.Namespace) -> Iterator[Path]:

@@ -156,7 +156,7 @@ def read_fingerprint(path: str) -> Optional[LVSInputFingerprint]:
     try:
         with open(path, 'r', encoding='utf-8') as f:
             return google.protobuf.json_format.Parse(f.read(), LVSInputFingerprint())
-    except (OSError, google.protobuf.json_format.ParseError):
+    except (OSError, UnicodeDecodeError, google.protobuf.json_format.ParseError):
         return None
 
 

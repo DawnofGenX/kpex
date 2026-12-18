@@ -40,6 +40,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 from typing import Callable, Dict, List, MutableSequence, Optional, Sequence, Tuple
 from unittest import mock
 
@@ -674,6 +675,10 @@ def extract_again_with_its_lvs(out_dir: Path, result_path: Path, *arguments: str
     return Run(cli, code, output)
 
 
+def nfet_cache_directory(cache: Path) -> Path:
+    return cache.joinpath('sky130A', *Path(NFET.gds_path).parts[1:])
+
+
 @pytest.mark.parametrize('name,hit', [
     ('nfet_li1.lvsdb.gz', True), ('nfet_li1.lvs_fingerprint.pb.json', True),
     ('nfet_li1_lvs.log', True), ('nfet_li1_extracted.cir', True),
@@ -687,7 +692,7 @@ def test_linked_files_safe_for_lvs_cache(tmp_path: Path, name: str, hit: bool):
     output = tmp_path / 'out'
     if name.endswith(('.gz', '.json')):
         # A cache hit reads this file. A miss replaces its directory entry.
-        path = cache.joinpath('sky130A', *Path(NFET.gds_path).parts[1:], name)
+        path = nfet_cache_directory(cache) / name
         backup = tmp_path / 'backup'
         backup.hardlink_to(path)
         if not hit:
@@ -706,6 +711,76 @@ def test_linked_files_safe_for_lvs_cache(tmp_path: Path, name: str, hit: bool):
     assert ('Cache hit' if hit else 'Cache miss') in run.output, run.output
     assert path.samefile(backup) == hit
     read_pex_result(run.result_path)
+
+
+@pytest.mark.parametrize('case', ['database-directory', 'fingerprint-directory', 'same-database',
+                                  'same-directory', 'fingerprint-pipe', 'linked-pipe'])
+def test_reject_unsafe_lvs_cache_entry(tmp_path: Path, case: str):
+    pipe = case.endswith('-pipe')
+    if pipe and os.name != 'posix':
+        pytest.skip('POSIX named pipe')
+    cache = tmp_path / 'cache'
+    options = ('--mode', 'CC', '--cache-lvs', 'y', '--cache-dir', str(cache))
+    output = tmp_path / 'out'
+    seed = extract_with_its_lvs(output, *options)
+    assert seed.code == 0, seed.output
+    previous = seed.result_path.read_bytes()
+    directory = nfet_cache_directory(cache)
+    database = directory / 'nfet_li1.lvsdb.gz'
+    fingerprint = directory / 'nfet_li1.lvs_fingerprint.pb.json'
+    if case == 'same-directory':
+        # The file looks regular even though a parent link makes the copy source and destination identical.
+        shutil.copyfile(fingerprint, seed.result_path.parent / fingerprint.name)
+        directory.rename(tmp_path / 'old-cache')
+        directory.symlink_to(seed.result_path.parent, target_is_directory=True)
+    elif case == 'same-database':
+        database.unlink()
+        database.symlink_to(seed.result_path.parent / database.name)
+    elif pipe:
+        fingerprint.unlink()
+        fifo = tmp_path / 'pipe' if case == 'linked-pipe' else fingerprint
+        os.mkfifo(fifo)
+        if fifo != fingerprint:
+            fingerprint.symlink_to(fifo)
+    else:
+        path = database if case == 'database-directory' else fingerprint
+        path.unlink()
+        path.mkdir()
+
+    def deadline(signum: int, frame: object):
+        raise AssertionError('opening the fingerprint waited for a pipe writer')
+
+    # A FIFO without a writer would otherwise block the test indefinitely.
+    if pipe:
+        original_handler = signal.signal(signal.SIGALRM, deadline)
+        signal.alarm(5)
+    try:
+        retry = extract_with_its_lvs(output, *options)
+    finally:
+        if pipe:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, original_handler)
+    assert retry.code == ExitCode.DIAGNOSTIC_ERRORS, retry.output
+    assert str(directory) in ' '.join(retry.output.split()), retry.output
+    assert seed.result_path.read_bytes() == previous
+
+
+def test_binary_lvs_fingerprint_is_a_cache_miss(tmp_path: Path):
+    cache = tmp_path / 'cache'
+    options = ('--mode', 'CC', '--cache-lvs', 'y', '--cache-dir', str(cache))
+    seed = extract_with_its_lvs(tmp_path / 'seed', *options)
+    assert seed.code == 0, seed.output
+    previous = seed.result_path.read_bytes()
+    fingerprint = nfet_cache_directory(cache) / 'nfet_li1.lvs_fingerprint.pb.json'
+    fingerprint.unlink()
+    fingerprint.hardlink_to(seed.result_path)
+
+    retry = extract_with_its_lvs(tmp_path / 'out', *options)
+    assert retry.code == 0 and 'Cache miss' in retry.output, retry.output
+    assert seed.result_path.read_bytes() == previous
+    assert not fingerprint.samefile(seed.result_path)
+    again = extract_with_its_lvs(tmp_path / 'again', *options)
+    assert again.code == 0 and 'Cache hit' in again.output, again.output
 
 
 @pytest.mark.parametrize('name', ['nfet_li1_lvs.log', 'nfet_li1_extracted.cir'])
@@ -735,7 +810,7 @@ def test_result_preserves_lvs_cache_on_retry(tmp_path: Path, separate: bool, nam
         options += ['--cache-dir', str(cache)]
     seed = extract_with_its_lvs(tmp_path / 'seed' if separate else out_dir, *options)
     assert seed.code == 0, seed.output
-    cached = cache.joinpath('sky130A', *Path(NFET.gds_path).parts[1:], name)
+    cached = nfet_cache_directory(cache) / name
     original = cached.read_bytes()
     retry = extract_with_its_lvs(out_dir, *options, '--out-result', str(cached))
     assert retry.code == 1, retry.output
@@ -771,7 +846,7 @@ def test_result_cannot_take_lvs_cache_directories(tmp_path: Path, collision: str
     out_dir = tmp_path / 'out'
     metadata = out_dir / 'nfet_li1__nfet_li1' / RESULT_FILE_NAME
     cache = metadata if collision == 'default' else tmp_path / 'cache'
-    database = cache.joinpath('sky130A', *Path(NFET.gds_path).parts[1:], 'nfet_li1.lvsdb.gz')
+    database = nfet_cache_directory(cache) / 'nfet_li1.lvsdb.gz'
     destination = database / 'run.json' if collision == 'database' else cache
     options = [] if collision == 'default' else ['--out-result', str(destination)]
     run = extract_with_its_lvs(out_dir, '--cache-lvs', 'y', '--cache-dir', str(cache), *options)
