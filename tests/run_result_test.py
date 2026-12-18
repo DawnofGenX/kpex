@@ -83,6 +83,25 @@ def test_failed_result_replacement_leaves_no_temporary_file(tmp_path: Path):
     assert list(tmp_path.iterdir()) == [destination]
 
 
+@pytest.mark.parametrize('published', [False, True])
+def test_result_replacement_propagates_interrupt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, published: bool):
+    destination = tmp_path / RESULT_FILE_NAME
+    destination.write_text('{}', encoding='utf-8')
+    replace = os.replace
+
+    def interrupt(source: Path, target: Path):
+        # A pending SIGINT can be delivered immediately after the system call succeeds.
+        if published:
+            replace(source, target)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, 'replace', interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        RunResult(run_dir=str(tmp_path)).write()
+    assert list(tmp_path.iterdir()) == [destination]
+    assert ('stage' in json.loads(destination.read_text(encoding='utf-8'))) == published
+
+
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File")
 @pytest.mark.parametrize('end, exit_code, stage, errors', [

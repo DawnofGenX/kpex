@@ -41,8 +41,8 @@ import json
 import logging
 import os
 from typing import *
-from uuid import uuid4
 
+from .common.atomic_output import write_text_atomically
 from .common.path_validation import write_destination
 from .extraction_engine import ExtractionEngine
 from .log import (
@@ -234,17 +234,7 @@ class RunResult:
             try:
                 directory = os.path.dirname(path)
                 os.makedirs(directory, exist_ok=True)
-                # Exclusive creation applies the process umask like any other output. A named
-                # temporary file would force 0600. Only clean up a file we actually created.
-                temporary = os.path.join(directory, f'.kpex-{uuid4().hex}.tmp')
-                stream = open(temporary, 'x', encoding='utf-8')
-                try:
-                    with stream:
-                        stream.write(text)
-                    os.replace(temporary, path)  # close first on Windows
-                except BaseException:
-                    os.unlink(temporary)
-                    raise
+                write_text_atomically(path, text)
             except OSError as e:
                 all_written = False
                 if path not in self._failed_paths:
