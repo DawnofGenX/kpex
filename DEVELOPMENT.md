@@ -1133,6 +1133,34 @@ to each call; create another registry to refresh installed metadata.
 exporter. Unexpected exceptions raise `ExporterExecutionError` (CLI exit 4,
 traceback with `--log-level debug`); `ExportError` and `OSError` exit 2.
 
+## Reading PCB fabrication artwork
+
+`read_artwork` reads a directory or ZIP containing one two- or four-layer rigid
+board. Copper, mask and profile regions share a top-view coordinate system.
+The import limit is 4,096 members and 128 MiB of uncompressed data. The
+step-and-repeat limit is 1,000,000 expanded block commands per image.
+Directory links, edge plating, blind and buried holes, and backdrilling are
+unsupported. Native geometry uses a 1 nm grid. Where an oblique mask edge
+crosses copper between grid points, both clipped sections use the rounded
+intersection. Their union can differ slightly from the original projection.
+
+```python
+from pathlib import Path
+from kpex.gerber import read_artwork
+
+board = read_artwork(Path("fabrication.zip"))
+top_copper = board.copper[1]  # physical copper layer number, starting at the top
+area_mm2 = top_copper.area() * (board.dbu_um / 1000) ** 2
+```
+
+- `board.profile` is the area enclosed by the outline, excluding its cutouts
+- `board.masks["Top"]` and `board.masks["Bot"]`, when present, contain remaining solder-mask material after applying the file polarity
+- `board.files` holds the original CAM text, file roles and positioned attribute events, including `TD` deletions and compatibility comments
+- `board.job` holds the relative path and original `.gbrjob` bytes in `path` and `data` when provided
+- `mappings={"layer.art": FileMapping("Copper,L1,Top", "Positive")}` supplies missing declarations using `FileMapping` from `kpex.gerber`
+
+A clear flash can remove copper drawn under an earlier net attribute. KPEX first composes the layer image and then uses the retained attributes as evidence for naming connected copper. The regression draws two 2 × 2 mm pads on different nets, then clears a 1 × 1 mm square in the first pad. The remaining copper area is 7 mm². The net-aware Gerber reader in `KLayout 0.30.14` flushes the earlier geometry when the net changes. [KLayout maintainer’s explanation](https://github.com/KLayout/klayout/issues/2579#issuecomment-7638769444)
+
 ## Importer plugins
 
 Importers translate another tool's scene description into one unresolved `PEX25DFile`.
