@@ -1,3 +1,0 @@
-INFO     __kpex__:fastercap_model_generator.py:896 Checking …
-INFO     __kpex__:fastercap_model_generator.py:908 Net 'N' -> 4 triangles
-INFO     __kpex__:fastercap_model_generator.py:912   No errors found
