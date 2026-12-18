@@ -1140,6 +1140,34 @@ def test_result_directory_preserves_engine_outputs(tmp_path: Path, engine: str, 
 
 
 @allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File", "MAGIC")
+@pytest.mark.parametrize('name', ['nfet_li1.ext', 'subcell.ext', 'subcell.EXT'])
+@pytest.mark.parametrize('below', [False, True], ids=['file', 'directory'])
+def test_result_reserves_magic_extraction_files(tmp_path: Path, name: str, below: bool):
+    # extract all writes one file per cell, including cells not named on the command line.
+    extracted = tmp_path / 'nfet_li1__nfet_li1' / 'magic_CC' / name
+    result = extracted / 'run.json' if below else extracted
+    code, output = run_to_engine_validation(tmp_path, '--magic', '--out-result', str(result))
+    assert code == 1, output
+    assert f'--out-result {result} would' in ' '.join(output.split())
+    assert not extracted.exists()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File", "MAGIC")
+def test_result_preserves_external_magic_extraction_target(tmp_path: Path):
+    out = tmp_path / 'out'
+    extracted = out / 'nfet_li1__nfet_li1' / 'magic_CC' / 'subcell.ext'
+    extracted.parent.mkdir(parents=True)
+    target = tmp_path / 'external'
+    extracted.symlink_to(target)
+    code, output = run_to_engine_validation(out, '--magic', '--out-result', str(target / 'run.json'))
+    assert code == 1, output
+    assert f'would use the file {extracted} as a directory' in ' '.join(output.split())
+    assert extracted.is_symlink() and not target.exists()
+
+
+@allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File")
 @pytest.mark.parametrize('relative, collision', [
     ('FasterCap_Input_Files/FasterCap_Input_1_outside=(void)_net=N.geo', 'parent'),

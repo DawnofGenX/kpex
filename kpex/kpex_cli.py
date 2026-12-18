@@ -1625,7 +1625,7 @@ class KpexCLI:
             # The exact panel and preview names become known only during export. Check any links that
             # appeared since validation before opening a file through them.
             try:
-                if self.solver_output_entry(path) is None:
+                if self.layout_output_entry(path) is None:
                     return
                 for reserved in protected:
                     if same_file(path, reserved):
@@ -2391,14 +2391,17 @@ class KpexCLI:
         if args.saved_result is None:
             yield from cls.gds_preparation_files(args)
         if args.run_magic:
-            yield from (Path(path) for path in _MagicOutputPaths.of(args) if path is not None)
+            magic = _MagicOutputPaths.of(args)
+            yield from (Path(path) for path in magic if path is not None)
+            yield from cls.layout_dependent_files(args, Path(magic.script).parent, ('.ext',), 'MAGIC')
         if args.run_fastercap or args.run_fastcap:
             from .fastercap.deck_paths import DeckPaths
             from .fastercap.pex25d_exporter import FasterCapSceneExporter
             scene = cls.field_solver_scene_path(args)
             yield scene
             yield from DeckPaths.of(scene.parent, FasterCapSceneExporter.default_prefix)
-            yield from cls.solver_geometry_files(args)
+            yield from cls.layout_dependent_files(args, scene.parent, ('.geo', '.stl'), 'solver')
+            yield from cls.layout_dependent_files(args, cls.geometry_directory(args), ('.stl',), 'solver')
         for enabled, engine in ((args.run_fastercap, ExtractionEngine.FASTERCAP),
                                 (args.run_fastcap, ExtractionEngine.FASTCAP2)):
             if enabled:
@@ -2414,7 +2417,7 @@ class KpexCLI:
             yield Path(cls.kpex_2_5d_output_path(args, 'netlist.spice'))
 
     @staticmethod
-    def solver_output_entry(path: Path) -> Optional[os.stat_result]:
+    def layout_output_entry(path: Path) -> Optional[os.stat_result]:
         """A missing link target can be written later. A link loop cannot be checked for aliases."""
         try:
             entry = path.lstat()
@@ -2428,29 +2431,28 @@ class KpexCLI:
         return entry
 
     @classmethod
-    def solver_geometry_files(cls, args: argparse.Namespace) -> Iterator[Path]:
-        """Reserve layout-dependent panel and preview names and their links before meshing."""
-        for directory, suffixes in ((cls.field_solver_scene_path(args).parent, ('.geo', '.stl')),
-                                    (cls.geometry_directory(args), ('.stl',))):
-            if args.out_result_path is not None:
-                destination = write_destination(args.out_result_path)
-                for path in (destination, *destination.parents):
-                    if path.name.rstrip('. ').casefold().endswith(suffixes) and same_file(path.parent, directory):
+    def layout_dependent_files(cls, args: argparse.Namespace, directory: Path, suffixes: Tuple[str, ...],
+                               engine: str) -> Iterator[Path]:
+        """Reserve names determined during extraction or meshing, including links from previous runs."""
+        if args.out_result_path is not None:
+            destination = write_destination(args.out_result_path)
+            for path in (destination, *destination.parents):
+                if path.name.rstrip('. ').casefold().endswith(suffixes) and same_file(path.parent, directory):
+                    yield path
+        # A link from a previous run can point at either result or a parent outside the deck.
+        path = directory
+        try:
+            for path in directory.iterdir():
+                if path.name.rstrip('. ').casefold().endswith(suffixes):
+                    entry = cls.layout_output_entry(path)
+                    if entry is not None and (stat.S_ISLNK(entry.st_mode) or entry.st_nlink > 1):
                         yield path
-            # A link in a previous deck can point at either result or a parent outside the deck.
-            path = directory
-            try:
-                for path in directory.iterdir():
-                    if path.name.rstrip('. ').casefold().endswith(suffixes):
-                        entry = cls.solver_output_entry(path)
-                        if entry is not None and (stat.S_ISLNK(entry.st_mode) or entry.st_nlink > 1):
-                            yield path
-            except FileNotFoundError:
-                continue  # First export into this directory.
-            except (OSError, RuntimeError) as exc:
-                message = f"Cannot check solver output {path}: {exc}"
-                error(message)
-                raise ArgumentValidationError(message) from exc
+        except FileNotFoundError:
+            return  # First run in this directory.
+        except (OSError, RuntimeError) as exc:
+            message = f"Cannot check {engine} output {path}: {exc}"
+            error(message)
+            raise ArgumentValidationError(message) from exc
 
     @staticmethod
     def required_directories(files: Sequence[Tuple[str, Path]]) -> List[Tuple[str, Path]]:
