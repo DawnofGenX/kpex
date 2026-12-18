@@ -163,7 +163,7 @@ def _collect_measurement(case: CalibrationRunCase, checkpoint: CalibrationRunChe
     signals = list(pattern.measurement.conductor_order)
     ground = pattern.measurement.reference.profile
     conductors = _measured_conductors(signals, ground)
-    native = sources.collect(root, checkpoint.execution, solver, case.primary_input_path, conductors)
+    native = sources.collect(root, checkpoint.execution, solver, case.primary_input_path, conductors, calibration=True)
     return sources, native, _grounded_matrix(native, signals, ground)
 
 

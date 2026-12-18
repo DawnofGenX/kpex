@@ -181,6 +181,67 @@ def test_layout_recollection_uses_original_path_rules(tmp_path: Path, system: st
     assert _collect_layout_matrix(saved.path.parent, field, saved.conductor_ids) == field.native_matrix
 
 
+@pytest.mark.parametrize('with_report', [True, False])
+def test_layout_recollection_rejects_ambiguous_saved_input(tmp_path: Path, with_report: bool):
+    from kpex.fastercap.extraction_result import _collect_layout_matrix
+
+    saved = save_fastercap_result(tmp_path / 'moved', ROWS, with_report=with_report)
+    field = read_pex_result(saved.path).top_cell_extraction_result.c_result.field_solver_result
+    # Once moved, there is no way to tell where alias/.. actually led.
+    primary = str(saved.path.parent / 'alias' / '..' / field.inputs[0].path)
+    field.execution.arguments[-1] = primary
+    if with_report:
+        write_fastercap_outputs(saved.log, saved.report, primary, field.native_matrix.native_labels, ROWS)
+        field.outputs[0].artifact.sha256 = field.source_artifacts[1].sha256 = sha256_file(saved.report)
+    with pytest.raises(FasterCapError, match='input'):
+        _collect_layout_matrix(saved.path.parent, field, saved.conductor_ids)
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='POSIX symlink followed by parent traversal')
+@pytest.mark.parametrize('item', ['list', 'panel', 'scene'])
+def test_layout_rejects_ambiguous_input_before_launch(tmp_path: Path, item: str):
+    from kpex.common import solver_runner
+
+    # Both decks exist. The filesystem steps back from the target of alias
+    # while abspath would silently select a stale file under the result root.
+    target = tmp_path / 'other' / 'nested'
+    target.mkdir(parents=True)
+    (tmp_path / 'alias').symlink_to(target, target_is_directory=True)
+    files = write_fastercap_deck(target.parent / 'deck')
+    stale = write_fastercap_deck(tmp_path / 'deck')
+    index = {'list': 0, 'panel': 1, 'scene': 2}[item]
+    selected = [*files.inputs, files.scene]
+    other = [*stale.inputs, stale.scene][index]
+    other.write_bytes(b'stale')
+    selected[index] = tmp_path / 'alias' / '..' / 'deck' / other.name
+    assert not selected[index].samefile(other) and sha256_file(selected[index]) != sha256_file(other)
+    deck = FasterCapDeck(paths=[str(path) for path in selected[:2]], conductor_ids=['A'])
+    with mock.patch.object(solver_runner, 'run_solver', wraps=solver_runner.run_solver) as launched:
+        with pytest.raises(ArtifactError, match='input'):
+            _extract(tmp_path, deck, selected[2], FASTERCAP_VERSION, ['g1_A'], [[3e-9]])
+        assert launched.call_count == 0
+    assert not (tmp_path / f'{CELL_NAME}_FasterCap_Result.pb').exists()
+
+
+def test_layout_parent_input_identifies_the_same_deck(tmp_path: Path):
+    from packaging.version import Version
+    from kpex.tool_version_constraints import Tool
+    from tests.common.fastercap_report import numerical_report
+
+    work = tmp_path / 'work'
+    work.mkdir()
+    files = write_fastercap_deck(work / '..' / 'deck')
+    with mock.patch.object(Tool, 'detect_version', return_value=Version(FASTERCAP_VERSION)):
+        prepared = _prepare(tmp_path, files.deck(['A']), files.scene, sys.executable, tmp_path / 'output.log')
+    primary = prepared.arguments[-1].strip('"')
+    assert Path(primary).samefile(files.inputs[0])
+    data = numerical_report(['g1_A'], [[3e-9]], primary)
+    with fastercap_process('', json.dumps(data)):
+        result = prepared.launch().collect()
+    field = result.top_cell_extraction_result.c_result.field_solver_result
+    assert field.inputs[0].sha256 == sha256_file(files.inputs[0])
+
+
 @pytest.mark.parametrize('inside', [True, False])
 def test_layout_collection_with_relative_quoted_input(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inside: bool):
     from packaging.version import Version

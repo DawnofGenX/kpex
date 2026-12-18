@@ -132,6 +132,20 @@ def _invocation_uses_link(invocation: Path, entry: os.stat_result) -> bool:
     return False
 
 
+def _layout_input(path: str, root: Path) -> ArtifactReference:
+    source = Path(path)
+    absolute = Path(os.path.abspath(path))
+    if '..' in source.parts:
+        # abspath cancels alias/.. lexically. Even hard-linked lists can
+        # refer to different panels by names relative to their directories.
+        try:
+            if not source.parent.samefile(absolute.parent):
+                raise ArtifactError(f"Ambiguous FasterCap input path '{source}'")
+        except OSError as exc:
+            raise ArtifactError(f"Cannot verify FasterCap input path '{source}': {exc}") from exc
+    return artifact_reference(absolute, root)
+
+
 def _prepare_layout(*, root: Path, cell_name: str, deck: FasterCapDeck, scene_path: str,
                     executable: str, log_path: str, report_path: Optional[str], num_threads: int,
                     tolerance: float, d_coeff: float, ooc_condition: Optional[int], auto_preconditioner: bool,
@@ -145,9 +159,12 @@ def _prepare_layout(*, root: Path, cell_name: str, deck: FasterCapDeck, scene_pa
     log = Path(os.path.abspath(log_path))
     if not log.is_relative_to(root):
         raise ArtifactError(f"Artifact '{log}' is not below '{root}'")
-    scene = artifact_reference(Path(os.path.abspath(scene_path)), root)
+    scene = _layout_input(scene_path, root)
     list_file, conductor_ids = deck.list_file, tuple(deck.conductor_ids)
-    deck_files = tuple(artifact_reference(Path(os.path.abspath(path)), root) for path in deck.paths)
+    deck_files = tuple(_layout_input(path, root) for path in deck.paths)
+    if '..' in Path(list_file).parts:
+        # Invoke the verified name, independent of any traversed links.
+        list_file = str(root / deck_files[0].path)
     invocation, solver = fastercap_solver_identity(executable, None)
     version = Tool.FASTERCAP.detect_version(executable)
     if version is not None:

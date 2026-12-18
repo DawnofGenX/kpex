@@ -72,7 +72,7 @@ class _FasterCapSources:
         return (self.report if self.report is not None else self.log).sha256
 
     def collect(self, root: Path, execution: 'SolverExecution', solver: 'SolverIdentity',
-                primary_input: str, conductor_ids: Collection[str]) -> Matrix:
+                primary_input: str, conductor_ids: Collection[str], *, calibration: bool = False) -> Matrix:
         """Collect from one successful execution, without looking up its executable or original directory."""
         from kpex_protobuf.kpex.result.solver_execution_pb2 import SolverExecution
 
@@ -90,7 +90,7 @@ class _FasterCapSources:
             raise FasterCapError('Numerical report does not match the recorded FasterCap command and version')
         expected_input = _input_path(arguments[-1])
         _check_recorded_paths(solver.operating_system, expected_input, primary_input,
-                              requested[0] if requested else '', self.report)
+                              requested[0] if requested else '', self.report, calibration=calibration)
 
         paths = verify_artifacts(root, self.artifacts)
         native = collect_native_fastercap_matrix(
@@ -106,13 +106,20 @@ def _input_path(argument: str) -> str:
 
 
 def _check_recorded_paths(system: str, argument: str, primary: str, requested: str,
-                          report: Optional['ArtifactReference']):
+                          report: Optional['ArtifactReference'], *, calibration: bool):
     """Interpret the command on its original platform, without accessing the original filesystem."""
     path_type = PureWindowsPath if system == 'Windows' else PurePosixPath
     source = path_type(argument)
     expected = PurePosixPath(primary).parts
     if not expected:
         raise FasterCapError('Missing primary FasterCap input')
+    if source.is_absolute() and '..' in source.parts:
+        # Only earlier calibration commands kept .. in the absolute
+        # output root. A layout could have traversed a symlink instead.
+        if not calibration or source.parts[-len(expected):] != expected:
+            raise FasterCapError(f"Ambiguous recorded FasterCap input '{argument}'")
+        normalize = ntpath.normpath if system == 'Windows' else posixpath.normpath
+        source = path_type(normalize(argument))
     if report is not None:
         # The runner always emits an absolute report path. Normalizing a
         # symlink followed by .., or a trailing slash, could change its meaning.
@@ -122,12 +129,6 @@ def _check_recorded_paths(system: str, argument: str, primary: str, requested: s
                 or '"' in requested or '\x00' in requested
                 or not suffix or target.parts[-len(suffix):] != suffix):
             raise FasterCapError(f"Recorded FasterCap report '{requested}' does not name '{report.path}'")
-        # Older calibration commands kept .. in the absolute output root
-        # of the input only. Reproduce the runner's lexical abspath for
-        # comparison, retaining the exact input spelling for the report.
-        if source.is_absolute() and '..' in source.parts and source.parts[-len(expected):] == expected:
-            normalize = ntpath.normpath if system == 'Windows' else posixpath.normpath
-            source = path_type(normalize(argument))
         expected = target.parts[:-len(suffix)] + expected
 
     # For a relative input the original cwd may be inside or above the
@@ -141,7 +142,7 @@ def _check_recorded_paths(system: str, argument: str, primary: str, requested: s
             start += 1
         parts = parts[start:]
         count = len(parts) if report is not None else min(len(parts), len(expected))
-        matches = count > 0 and parts[-count:] == expected[-count:]
+        matches = count > 0 and '..' not in parts and parts[-count:] == expected[-count:]
     if not matches:
         raise FasterCapError('Recorded FasterCap input disagrees with the primary input or numerical report')
 
