@@ -381,3 +381,76 @@ def test_scene_box_cannot_cut_through_return_copper(from_margin: bool):
     assert validate(restored, strict=True).num_errors
     with pytest.raises(InvalidSceneError):
         validate_export_scene(restored)
+
+
+def coated_coplanar(grounded: bool = True) -> Any:
+    source = COPLANAR.replace('DOMAIN_MARGIN X 5 Y 7 Z 3', '')
+    if grounded:
+        source = source.replace('EXTERIOR OPEN', 'EXTERIOR GROUNDED LL -43 -3 -2 UR 53 103 2')
+    return read(source + 'DIELECTRIC_CONFORMAL coat WRAPS F.Cu PERMITTIVITY 3 THICKNESS_OVER_WRAPPED 0.1 '
+                'THICKNESS_BESIDE_WRAPPED 1 THICKNESS_ON_FIELD 0\n')
+
+
+def rejected_binary_scene(scene: Any):
+    restored = type(scene).FromString(scene.SerializeToString())
+    assert validate(restored, strict=True).num_errors
+    with pytest.raises(InvalidSceneError):
+        validate_export_scene(restored)
+
+
+@pytest.mark.parametrize('face', ['side', 'top'])
+def test_film_cannot_grow_through_wall_using_stale_resolved_profile(face: str):
+    scene = resolve(coated_coplanar(), strict=True)
+    film, = scene.dielectrics
+    assert (film.root, film.zhigh) == ('F.Cu', 11)
+    # The solids builder follows WRAPS and actual thicknesses. At either
+    # face it would grow one grid step through the enclosure.
+    if face == 'side':
+        film.thickness_beside_wrapped = 31
+        film.ClearField('root')
+    else:
+        film.thickness_over_wrapped = 11
+    rejected_binary_scene(scene)
+
+
+def test_open_slab_implicit_field_cannot_clip_return_when_bounds_are_stale():
+    file = slab_file()
+    file.ClearField('domain_margin')
+    scene = resolve(file, strict=True)
+    assert scene.domain.geometry_bounds.lower_left.x == -400
+    assert not scene.domain.HasField('box')
+    scene.conductors[1].regions[0].boxes[0].lower_left.x -= 1
+    rejected_binary_scene(scene)
+
+
+@pytest.mark.parametrize('binary', [False, True])
+def test_film_growth_rejects_coordinate_overflow_in_file_and_binary_scene(binary: bool):
+    # The top edge in Y (1000 grid steps) is the limiting coordinate.
+    # No native geometry operation is needed to validate signed 64-bit bounds.
+    file = coated_coplanar(grounded=False)
+    maximum = 2 ** 63 - 1
+    film, = file.dielectrics
+    film.conformal.thickness_beside_wrapped = maximum - 1000
+    scene = resolve(file)
+    assert scene.domain.geometry_bounds.upper_right.y == maximum
+    assert not validate(scene).num_errors
+    if binary:
+        scene.dielectrics[0].thickness_beside_wrapped += 1
+        rejected_binary_scene(scene)
+    else:
+        film.conformal.thickness_beside_wrapped += 1
+        assert validate(file).num_errors
+        with pytest.raises(pex25d.ResolveError):
+            resolve(file)
+
+
+def test_coating_top_overflow_is_reported_before_scene_assignment():
+    file = coated_coplanar(grounded=False)
+    maximum = 2 ** 63 - 1
+    coat = file.dielectrics[0].conformal
+    coat.thickness_over_wrapped = maximum - 10
+    assert resolve(file).dielectrics[0].zhigh == maximum
+    coat.thickness_over_wrapped += 1
+    assert validate(file).num_errors
+    with pytest.raises(pex25d.ResolveError):
+        resolve(file)

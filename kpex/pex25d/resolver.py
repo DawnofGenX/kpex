@@ -396,6 +396,10 @@ class Resolver:
             extent = self.resolve_dielectric_extent(dielectric, kinds)
             if extent is None:
                 continue
+            if not _fits_grid(extent):
+                self.diagnose('PEX25D-E0251', f"Dielectric '{dielectric.name}' extends beyond signed 64-bit "
+                              "grid coordinates", source=dielectric)
+                continue
             self.resolved_dielectric_z[dielectric.name] = extent
 
             resolved = scene.dielectrics.add()
@@ -463,13 +467,7 @@ class Resolver:
             wrapped = self.wrapped_extent(dielectric.wraps)
             if wrapped is None:
                 return None
-            conformal = dielectric.conformal
-            over = wrapped[1] + conformal.thickness_over_wrapped
-            # THICKNESS_ON_FIELD is measured up from the BOTTOM face of the
-            # wrapped object, so on the field the film may reach lower than it
-            # does over the object — or higher.
-            on_field = wrapped[0] + conformal.thickness_on_field
-            return wrapped[0], max(over, on_field)
+            return _conformal_extent(wrapped, dielectric.conformal)
 
         self.diagnose('PEX25D-E0214',
                       f"Dielectric '{dielectric.name}' has no kind",
@@ -682,6 +680,9 @@ class Resolver:
         if bounds is None and which is None:
             return
         if bounds is not None:
+            if not _fits_grid(bounds):
+                self.diagnose('PEX25D-E0251', 'Finite geometry extends beyond signed 64-bit grid coordinates')
+                return
             fill_box3d(scene.domain.geometry_bounds, *bounds)
 
         if which is None:
@@ -727,7 +728,7 @@ class Resolver:
             lower_z = scene.ground_plane.zhigh
         expanded = (x0 - margin.x, y0 - margin.y, x1 + margin.x, y1 + margin.y,
                     lower_z, z1 + margin.z)
-        if any(value < -(2 ** 63) or value >= 2 ** 63 for value in expanded):
+        if not _fits_grid(expanded):
             self.diagnose('PEX25D-E0251', 'DOMAIN_MARGIN extends beyond signed 64-bit grid coordinates')
             return
         fill_box3d(scene.domain.box, *expanded)
@@ -736,6 +737,38 @@ class Resolver:
 
 
 # ---------------------------------------------------------------- geometry
+
+def _fits_grid(values: Iterable[int]) -> bool:
+    """Check sums in Python integers before writing any signed protobuf coordinate."""
+    return all(-(2 ** 63) <= value < 2 ** 63 for value in values)
+
+
+def _conformal_extent(wrapped: Tuple[int, int], film: Any) -> Tuple[int, int]:
+    # The field thickness starts at the wrapped bottom face. Above the
+    # wrapped object the same film starts at its top face.
+    low, high = wrapped
+    return low, max(high + film.thickness_over_wrapped, low + film.thickness_on_field)
+
+
+def _finite_film_problems(scene: Any) -> Iterator[str]:
+    """Check derived profiles in ascending wrap depth before trusting their bounds."""
+    profiles = {layer.name: (layer.name, 0, (layer.zlow, layer.zhigh)) for layer in scene.layers}
+    conformal = pex25d_dielectric_pb2().DIELECTRIC_KIND_CONFORMAL
+    for film in scene.dielectrics:
+        if film.kind != conformal:
+            continue
+        wrapped = profiles.get(film.wraps)
+        if wrapped is None:
+            yield f"Film '{film.name}' must WRAP a layer or a preceding conformal film"
+            continue
+        root, depth, extent = wrapped
+        expected = _conformal_extent(extent, film)
+        profiles[film.name] = root, depth + 1, expected
+        if (film.root, film.wrap_depth) != (root, depth + 1):
+            yield f"Film '{film.name}' has inconsistent root or depth for WRAPS '{film.wraps}'"
+        if (film.zlow, film.zhigh) != expected:
+            yield f"Film '{film.name}' has inconsistent elevations for WRAPS '{film.wraps}' and its thicknesses"
+
 
 def physical_z_extent(scene: Any) -> Optional[Tuple[int, int]]:
     """Extent of occupied conductor layers and dielectric material, in grid units."""
@@ -770,16 +803,26 @@ def electrical_reference_problems(scene: Any) -> Iterator[str]:
     has_box = domain.origin in (domain.ORIGIN_DOMAIN_BOX, domain.ORIGIN_DOMAIN_MARGIN) and domain.HasField('box')
     if (domain.HasField('box') or domain.origin != domain.ORIGIN_UNSPECIFIED) and not has_box:
         yield 'ELECTRICAL_REFERENCE requires a box and a matching domain origin for an explicit extent'
+    yield from _finite_film_problems(scene)
     # Serialized geometry_bounds is a cache, not evidence that the actual
     # conductor polygons and finite slabs lie inside the selected window.
     bounds = Resolver.geometry_bounds(scene)
+    if bounds and not _fits_grid(bounds):
+        yield 'Finite geometry extends beyond signed 64-bit grid coordinates'
+        return
     if bounds:
         actual = type(domain.geometry_bounds)()
         fill_box3d(actual, *bounds)
+        # Without a physical box, the exporter uses the stored bounds
+        # directly for a zero field margin, including an open exterior.
         if has_box:
             problem = geometry_outside_problem(domain.box, actual, 'the physical domain')
-            if problem:
-                yield problem
+        elif domain.HasField('geometry_bounds'):
+            problem = geometry_outside_problem(domain.geometry_bounds, actual, 'the implicit field')
+        else:
+            problem = 'An implicit field needs the finite geometry bounds'
+        if problem:
+            yield problem
         if ref.exterior == ref.GROUNDED and ref.HasField('box'):
             problem = geometry_outside_problem(ref.box, actual, 'the GROUNDED exterior wall box')
             if problem:
