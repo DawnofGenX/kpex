@@ -39,9 +39,14 @@ def test_installed_project_and_protobuf_module_names(installed_wheel: InstalledW
 from importlib import import_module, metadata
 
 from kpex.version import __version__
+from kpex.common.pex_input import read_pex_input
+from kpex_protobuf.kpex.request.pex_input_pb2 import PEXInput
+from kpex_protobuf.kpex.result.pex_result_pb2 import RCX25ExtractionSettings
 from kpex_protobuf.kpex.pex25d import pex25d_scene_pb2, pex25d_units_pb2
 
 assert metadata.version('kpex') == __version__
+assert callable(read_pex_input)
+assert type(PEXInput().settings) is RCX25ExtractionSettings
 scene = pex25d_scene_pb2.PEX25DScene()
 assert type(scene.units) is pex25d_units_pb2.Units
 assert import_module(type(scene).__module__) is pex25d_scene_pb2

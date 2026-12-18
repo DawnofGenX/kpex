@@ -55,6 +55,7 @@ from kpex.klayout.lvsdb_extractor import KLayoutExtractionContext
 from kpex.klayout.rex_core import extract_resistor_network
 from kpex.kpex_cli import KpexCLI
 from kpex.pex25d.diagnostics import ExitCode
+from kpex.rcx25.extractor import RCX25Extractor
 from kpex.run_result import NETLIST_KINDS, RESULT_FILE_NAME, FileKind
 from kpex.util.disjoint_sets import DisjointSets
 from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ExtractionConnectivity
@@ -131,7 +132,7 @@ def extract_again(out_dir: Path, design: Design, result_path: Path, *arguments: 
     """
     Writes the netlists of a saved result, failing if it extracts, or reads or prepares an LVS database
     """
-    with mock.patch('kpex.kpex_cli.RCX25Extractor', side_effect=AssertionError('extracts')), \
+    with mock.patch.object(RCX25Extractor, '__init__', side_effect=AssertionError('extracts')), \
             mock.patch('klayout.db.LayoutVsSchematic', side_effect=AssertionError('reads an LVS database')), \
             mock.patch.object(KLayoutExtractionContext, 'prepare_extraction',
                               side_effect=AssertionError('prepares an LVS database')):
@@ -254,7 +255,8 @@ def test_connectivity_snapshot_replaced_after_writing_is_not_published(tmp_path:
     assert "nfet_li1_k25d_pex_connectivity.pb' has changed (SHA256 mismatch)" in ' '.join(run.output.split())
 
 
-def test_extraction_rejects_technology_swapped_after_preparation(tmp_path: Path):
+@pytest.mark.parametrize('change', ['other-catalog', 'changed-coefficients'])
+def test_extraction_rejects_technology_swapped_after_preparation(tmp_path: Path, change: str):
     from typing import Any
     from kpex.pdk_config import PDK
     from kpex.rcx25.extraction_results import ExtractionResults
@@ -262,7 +264,13 @@ def test_extraction_rejects_technology_swapped_after_preparation(tmp_path: Path)
 
     # This other technology maps none of the plates. Previously that yielded a successful empty result.
     design = Design(PDKName.SKY130A, ('test_patterns', 'overlap_plates_100um_x_100um_li1_m1.gds.gz'))
-    other = TechInfo.from_catalog(PDK.GF180MCUD.config.tech_catalog_path, None)
+    if change == 'other-catalog':
+        other = TechInfo.from_catalog(PDK.GF180MCUD.config.tech_catalog_path, None)
+    else:
+        # A stale selection still names the original digest after an in-place edit.
+        other = TechInfo.from_catalog(PDK.SKY130A.config.tech_catalog_path, None)
+        for row in other.tech.process_parasitics.capacitance.overlaps:
+            row.capacitance *= 2
     run_engine = KpexCLI.run_kpex_2_5d_engine
 
     def with_other_technology(cli: KpexCLI, **arguments: Any) -> ExtractionResults:
@@ -655,7 +663,7 @@ def extract_again_with_its_lvs(out_dir: Path, result_path: Path, *arguments: str
     """
     cli = KpexCLI()
     with mock.patch.dict(os.environ, {'KPEX_KLAYOUT_EXE': '/nonexistent'}), \
-            mock.patch('kpex.kpex_cli.RCX25Extractor', side_effect=AssertionError('extracts')), \
+            mock.patch.object(RCX25Extractor, '__init__', side_effect=AssertionError('extracts')), \
             mock.patch.object(KpexCLI, 'create_lvsdb', side_effect=AssertionError('runs LVS')), \
             mock.patch('klayout.db.LayoutVsSchematic', side_effect=AssertionError('reads an LVS database')):
         code, output = run_cli(cli.main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'RC',
@@ -1057,7 +1065,7 @@ def test_result_of_a_field_solver_is_rejected(tmp_path: Path):
 
 def test_lvs_database_left_out_is_rejected(tmp_path: Path, nfet_result: Path):
     # A result of --lvsdb has no LVS database next to it: without --lvsdb, the run would have to run LVS
-    with mock.patch('kpex.kpex_cli.RCX25Extractor', side_effect=AssertionError('extracts')), \
+    with mock.patch.object(RCX25Extractor, '__init__', side_effect=AssertionError('extracts')), \
             mock.patch.object(KpexCLI, 'create_lvsdb', side_effect=AssertionError('runs LVS')):
         code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'RC',
                                                 '--gds', NFET.gds_path, '--out-dir', str(tmp_path / 'again'),

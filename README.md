@@ -395,12 +395,52 @@ as are instances whose terminals are on other nets than in the schematic.
 
 The devices keep the parameters of the schematic, without those of the layout (e.g. `AS`, `AD`, `PS`, `PD`).
 
+## Prepare a capacitance extraction
+
+To separate preparation from calculation, save the circuit, geometry, selected technology and
+extraction settings in one `PEXInput` file. For example, either prepare a layout and stop, or
+save the input while extracting from an existing LVS database.
+
+```bash
+kpex extract --pdk sky130A --2.5D --mode CC --gds inv.gds --prepare-only --out-pex-input inv.pb
+kpex extract --pdk sky130A --2.5D --mode C --lvsdb inv.lvsdb.gz --out-pex-input inv_c.pb
+```
+
+- `--prepare-only` skips the parasitic calculation, electrical result and netlists. Without an explicit
+  path it writes `<cell>_k25d_pex_input.pb` in the run directory
+- Give `--out-pex-input` a new path ending in `.pb` for binary protobuf or `.pb.json` for protobuf JSON
+- Use `--mode C` or `--mode CC` without a schematic, cuts, exclusions or device capacitance checks
+- Use a separate `--out-dir` if preparing a layout would replace the LVS database of a previous result
+
 ## Netlists of a saved extraction result
 
 Before it writes any netlist, the 2.5D engine saves its result into the run directory as
 `<cell>_k25d_pex_result.pb`, or with `--pex-result-format json` as protobuf JSON, `<cell>_k25d_pex_result.pb.json`.
-`--from-result` writes the netlists of such a result again, without extracting,
-e.g. in another format or after a fix of a netlist writer:
+
+### Extraction from a prepared input
+
+The first command extracts capacitances from `inv.pb` alone. The second uses the resulting values
+to write the netlists again without extracting. This example assumes the cell is named `inv`.
+
+```bash
+kpex extract --2.5D --from-pex-input inv.pb --out-dir extracted
+kpex extract --2.5D --from-pex-input inv.pb --out-dir grounded \
+    --from-result extracted/inv__inv/inv_k25d_pex_result.pb --coupling grounded
+```
+
+The input supplies the technology, corner, cell, `C` or `CC` mode, device handling, halo, scaling,
+dielectric filter and port labels. If you give any of those options, they must match.
+`C` writes grounded capacitances. `CC` also allows grounded output if the netlist keeps the
+intentional capacitor models.
+
+The input and result may move independently. Give the exact input file used to extract the result.
+Even a whitespace change in protobuf JSON changes its fingerprint. KPEX reads neither the original
+layout nor the LVS database or catalog. This result needs no separate geometry or connectivity files.
+
+### Netlists from a layout-based result
+
+For a result extracted from a layout or LVS database, give the original inputs and extraction settings.
+For example, to write the netlists again in a different format, run
 
 ```bash
 kpex extract --pdk sky130A --2.5D --mode RC --gds inv.gds --schematic inv.spice \

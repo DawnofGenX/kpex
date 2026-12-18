@@ -741,7 +741,7 @@ Keys (`format_version` 1, which goes up when a key is removed or changes its mea
 - `engines`: e.g. `["KPEX/2.5D"]`, as the netlists name them, `mode`: the `--mode` of the 2.5D engine
 - `inputs`: `gds`, `lvsdb` and `schematic`, each a path or `null`, and
   `device_capacitance_references` when `--check-device-caps` is requested,
-  `pex_result` with `--from-result`
+  `pex_result` with `--from-result` and `pex_input` with `--from-pex-input`
 - `stage`: the stage the run was in when it ended or was killed: `arguments`, `magic`, `lvs`,
   `fastercap`, `fastcap2`, `2.5d` or `pex25d`, and `done` after exit code 0
 - `exit_code`: `null` until the run ends, so also of a run that is killed or interrupted
@@ -758,8 +758,8 @@ Keys (`format_version` 1, which goes up when a key is removed or changes its mea
   of the run, e.g. its log), the netlists also with `format` (`spice`, `vacask` or `dspf`), `reduced` and
   `ports`, as the `.SUBCKT` line of the cell has them (`null` for VACASK, which names them differently)
   - kinds: `netlist`, `out_netlist` (`--out-netlist`), `netlist_csv`, `capacitance_matrix`, `report`,
-    `lvsdb`, `log`, `pex25d_file`, `pex25d_scene`, `pex_result` (the saved electrical result)
-    and `connectivity_snapshot` (the circuit that a saved result refers to)
+    `lvsdb`, `log`, `pex25d_file`, `pex25d_scene`, `pex_input` (the prepared input), `pex_result`
+    (the saved electrical result), `connectivity_snapshot` and `extraction_geometry`
   - not the intermediate files, e.g. the layout dumps and the solver input
 - `warnings`, `errors`: as logged (`--log-level error` leaves out the warnings)
 - the keys of what a run didn't get to, e.g. `devices` before LVS, or `halo_um` of MAGIC, are `null`
@@ -778,12 +778,17 @@ as saved. It has:
   dielectric filter and the exclusion options
 - what the exclusions removed: the IDs of the devices, the floating nets, the nets only cut cells name
 - the input provenance in `PEXResult.inputs` (`kpex.result.ExtractionInputProvenance`), including the
-  technology selection with its `resolved_technology_sha256` and the SHA256 of the `--gds` and
-  `--schematic` files
-- the LVS database: the one the run's LVS wrote, as an artifact of the result's directory, or the
-  `--lvsdb` file, by its SHA256
-- the connectivity snapshot and the extraction geometry of the run (see below), as artifacts of the
-  result's directory
+  technology selection with its `resolved_technology_sha256`
+
+A result from `--from-pex-input` records the SHA256 of the supplied file in `inputs.pex_input`.
+The recorded path is for provenance only. `--from-result` requires the caller to supply that input
+again. KPEX checks its exact bytes, technology selection, extraction settings, database unit and
+connectivity against the result before writing the netlists. Neither run reads the original design
+files or catalog, and neither writes separate connectivity or geometry files.
+
+A layout-based result records the fingerprints of the supplied `--gds`, `--schematic`
+and `--lvsdb` files. When the run performed LVS it records the generated database as an artifact.
+It also records the connectivity snapshot and extraction geometry as artifacts beside the result.
 
 A capacitance is between two node references, one per netlist node: a net with the ID of a node
 of its resistor network, or a net alone where no node of its network carries the name of the net.
@@ -802,7 +807,7 @@ Two extractions of the same inputs save the same connectivity snapshot, extracti
 with the same node IDs, but for resistances, which can differ in the last place.
 
 `kpex extract --2.5D --from-result PATH` writes the netlists of a result again (see the README).
-Before it reads the layout, it compares the result with the run:
+For a layout-based result it checks the following before reading the layout.
 - the SHA256 of the resolved technology
 - each extraction setting, by its option
 - the SHA256 of `--lvsdb`, `--gds` and `--schematic`, and that the run has the same inputs as the result
@@ -824,14 +829,15 @@ It skips the layer dumps, the exclusions, the extraction and the report, and kee
   lacks, or a resistance that is not finite and ≥ 0
 - with a capacitance on a node that the network of its net lacks, between a node and itself,
   twice between the same nodes, or not finite and ≥ 0
-- without its inputs, its connectivity snapshot, or a SHA256 of the technology, LVS database, layout
-  or schematic
+- with missing or mixed input sources, or a missing or invalid SHA256 for the technology or any supplied file
+- with a prepared input for any mode except `C` or `CC`
+- without the connectivity snapshot of a layout-based result
 - whose connectivity snapshot, extraction geometry or LVS database artifact is missing, a symlink,
   outside the result's directory or changed
 
 ### Extraction connectivity
 
-Before it extracts, the 2.5D engine saves the circuit of the extraction as
+Before extracting from a layout or LVS database, the 2.5D engine saves the circuit as
 `<cell>_k25d_pex_connectivity.pb`, or `.pb.json` with `--pex-result-format json`, a
 `kpex.connectivity.ExtractionConnectivity` with `schema_version` 1, listed as `connectivity_snapshot`.
 It is the LVS netlist as prepared for the extraction: nets named uniquely, after labels and the
@@ -863,6 +869,34 @@ It has neither geometry, which the extraction geometry has, nor technology data.
 
 The extraction rejects a snapshot that its reader would reject, and writes none.
 
+### Prepared capacitance input
+
+`kpex extract --2.5D` with `--out-pex-input PATH` saves one `kpex.request.PEXInput` with
+`schema_version` 1 before calculating capacitances. With `--prepare-only` the run stops after
+writing this input. The run metadata still lists it as `pex_input`. The suffix selects binary
+protobuf (`.pb`) or protobuf JSON (`.pb.json`), independently of `--pex-result-format`.
+The reader and writer accept files up to and including 256 MiB in either encoding.
+
+A prepared input contains `ExtractionConnectivity`, `ExtractionGeometry`, the resolved
+`Technology`, its `TechnologySelectionRecord` and the effective `RCX25ExtractionSettings`.
+The selection records the corner and dataset identities. The resolved technology keeps its
+original side halo. The engine applies the halo in the settings after validation. The layout,
+LVS database and catalog paths record provenance only. Reading the input never opens them.
+
+`kpex.common.pex_input.read_pex_input` checks the message and the relationships between its parts.
+
+- Geometry names the SHA256 of the deterministic binary encoding of the embedded connectivity,
+  including when the file uses protobuf JSON
+- The resolved technology must match its recorded digest and the selected resistance,
+  capacitance and process stack digests
+- `content_sha256` covers the deterministic binary encoding of the whole input with this field
+  cleared. Reformatting JSON or reordering map entries leaves this digest unchanged
+- A supplied file SHA256 covers the exact bytes parsed, including JSON whitespace
+
+The checks detect changed data and inconsistent inputs. They do not authenticate the producer.
+The binary digests use the project's protobuf implementation. Deterministic serialization does
+not guarantee identical bytes across protobuf implementations or schema changes.
+
 ### Extraction geometry
 
 After the snapshot, the 2.5D engine saves the shapes of its circuit as `<cell>_k25d_pex_geometry.pb`,
@@ -873,11 +907,10 @@ The snapshot identifies the cell, substrate net and terminal pairs whose couplin
 model. Computing capacitances from these inputs still needs KLayout regions and the report writer.
 Only modes `R` and `RC` need a resistance extractor for the network and its node locations.
 
-The connectivity snapshot and geometry alone do not identify their technology. When using saved inputs,
-supply the accompanying `ExtractionInputProvenance.technology` and the matching catalog selection. The engine
-checks the digest of the resolved catalog data, as `--from-result` does. An effective `--halo` belongs
-to the extraction settings and leaves the recorded digest unchanged. Empty geometry and layers
-filtered out by device models can legitimately yield no capacitances.
+The live and saved calculations check the resolved technology digest before applying the effective
+`--halo` from the settings. Low-level callers of `RCX25Extractor` supply the matching catalog selection
+and apply the halo themselves. Empty geometry and layers filtered out by device models can legitimately
+yield no capacitances.
 
 Only callers that prepare the inputs together in memory, such as calibration, can pass
 `recorded_technology=None` to `RCX25Extractor`. They must ensure that the technology matches the
