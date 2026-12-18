@@ -216,6 +216,70 @@ def test_surviving_named_region_trace_and_negative_deposit(tmp_path: Path):
     assert (box(4.05, 1.99, 5.95, 2.01) - by_name['SIG'].copper[1]).is_empty()
 
 
+@pytest.mark.parametrize('mode', ['', 'G74*', 'G75*G74*', 'G75*', 'G74*G75*'])
+def test_copper_arc_needs_quadrant_mode_at_the_draw(tmp_path: Path, mode: str):
+    pads = flash(2, 3) + '\n' + flash(6, 3)
+    path = f'{mode}D11*\nX2000000Y3000000D02*\nG02X6000000Y3000000I2000000J0D01*'
+    top = image('Copper,L1,Top', pads + '\n' + path, definitions='%ADD10R,2X2*%\n%ADD11C,0.3*%')
+    job = write_job(tmp_path, board(top))
+    if not mode.endswith('G75*'):
+        with pytest.raises(GerberError, match=r'top\.gbr:13: .*G75'):
+            read_artwork(job)
+        return
+    net, = reconstruct_nets(read_artwork(job), drill_free=True).components
+    # Clockwise from west to east goes through the top of the 2 mm radius circle.
+    assert (box(3.95, 4.95, 4.05, 5.05) - net.copper[1]).is_empty()
+    assert (box(3.95, 2.95, 4.05, 3.05) & net.copper[1]).is_empty()
+
+
+@pytest.mark.parametrize('mode', ['', 'G74*', 'G75*'])
+def test_gerber_drill_arc_with_modal_interpolation(tmp_path: Path, mode: str):
+    path = f'D10*\nG03*\nX4000000Y4000000D02*\n{mode}X6000000Y4000000I1000000J0D01*'
+    drill = image('Plated,1,2,PTH', path, definitions='%ADD10C,0.5*%')
+    if mode != 'G75*':
+        with pytest.raises(GerberError, match=r'holes\.gbr:9: .*G75'):
+            drill_job(tmp_path, drill, 'gbr')
+        return
+    pcb = drill_job(tmp_path, drill, 'gbr')
+    assert (box(4.95, 2.98, 5.05, 3.02) - pcb.bores).is_empty()
+    assert any(not c.barrel.is_empty() for c in pcb.components)
+
+
+@pytest.mark.parametrize('x', [3999999, 4000000, 4000001])
+def test_single_quadrant_arc_at_ninety_degrees(tmp_path: Path, x: int):
+    # One grid step either side of the upper endpoint changes the sweep.
+    path = f'D10*\nG74*\nX2000000Y3000000D02*\nG02X{x}Y5000000I2000000J0D01*'
+    top = image('Copper,L1,Top', path, definitions='%ADD10C,0.3*%')
+    job = write_job(tmp_path, board(top))
+    if x > 4000000:
+        with pytest.raises(GerberError, match=r'top\.gbr:9: .*G74'):
+            read_artwork(job)
+        return
+    copper = read_artwork(job).copper[1]
+    # The midpoint of the quarter circle is (4 - sqrt(2), 3 + sqrt(2)).
+    assert (box(2.55, 4.38, 2.62, 4.45) - copper).is_empty()
+
+
+def test_counterclockwise_quarter_circle_before_inch_grid_rounding(tmp_path: Path):
+    # G74 supplies the magnitude of the westward offset. Snapping first
+    # makes the chord's X component 1 nm larger than the radius.
+    path = 'D10*\nG74*\nX150002Y100000D02*\nG03X100001Y150001I50001J0D01*'
+    top = image('Copper,L1,Top', path, definitions='%ADD10C,0.01*%', units='IN')
+    copper = read_artwork(write_job(tmp_path, board(top))).copper[1]
+    # Centre near (2.54, 2.54) mm and radius 1.27 mm.
+    assert (box(3.41, 3.41, 3.46, 3.46) - copper).is_empty()
+
+
+def test_repeat_cannot_supply_a_missing_region_arc_mode(tmp_path: Path):
+    # Replaying a mixed-polarity repeat adds synthetic modal settings for
+    # the renderer. Only the original stream can establish the arc mode.
+    region = ('%SRX2Y1I4J0*%\n%LPD*%\nG36*\nX1000000Y3000000D02*\nX2000000Y3000000D01*\n'
+              'G03*\nX1000000Y3000000I-500000J0*\nG37*\n%SR*%')
+    job = write_job(tmp_path, board(image('Copper,L1,Top', region)))
+    with pytest.raises(GerberError, match=r'top\.gbr:12: .*G75'):
+        read_artwork(job)
+
+
 def test_xnc_arc_slot_matches_independent_semicircle(tmp_path: Path):
     data = board(image('Copper,L1,Top', flash(2, 3)))
     data['arc.xnc'] = nc('NonPlated,1,2,NPTH', 'G00X4Y4\nM15\nG03X6Y4A1\nM16')
