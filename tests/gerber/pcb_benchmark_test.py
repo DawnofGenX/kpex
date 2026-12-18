@@ -25,6 +25,7 @@
 """PCB line examples: check the actual copper, spacing and the independent holdout."""
 
 import json
+import os
 from pathlib import Path
 import shlex
 import shutil
@@ -260,16 +261,35 @@ def test_comparison_rejects_boolean_matrix_entries(
     assert error.err and not error.out
 
 
-def test_refinement_needs_distinct_reports_at_every_length(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+@pytest.mark.parametrize('preserve_metadata', [False, True], ids=['copy', 'same-size-and-time'])
+def test_refinement_needs_distinct_reports_at_every_length(
+        tmp_path: Path, capsys: pytest.CaptureFixture[str], preserve_metadata: bool):
     fine, coarse = air_reports(tmp_path / 'fine', 22.65), air_reports(tmp_path / 'coarse', 22.25)
+    if preserve_metadata:
+        # A replacement can keep both size and timestamp. JSON whitespace
+        # makes the file sizes equal regardless of float formatting.
+        reports = (Path(fine[-1]), Path(coarse[-1]))
+        size = max(path.stat().st_size for path in reports)
+        for path in reports:
+            path.write_bytes(path.read_bytes().ljust(size))
+            os.utime(path, (1_700_000_000, 1_700_000_000))
     args = ['--air', *fine, '--coarse', *coarse, '--residual-budget-ff', '10']
     assert summarize.main(args) == 0
     assert 'Refinement change = 1.77%' in capsys.readouterr().out
     # Copying only the longest report would bring the change below 1%.
-    shutil.copyfile(fine[-1], coarse[-1])
+    copy = shutil.copy2 if preserve_metadata else shutil.copyfile
+    copy(fine[-1], coarse[-1])
     assert summarize.main(args) == 2
     error = capsys.readouterr()
     assert '40' in error.err and not error.out
+
+
+def test_missing_coarse_report_returns_usage_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]):
+    fine, coarse = air_reports(tmp_path / 'fine', 22.65), air_reports(tmp_path / 'coarse', 22.25)
+    Path(coarse[-1]).unlink()
+    assert summarize.main(['--air', *fine, '--coarse', *coarse, '--residual-budget-ff', '10']) == 2
+    error = capsys.readouterr()
+    assert '40.json' in error.err and not error.out
 
 
 def test_distinct_reports_can_have_equal_slopes(tmp_path: Path, capsys: pytest.CaptureFixture[str]):

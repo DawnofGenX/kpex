@@ -25,7 +25,6 @@
 """Fit line capacitance, retaining directional error and an independent 30 mm holdout."""
 
 import argparse
-import filecmp
 from pathlib import Path
 import sys
 from typing import Final, List, Optional, Sequence, Tuple
@@ -36,6 +35,7 @@ from scipy.special import ellipk
 
 from kpex.calibration.length_fit import LengthFit, LengthFitPolicy, LengthObservation, fit_length_series
 from kpex.calibration.validation import CalibrationError
+from kpex.common.artifacts import ArtifactError, sha256_file
 from kpex.common.capacitance_evaluation import charge_rows, validate_matrix_metadata
 from kpex.fastercap.fastercap_error import FasterCapError
 from kpex.fastercap.numerical_report import read_numerical_report
@@ -149,9 +149,9 @@ def summarize(args: argparse.Namespace, coupon: Coupon):
         results.append(('-C[SIG;KPEX_EXTERIOR]', fit(fine, policy, 'SIG', 'KPEX_EXTERIOR')))
     if args.coarse:
         for length, fine_path, coarse_path in zip(LENGTHS_MM, args.reports, args.coarse, strict=True):
-            # A copy is no more evidence of refinement than another name
-            # for the same file. Equal fitted slopes can still be legitimate.
-            if fine_path.samefile(coarse_path) or filecmp.cmp(fine_path, coarse_path, shallow=False):
+            # Compare the current bytes on every call. A new copy can keep
+            # both the size and timestamp of the previous report.
+            if sha256_file(fine_path) == sha256_file(coarse_path):
                 raise ValueError(f'Use distinct coarse and fine reports at {length} mm for the refinement check')
         coarse = fit(fastercap_matrices(coupon, args.coarse), policy)
         results.append(('Coarse C[SIG;SIG]', coarse))
@@ -196,7 +196,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     coupon = Coupon.from_options(parser, args)
     try:
         summarize(args, coupon)
-    except (CalibrationError, FasterCapError, OSError, ParseError, ValueError, RecursionError) as exc:
+    except (ArtifactError, CalibrationError, FasterCapError, OSError, ParseError, ValueError, RecursionError) as exc:
         print(f'{parser.prog}: {exc}', file=sys.stderr)
         return 2
     return 0
