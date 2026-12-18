@@ -327,4 +327,24 @@ def drill_regions(board: BoardArtwork, drill_free: bool) -> Tuple[kdb.Region, kd
         (plated if item.function.startswith('Plated,') else nonplated).insert(region)
     if drill_free and not (plated.is_empty() and nonplated.is_empty()):
         raise GerberError('Board declared drill-free contains drill geometry')
-    return plated.merged(), nonplated.merged()
+    # XNC §2.8 includes closed milling paths. Merge the swept tool areas
+    # across all files of each plating class before removing islands:
+    # separate slots and overlapping tool ends can also complete a cut.
+    plated, nonplated = plated.merged(), nonplated.merged()
+    bores = plated | nonplated
+    if not bores.holes().is_empty():
+        swept = bores
+        plated, nonplated = plated.hulls().merged(), nonplated.hulls().merged()
+        bores = plated | nonplated
+
+        # The profile may describe a blank around the actual board. If
+        # only the enclosed material carries copper after the tool passes,
+        # the remaining frame cannot be assumed to be the retained board.
+        def retains_copper(removed: kdb.Region) -> bool:
+            return any(not (foil - removed).is_empty() for foil in board.copper.values())
+
+        if not retains_copper(bores) and retains_copper(swept):
+            raise GerberError('Closed rout encloses all surviving copper, specify the retained board in the profile')
+    if (board.profile - bores).merged(True, 0).count() != 1:
+        raise GerberError('Drilling must leave one connected board, specify the retained outline in the profile')
+    return plated, nonplated
