@@ -1,8 +1,9 @@
 # Capacitance per metre of straight PCB traces
 
 Generate a line, resolve it once and export that same scene for each solver.
-The report fits the signal load `Cii(L) = C′L + Cend`. A good fit alone leaves
-mesh convergence and physical accuracy open.
+The report fits the total capacitance of `SIG` as `Cii(L) = C′L + Cend`.
+The slope `C′` is the capacitance per unit length in pF/m. A good fit alone
+leaves mesh convergence and physical accuracy open.
 
 ## Cross sections
 
@@ -110,7 +111,7 @@ python -m examples.pcb.microstrip.summarize --layers 4 --grounded-box \
 ```
 
 The fit uses 10, 20 and 40 mm. The intercept accounts for both ends.
-The held-out error at 30 mm is predicted minus simulated load, normalized
+The held-out error at 30 mm is predicted minus simulated `Cii`, normalized
 by `C′ × 30 mm`. In the table `C[drive;body]` denotes the charge induced on
 `body` by unit voltage on `drive`. Mutual terms keep both directions. The
 closed-box diagnostic sums induced charge including the wall, divided by
@@ -156,7 +157,7 @@ the foil thickness, end treatment and reference boundary.
 `FasterCap 6.4.0` used `b = 0.2` and maximum initial triangle areas of 2.0
 and 0.5 mm². The two-layer board used the physical 1.510 mm core.
 
-| Board | Signal load C′, 2.0 mm² | Signal load C′, 0.5 mm² | 30 mm simulated / predicted, 0.5 mm² | Holdout error |
+| Board | `C′`, 2.0 mm² | `C′`, 0.5 mm² | 30 mm `Cii` simulated / predicted, 0.5 mm² | Holdout error |
 | --- | ---: | ---: | ---: | ---: |
 | 2 layers | 41.19 pF/m | 41.95 pF/m | 1.2678 / 1.2746 pF | +6.84 fF (+0.54%) |
 | 4 layers | 63.50 pF/m | 72.80 pF/m | 2.1768 / 2.1854 pF | +8.56 fF (+0.39%) |

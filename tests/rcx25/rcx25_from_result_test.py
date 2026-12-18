@@ -713,6 +713,25 @@ def test_linked_files_safe_for_lvs_cache(tmp_path: Path, name: str, hit: bool):
     read_pex_result(run.result_path)
 
 
+def test_out_result_records_unsafe_cache_after_run_directory_is_known(tmp_path: Path):
+    output, cache, metadata = tmp_path / 'out', tmp_path / 'cache', tmp_path / 'run.json'
+    options = ('--mode', 'CC', '--cache-lvs', 'y', '--cache-dir', str(cache), '--out-result', str(metadata))
+    first = extract_with_its_lvs(output, *options)
+    assert first.code == 0, first.output
+    assert json.loads(metadata.read_text(encoding='utf-8'))['stage'] == 'done'
+    # Validation rejects this link after identifying the run but before deciding on metadata.
+    database = nfet_cache_directory(cache) / 'nfet_li1.lvsdb.gz'
+    external = database.rename(tmp_path / 'earlier.lvsdb.gz')
+    database.symlink_to(external)
+    retry = extract_with_its_lvs(output, *options)
+    assert retry.code == 1, retry.output
+    failure = json.loads(metadata.read_text(encoding='utf-8'))
+    assert (failure['stage'], failure['exit_code']) == ('arguments', 1)
+    assert Path(failure['run_dir']).samefile(first.result_path.parent)
+    assert any('Unsafe preparation file' in message and str(database) in message for message in failure['errors'])
+    assert database.samefile(external)
+
+
 @pytest.mark.parametrize('case,created_by', [
     ('database-directory', None), ('fingerprint-directory', None), ('same-database', None),
     ('same-directory', None), ('fingerprint-pipe', None), ('linked-pipe', None),

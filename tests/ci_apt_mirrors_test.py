@@ -31,6 +31,7 @@ import runpy
 import shutil
 import socket
 import subprocess
+import textwrap
 import threading
 from typing import Dict
 
@@ -177,6 +178,16 @@ def test_missing_mirror_list_fails_without_configuration(apt_dir: Path):
     with pytest.raises(FileNotFoundError):
         configure_apt(apt_dir)
     assert not (apt_dir / "apt.conf.d/zzz-kpex-network").exists()
+
+
+def test_gmsh_install_keeps_installed_libraries():
+    workflow = (SCRIPT.parents[2] / "workflows/ci-cd.yml").read_text(encoding="utf-8")
+    install, = (line.split() for line in workflow.splitlines()
+                if "apt-get install" in line and "libglu1-mesa" in line)
+    # Dropping libgomp1 would break a fresh image. Request it without
+    # pulling in the GCC upgrade chain on runners where it is present.
+    assert "libgomp1" in install
+    assert "--no-upgrade" in install
 
 
 def test_downloads_are_bounded_and_update_errors_fail(apt_dir: Path):
@@ -348,6 +359,28 @@ def test_mixed_stanza_enablement_matches_apt(apt_dir: Path, apt_env: Dict[str, s
         assert source.read_text(encoding="utf-8") == contents
 
 
+@pytest.mark.parametrize("separator", ["", " ", "\t", " \t "])
+def test_deb822_stanza_boundary_matches_apt(apt_dir: Path, apt_env: Dict[str, str], separator: str):
+    # In a single stanza APT uses the last URIs field. Counting the first
+    # one as an archive would let us disable the only active source.
+    source = apt_dir / "sources.list.d/ubuntu.sources"
+    archive = "https://archive.ubuntu.com/ubuntu/"
+    contents = (f"Types: deb\nURIs: {archive}\nSuites: noble\nComponents: main\n{separator}\n"
+                f"Types: deb\nURIs: {RUNNER_FEED}\nSuites: nova\nComponents: main\n")
+    source.write_text(contents, encoding="utf-8")
+    requests = _update_uris(apt_env)
+    assert RUNNER_FEED in requests
+    if archive in requests:
+        configure_apt(apt_dir)
+        assert MIRROR_URI in _update_uris(apt_env)
+        assert RUNNER_FEED not in _update_uris(apt_env)
+    else:
+        with pytest.raises(ValueError, match="No active Ubuntu archive"):
+            configure_apt(apt_dir)
+        assert source.read_text(encoding="utf-8") == contents
+        assert not (apt_dir / "apt.conf.d").exists()
+
+
 def test_native_apt_accepts_generated_sources_and_effective_limits(apt_dir: Path, apt_env: Dict[str, str]):
     source = apt_dir / "sources.list.d/ubuntu.sources"
     source.write_text("Types: deb\nURIs: http://us-west-2.ec2.archive.ubuntu.com/ubuntu/\n"
@@ -381,6 +414,48 @@ def test_native_apt_accepts_generated_sources_and_effective_limits(apt_dir: Path
     assert "noble-security/InRelease" in requests
     assert ELMER_PPA + "dists/noble/InRelease" in requests
     assert "packages.microsoft.com" not in requests
+
+
+@pytest.mark.parametrize("failure,attempts", [("update", 1), ("download", 1), ("download", 99), ("install", 1)])
+def test_elmer_download_recovery(tmp_path: Path, failure: str, attempts: int):
+    bash = shutil.which("bash")
+    if os.name != "posix" or not bash:
+        pytest.skip("The plugin job uses Bash on Ubuntu")
+    workflow = (SCRIPT.parents[2] / "workflows/ci-cd.yml").read_text(encoding="utf-8")
+    step = workflow.split('name: "Install Elmer FEM"', 1)[1].split("\n    - name:", 1)[0]
+    # Exercise the actual step with no executables on PATH. Simulate an
+    # archive error before unpacking and a separate, permanent install error.
+    stub = """
+    count=0
+    sleep() { :; }
+    sudo() {
+        case "$*" in
+            add-apt-repository*) return 0 ;;
+            *update*) phase=update ;;
+            *--download-only*) phase=download ;;
+            *elmerfem-csc*) phase=install ;;
+            *) return 2 ;;
+        esac
+        echo "$phase"
+        if [[ "$phase" == "$FAILURE" && $count -lt $ATTEMPTS ]]; then
+            count=$((count + 1))
+            return 100
+        fi
+        return 0
+    }
+    """
+    result = subprocess.run([bash, "-e", "-c", stub + textwrap.dedent(step.split("run: |", 1)[1])],
+                            env={"PATH": str(tmp_path), "FAILURE": failure, "ATTEMPTS": str(attempts)},
+                            capture_output=True, encoding="utf-8", timeout=5)
+    phases = result.stdout.splitlines()
+    if attempts > 1:
+        assert result.returncode == 100 and "install" not in phases, result.stderr
+        assert 1 < phases.count("download") <= 3, result.stderr
+    elif failure == "install":
+        assert result.returncode == 100 and phases.count("install") == 1, result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+        assert phases.count(failure) == 2 and phases[-1] == "install", result.stderr
 
 
 class _QuietHandler(SimpleHTTPRequestHandler):

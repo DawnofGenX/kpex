@@ -380,6 +380,42 @@ def test_exported_oblique_prism_preserves_its_outline_and_volume(
     assert_closed_panels(generator)
 
 
+@pytest.mark.parametrize('dielectric', [False, True])
+@pytest.mark.parametrize('shift', [2, 65536, None], ids=['two-check-steps', 'one-dbu', 'rounded-to-dbu'])
+def test_check_oblique_rim_with_independent_subdivisions(
+        tmp_path: Path, dielectric: bool, shift: Optional[int]):
+    # The wall divides the longest edge in quarters. The horizontal mesh
+    # also inserts non-dyadic points, off the integer line after rounding.
+    shape = kdb.Polygon([kdb.Point(7685, 5538), kdb.Point(6426, 8316),
+                         kdb.Point(3866, 10631), kdb.Point(17108, 5712)])
+    builder = FasterCapModelBuilder(dbu=0.001, k_void=1.0, delaunay_amax=50, delaunay_b=0.5)
+    generator = extruded_prism(builder, shape, kdb.Box(20000, 0, 21000, 1000), dielectric, z=0, height=1)
+    text = prism_deck(generator, tmp_path)
+    # Shoelace area in µm² times a 1 µm extrusion.
+    volume = exported_surface_summary({'prism.geo': text})['prism.geo'][7]
+    assert abs(volume) == pytest.approx(22.229375, rel=1e-11)
+    assert_closed_panels(generator)
+    assert prism_deck(generator, tmp_path) == text
+
+    # Only move interior subdivisions of the bottom rim. Two fine-grid
+    # steps exceed the rounding bound on this slope. Snapping to whole
+    # DBUs reproduces the gap from integer triangulation before #855.
+    def displace(p: Point) -> Point:
+        if 3.866 < p.x < 17.108 and abs((p.x - 3.866) * 4.919 + (p.y - 10.631) * 13.242) < 1e-10:
+            if shift is None:
+                return Point(round(p.x / builder.dbu) * builder.dbu,
+                             round(p.y / builder.dbu) * builder.dbu, p.z)
+            return Point(p.x, p.y + shift * builder.dbu / 65536, p.z)
+        return p
+
+    panels = generator.diel_data if dielectric else generator.cond_data
+    for triangles in panels.values():
+        for i, t in enumerate(triangles):
+            if all(p.z == 0 for p in t):
+                triangles[i] = Triangle(*(displace(p) for p in t))
+    assert any('open surface' in msg for msg in panel_errors(generator))
+
+
 def test_refined_oblique_wall_follows_clipped_conductor_at_every_height():
     # Clipping the tall triangular prism leaves a shorter segment on the same
     # (4,3) plane. Refined vertices must translate with the input geometry.

@@ -971,7 +971,7 @@ class FasterCapModelGenerator:
             else:
                 edge_set.add(e)
 
-        self._split_edges(edge_set)
+        self._split_edges(edge_set, fractional_rims=bool(self._wall_vertices))
 
         for e in edge_set:
             if e.reversed() not in edge_set:
@@ -981,10 +981,10 @@ class FasterCapModelGenerator:
         return errors
 
     def _check_dbu(self) -> float:
-        # The double-precision mesh bisects constrained segments. Preserve
-        # those fractional coordinates when matching T-junctions by integer
-        # direction. With 32-bit input, 16 fractional bits leave five guard
-        # bits for the floating-point coordinate conversion.
+        # The wall and horizontal meshes subdivide the same rim at
+        # arbitrary fractions. Preserve those coordinates when matching
+        # T-junctions. With 32-bit input, 16 fractional bits leave five
+        # guard bits for the floating-point coordinate conversion.
         return self.dbu / (1 << 16) if self._wall_vertices else self.dbu
 
     def _normed_edges(self, triangles: List[Triangle]) -> List[Edge]:
@@ -1011,77 +1011,65 @@ class FasterCapModelGenerator:
         return f"{self._point2s(e.p0)}-{self._point2s(e.p1)}"
 
     @staticmethod
-    def _split_edges(edges: Set[Edge]):
-        """
-        Splits the edges in place at T-junctions, where the edges of several triangles run along an edge
-        of an adjoining triangle: an edge is split at the far end point of a shorter antiparallel edge
-        that shares one of its end points, until no edge can be split further.
-        Then each piece of the longer edge can be matched with its reverse edge.
+    def _split_edges(edges: Set[Edge], *, fractional_rims: bool):
+        """Split unmatched edges at the end of a shorter, opposing edge."""
+        def interior(a: Point, b: Point, p: Point) -> bool:
+            if p == a or p == b:
+                return False
+            if not (min(a.x, b.x) <= p.x <= max(a.x, b.x)
+                    and min(a.y, b.y) <= p.y <= max(a.y, b.y)
+                    and min(a.z, b.z) <= p.z <= max(a.z, b.z)):
+                return False
+            d, q = b - a, p - a
+            cross = d.x * q.y - d.y * q.x
+            if fractional_rims and not d.z and d.x and d.y:
+                # A point on an oblique rim and the interpolated position
+                # between rounded endpoints each shift by at most half a
+                # check-grid step per axis. Bound their cross product in
+                # integer grid units, only on the fine horizontal grid.
+                return abs(cross) <= abs(d.x) + abs(d.y)
+            return cross == 0 and d.x * q.z == d.z * q.x and d.y * q.z == d.z * q.y
 
-        The end points are on the check grid, so an edge is a number of steps along its reduced
-        integer direction, which finds the antiparallel edges at a point exactly.
-        Each split revisits only the edges at the points it changes, not all edges.
-        """
-        Direction = Tuple[int, int, int]
+        # Exact pairs need no subdivision. Index by endpoint because
+        # independently rounded subsegments can have different slopes.
+        starting_at: DefaultDict[Point, Set[Edge]] = defaultdict(set)
+        ending_at: DefaultDict[Point, Set[Edge]] = defaultdict(set)
 
-        def steps_and_direction(e: Edge) -> Tuple[int, Direction]:
-            d = (e.p1.x - e.p0.x, e.p1.y - e.p0.y, e.p1.z - e.p0.z)
-            steps = math.gcd(*d)
-            if steps == 0:
-                return 0, (0, 0, 0)
-            return steps, (d[0] // steps, d[1] // steps, d[2] // steps)
+        def index(edge: Edge):
+            starting_at[edge.p0].add(edge)
+            ending_at[edge.p1].add(edge)
 
-        def opposite(d: Direction) -> Direction:
-            return -d[0], -d[1], -d[2]
-
-        starting_at: DefaultDict[Tuple[Point, Direction], Set[Edge]] = defaultdict(set)
-        ending_at: DefaultDict[Tuple[Point, Direction], Set[Edge]] = defaultdict(set)
-
-        def index(e: Edge):
-            steps, d = steps_and_direction(e)
-            if steps:  # NOTE: an edge of length 0 has no direction, it neither splits nor is split
-                starting_at[(e.p0, d)].add(e)
-                ending_at[(e.p1, d)].add(e)
-
-        def split_point(e: Edge) -> Optional[Point]:
-            steps, d = steps_and_direction(e)
-            if not steps:
-                return None
-            # NOTE: an antiparallel edge ending at the start of e, or starting at its end, runs along e
-            for other in ending_at.get((e.p0, opposite(d)), ()):
-                if steps_and_direction(other)[0] < steps:
+        def split_point(edge: Edge) -> Optional[Point]:
+            for other in ending_at[edge.p0]:
+                if interior(edge.p0, edge.p1, other.p0):
                     return other.p0
-            for other in starting_at.get((e.p1, opposite(d)), ()):
-                if steps_and_direction(other)[0] < steps:
+            for other in starting_at[edge.p1]:
+                if interior(edge.p0, edge.p1, other.p1):
                     return other.p1
             return None
 
-        for e in edges:
-            index(e)
-
-        pending = list(edges)
+        pending = [edge for edge in edges if edge.reversed() not in edges]
+        for edge in pending:
+            index(edge)
         while pending:
-            e = pending.pop()
-            if e not in edges:
+            edge = pending.pop()
+            if edge not in edges or edge.reversed() in edges:
                 continue
-            p = split_point(e)
-            if p is None:
+            point = split_point(edge)
+            if point is None:
                 continue
-
-            _, d = steps_and_direction(e)
-            edges.remove(e)
-            starting_at[(e.p0, d)].remove(e)
-            ending_at[(e.p1, d)].remove(e)
-
-            for piece in (Edge(e.p0, p), Edge(p, e.p1)):
+            edges.remove(edge)
+            starting_at[edge.p0].remove(edge)
+            ending_at[edge.p1].remove(edge)
+            for piece in (Edge(edge.p0, point), Edge(point, edge.p1)):
                 if piece in edges:
                     continue
                 edges.add(piece)
-                index(piece)
-                # NOTE: the piece itself and the antiparallel edges it may split, at its end points
-                pending.append(piece)
-                pending.extend(starting_at.get((piece.p1, opposite(d)), ()))
-                pending.extend(ending_at.get((piece.p0, opposite(d)), ()))
+                if piece.reversed() not in edges:
+                    index(piece)
+                    pending.append(piece)
+                    pending.extend(starting_at[piece.p1])
+                    pending.extend(ending_at[piece.p0])
 
     def dump_stl(self, output_dir_path: str, prefix: str) -> List[str]:
         """Return STL paths written; empty solids produce no file."""
