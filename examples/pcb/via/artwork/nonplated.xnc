@@ -1,0 +1,10 @@
+M48
+; #@! TF.FileFunction,NonPlated,1,4,NPTH
+METRIC
+T01C0.20
+%
+G90
+G05
+T01
+X1.45Y0.75
+M30

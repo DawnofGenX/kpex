@@ -210,6 +210,63 @@ The transformation intentionally removes inter-net transfer, so an equivalence c
 coupled input is not expected to pass. A subsequent `netlist reduce` check should use the grounded
 netlist as its reference.
 
+## PCB stackups and Gerber artwork
+
+Start with the [bare four-layer via](examples/pcb/via/artwork).
+It includes a plated via and a cutout in the return plane. These
+commands import the artwork, check the geometry and write a solver deck.
+
+```sh
+pex25d import examples/pcb/via/artwork --from gerber \
+  --supporting settings=examples/pcb/via/settings.pb.json -o board.pex25d
+pex25d resolve board.pex25d --strict -o board.pex25d.scene.pb
+pex25d export board.pex25d.scene.pb --to fastercap --out-dir board-deck --prefix board
+```
+
+For your own two- or four-layer rigid board, pass the fabrication directory
+or ZIP instead of the example directory. Include copper, an unplated outline
+and all drill and rout files, even those missing from the `.gbrjob`.
+The settings file uses `GerberCouponSettings` protobuf JSON.
+
+| Stack preset | Plies from bottom to top in µm | Material scenarios |
+|---|---|---|
+| `jlcpcb-2layer-1.6mm` | Cu 35 / core 1510 / Cu 35 | `d887` |
+| `JLC04161H-7628` | Cu 35 / prepreg 210.4 / Cu 15.2 / core 1065 / Cu 15.2 / prepreg 210.4 / Cu 35 | `d887`, `fabrication` |
+
+Both presets put the lower face of `B.Cu` at zero. The nominal finished
+thickness of 1.6 mm is a board designation. The copper elevations follow
+the individual plies.
+
+- The [design comparison](https://github.com/iic-jku/kpex/issues/759) uses laminate εr 4.5 and assumes a 10 µm coating with εr 3.8
+- The four-layer [fabrication stack](https://jlcpcb.com/impedance) uses εr 4.4 for prepreg and 4.6 for core, with mask εr 3.8 and nominal thicknesses of 15.24 µm over copper and 30.48 µm over laminate
+
+A two-layer example with no drills and no mask in the model uses the
+following settings. Replace the sample seed coordinates with points
+inside the corresponding pads. Layers are numbered from the top.
+
+```json
+{
+  "stack_preset": "jlcpcb-2layer-1.6mm",
+  "material_scenario": "d887",
+  "bare_board": true,
+  "hole_free": true,
+  "air_above_um": 500,
+  "air_below_um": 500,
+  "electrical_reference": {"exterior": "OPEN", "net": "GND"},
+  "seeds": [
+    {"layer": 1, "x_um": 1000, "y_um": 2000, "net": "SIG"},
+    {"layer": 2, "x_um": 3000, "y_um": 4000, "net": "GND"}
+  ]
+}
+```
+
+- Name copper by artwork attributes, registered `--supporting ipc356=board.ipc` pads or seeds. Unnamed islands retain separate floating identities
+- For drilled boards omit `hole_free`. Supply `plating_um` for the metal wall outside each finished plated bore. The [via example](examples/pcb/via/artwork) shows a wall passing through a plane clearance
+- Set `bare_board` to `true` to omit both masks. Otherwise supply both registered mask images and the coating data. Mask openings, cutouts and unfilled bores remain open. The model assumes vertical coating over copper and laminate, without sidewall wrap or tenting
+- The air clearances start at the outermost material on each face. `OPEN` sets zero potential at infinity. For a finite grounded enclosure select `GROUNDED` and provide `electrical_reference.box` in integer nanometres. Its walls must contain the physical window, clear all copper and leave air above and below the board
+- For a custom stack replace `stack_preset` with `--supporting stack=stack.pb.json`. Conflicting job and preset data require an explicit `stack_conflicts` choice of `PREFER_JOB` or `PREFER_PRESET`
+- Use archive-relative paths in `file_mappings` for missing roles, for example `{"file_mappings":{"board/front.gbr":{"file_function":"Copper,L1,Top"}}}`
+
 ## Technology and corner terminology
 
 The technology catalog separates independently sourced inputs. Their combination is
