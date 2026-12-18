@@ -737,6 +737,7 @@ def test_out_result_records_unsafe_cache_after_run_directory_is_known(tmp_path: 
     ('same-directory', None), ('fingerprint-pipe', None), ('linked-pipe', None),
     ('database-directory', 'metadata'), ('fingerprint-directory', 'metadata'), ('fingerprint-pipe', 'metadata'),
     ('database-directory', 'cache'), ('fingerprint-directory', 'cache'),
+    ('database-directory', 'reachable'), ('fingerprint-directory', 'reachable-link'),
     ('database-directory', 'link'), ('fingerprint-directory', 'link'), ('fingerprint-pipe', 'link'),
 ])
 def test_reject_unsafe_lvs_cache_entry(tmp_path: Path, case: str, created_by: Optional[str]):
@@ -772,17 +773,19 @@ def test_reject_unsafe_lvs_cache_entry(tmp_path: Path, case: str, created_by: Op
         path.mkdir()
 
     if created_by:
-        # Metadata or the cache writer can create 'new' after validation. On POSIX that
-        # makes an existing special file behind 'new/..' reachable for the first time.
         new = tmp_path / 'new'
-        cache_path = new / '..' / cache.name
-        if created_by == 'link':
-            # Only the link target contains '..'. The argument itself names a directory.
+        # Include an ordinary cache path so both lookup outcomes are exercised on POSIX.
+        cache_path = cache if created_by.startswith('reachable') else new / '..' / cache.name
+        if created_by in ('link', 'reachable-link'):
+            # Hide the spelling of the cache path from the command line.
             alias = tmp_path / 'alias'
             alias.symlink_to(cache_path, target_is_directory=True)
             cache_path = alias
+        # Windows normalizes 'new/..' before lookup. On POSIX creating 'new'
+        # can expose a cache entry for the first time, even through a link.
+        reachable = cache_path.is_dir()
         options += ('--cache-dir', str(cache_path))
-        if created_by in ('metadata', 'link'):
+        if created_by != 'cache':
             options += ('--out-result', str(new / 'metadata.json'))
 
     def deadline(signum: int, frame: object):
@@ -801,10 +804,18 @@ def test_reject_unsafe_lvs_cache_entry(tmp_path: Path, case: str, created_by: Op
     assert retry.code == ExitCode.DIAGNOSTIC_ERRORS, retry.output
     diagnostic = ' '.join(retry.output.split())
     assert 'Unsafe preparation file' in diagnostic or "also the run's database" in diagnostic, retry.output
-    if created_by:
+    if not created_by:
+        assert str(directory) in diagnostic, retry.output
+    elif created_by == 'cache' or not reachable:
         assert not new.exists()
     else:
-        assert str(directory) in diagnostic, retry.output
+        # The failure copy can safely create its own parent when doing so
+        # cannot expose a previously hidden cache entry.
+        failure = json.loads((new / 'metadata.json').read_text(encoding='utf-8'))
+        assert (failure['stage'], failure['exit_code']) == ('arguments', retry.code)
+        assert any('Unsafe preparation file' in message for message in failure['errors'])
+    if case in ('database-directory', 'fingerprint-directory'):
+        assert path.is_dir() and not any(path.iterdir())
     assert seed.result_path.read_bytes() == previous
 
 
