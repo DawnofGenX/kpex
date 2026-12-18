@@ -288,6 +288,19 @@ def test_import_requires_one_extraction_table_source(copies: int, tmp_path: Path
         load_corner_capacitances(technology, path)
 
 
+def _rejected_capacitance_import(raw: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    technology = TechInfo.parse_tech_def(PDK.SKY130A.config.tech_pb_json_path)
+    path = tmp_path / 'catalog.pb.json'
+    before = {p: p.read_bytes() for p in write_bundled_corner_catalog(technology, path)}
+    source = shutil.copytree(TABLE_DIRECTORY, tmp_path / 'tables')
+    (source / 'sky130A.json').write_text(raw, encoding='utf-8')
+    monkeypatch.setattr(corner_data, 'TABLE_DIRECTORY', source)
+    with pytest.raises(ValueError) as error:
+        write_bundled_corner_catalog(technology, path)
+    assert {p: p.read_bytes() for p in before} == before
+    return str(error.value)
+
+
 @pytest.mark.parametrize('option, expected, supplied', [
     ('area_unit', 'aF/um2', 'aF/um'),
     ('edge_unit', 'aF/um', 'aF/um2'),
@@ -298,22 +311,41 @@ def test_contradictory_import_units_preserve_catalog(option: str, expected: str,
                                                     tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     # The historical overlap and sidewall comments in #520 both said aF/um.
     # A metadata-only edit must not silently relabel coefficients on generation.
-    technology = TechInfo.parse_tech_def(PDK.SKY130A.config.tech_pb_json_path)
-    path = tmp_path / 'catalog.pb.json'
-    before = {p: p.read_bytes() for p in write_bundled_corner_catalog(technology, path)}
-    source = tmp_path / 'tables'
-    shutil.copytree(TABLE_DIRECTORY, source)
-    table = source / 'sky130A.json'
-    document = json.loads(table.read_text(encoding='utf-8'))
+    document = json.loads((TABLE_DIRECTORY / 'sky130A.json').read_text(encoding='utf-8'))
     evidence = next(s for s in document['provenance']['sources'] if s['id'] == 'extraction-table')
     assert evidence['options'][option] == expected
     evidence['options'][option] = supplied
-    table.write_text(json.dumps(document), encoding='utf-8')
-    monkeypatch.setattr(corner_data, 'TABLE_DIRECTORY', source)
-    with pytest.raises(ValueError, match='extraction-table') as error:
-        write_bundled_corner_catalog(technology, path)
-    assert f"{option} expected '{expected}', got '{supplied}'" in str(error.value)
-    assert {p: p.read_bytes() for p in before} == before
+    error = _rejected_capacitance_import(json.dumps(document), tmp_path, monkeypatch)
+    assert f"extraction-table {option} expected '{expected}', got '{supplied}'" in error
+
+
+@pytest.mark.parametrize('key, order', [
+    (key, order) for key in ('sidewall_numerator_unit', 'options', 'sources', 'provenance')
+    for order in ('valid-last', 'invalid-last')
+] + [('sidewall_numerator_unit', 'equal'), ('sidewall_numerator_unit', 'escaped')])
+def test_duplicate_capacitance_source_keys_preserve_catalog(key: str, order: str, tmp_path: Path,
+                                                           monkeypatch: pytest.MonkeyPatch):
+    document = json.loads((TABLE_DIRECTORY / 'sky130A.json').read_text(encoding='utf-8'))
+    # Make a write observable even when the last declaration has the original units.
+    document['capacitance']['low']['base']['sidewalls'][0][1] += 1
+    provenance = document['provenance']
+    source = next(s for s in provenance['sources'] if s['id'] == 'extraction-table')
+    options = source['options']
+    owner = {'provenance': document, 'sources': provenance, 'options': source, 'sidewall_numerator_unit': options}[key]
+
+    # Only raw JSON can express two declarations in one object. Keep both
+    # parent structures complete so either order reaches unit validation.
+    raw = json.dumps(document)
+    valid = f'"{key}": {json.dumps(owner[key])}'
+    assert raw.count(valid) == 1
+    if order != 'equal':
+        options['sidewall_numerator_unit'] = 'aF/um'
+    other = f'"{key}": {json.dumps(owner[key])}'
+    if order == 'escaped':
+        other = other.replace('sidewall', r'\u0073idewall')
+    pair = (valid, other) if order == 'invalid-last' else (other, valid)
+    error = _rejected_capacitance_import(raw.replace(valid, ', '.join(pair)), tmp_path, monkeypatch)
+    assert f"Duplicate JSON key '{key}'" in error
 
 
 def test_extraction_units_are_scoped_to_the_direct_table_source(tmp_path: Path):

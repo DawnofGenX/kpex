@@ -165,7 +165,17 @@ def _build_capacitance(tables: Dict[str, Any]) -> CapacitanceInfo:
 
 def load_corner_capacitances(technology: Technology, table_path: Path) -> List[TechnologyDataset]:
     """Reject incomplete imports and changes to the established nominal coefficient interpretation."""
-    document = json.loads(table_path.read_text(encoding='utf-8'))
+    # A repeated parent key can hide a conflicting unit just as a repeated
+    # option can. Reject both before json.loads collapses either declaration.
+    def unique_fields(pairs: List[Tuple[str, Any]]) -> Dict[str, Any]:
+        fields = {}
+        for key, value in pairs:
+            if key in fields:
+                raise ValueError(f'Duplicate JSON key {key!r} in {table_path}')
+            fields[key] = value
+        return fields
+
+    document = json.loads(table_path.read_text(encoding='utf-8'), object_pairs_hook=unique_fields)
     if type(document['schema_version']) is not int or document['schema_version'] != 1 \
             or document['technology_id'] != technology.name:
         raise ValueError(f'Unexpected technology corner table in {table_path}')
