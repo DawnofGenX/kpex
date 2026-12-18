@@ -224,13 +224,18 @@ def _apply_job(dataset: TechnologyDataset, job: BoardJobStackup, policy: StackCo
         dataset.provenance.assumptions.add(id=f'job-{label}', description=difference, reason=reason,
             source_ids=list(dict.fromkeys([*preset_sources, source_id])))
 
+    def measurement(value: float) -> str:
+        # Keep distinct doubles distinguishable in diagnostics and in the
+        # retained decision. Integral readings need no decimal suffix.
+        return repr(value).removesuffix('.0')
+
     def choose(key: str, field: str, value: float, item: BoardStackValue):
         if not math.isfinite(value) or value <= 0 or (field == 'relative_permittivity' and value < 1):
             raise TechDefError(f'Invalid job value {key} {field} {value:g}')
         if value == item.value:
             item.source_ids.append(source_id)
             return
-        difference = f'{key} {field}: job {value:g}, preset {item.value:g}'
+        difference = f'{key} {field}: job {measurement(value)}, preset {measurement(item.value)}'
         if policy == StackConflictPolicy.REJECT:
             raise TechDefError(f'{difference}; select prefer-job or prefer-preset explicitly')
         record(f'{key}-{field}', difference, f'Explicit {policy.value} conflict policy', item.source_ids)
@@ -246,7 +251,8 @@ def _apply_job(dataset: TechnologyDataset, job: BoardJobStackup, policy: StackCo
         stack.job_finished_thickness_um.source_ids[:] = [source_id]
         nominal = stack.nominal_finished_thickness_um
         if nominal.HasField('value') and nominal.value != requested:
-            difference = f'Finished thickness: job {requested:g} µm, nominal preset {nominal.value:g} µm'
+            difference = (f'Finished thickness: job {measurement(requested)} µm, '
+                          f'nominal preset {measurement(nominal.value)} µm')
             if policy == StackConflictPolicy.REJECT:
                 raise TechDefError(f'{difference}; select prefer-job or prefer-preset explicitly')
             if policy == StackConflictPolicy.PREFER_JOB:
@@ -293,7 +299,7 @@ def _apply_job(dataset: TechnologyDataset, job: BoardJobStackup, policy: StackCo
                 choose(entry.name, 'thickness_um', base, layer.thickness_um)
             reason = ('Using base foil as effective thickness, excluding any added plating'
                       if different and policy == StackConflictPolicy.PREFER_JOB else 'Retaining effective preset thickness')
-            record(f'{layer.name}-base-foil', f'Gerber Job specifies base foil of {base:g} µm', reason,
+            record(f'{layer.name}-base-foil', f'Gerber Job specifies base foil of {measurement(base)} µm', reason,
                    layer.thickness_um.source_ids)
         if entry.HasField('thickness_um'):
             choose(entry.name, 'thickness_um', entry.thickness_um, layer.thickness_um)
@@ -323,8 +329,11 @@ def _apply_job(dataset: TechnologyDataset, job: BoardJobStackup, policy: StackCo
     bottom = Fraction(str(stack.layers[0].z_um.value))
     evidence = list(stack.layers[0].z_um.source_ids)
     for layer in stack.layers:
-        layer.z_um.value = float(bottom)
-        layer.z_um.source_ids[:] = evidence
+        # A face may have independent elevation measurements. Replace its
+        # evidence with the datum and selected plies only if it actually moved.
+        if layer.z_um.value != float(bottom):
+            layer.z_um.value = float(bottom)
+            layer.z_um.source_ids[:] = evidence
         bottom += Fraction(str(layer.thickness_um.value))
         evidence = list(dict.fromkeys([*evidence, *layer.thickness_um.source_ids]))
 

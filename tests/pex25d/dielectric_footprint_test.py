@@ -25,7 +25,7 @@
 """Preserve material edges, islands and bores in finite dielectric slabs."""
 
 from pathlib import Path
-from typing import FrozenSet
+from typing import Any, FrozenSet
 
 import klayout.db as kdb
 import pytest
@@ -105,10 +105,14 @@ def test_legacy_uniform_slab_does_not_acquire_a_footprint():
         read(SOURCE.replace(',DIELECTRIC_SLAB_FOOTPRINTS', ''))
 
 
-def test_grounded_walls_can_enclose_a_finite_slab_without_a_rectangular_material_window():
+def grounded_footprint_scene() -> Any:
     text = SOURCE.replace('DOMAIN_MARGIN X 1 Y 1 Z 1', '').replace(
         'EXTERIOR OPEN', 'EXTERIOR GROUNDED LL -1 -1 -4 UR 13 9 4')
-    scene = pex25d.resolve(read(text))
+    return pex25d.resolve(read(text))
+
+
+def test_grounded_walls_can_enclose_a_finite_slab_without_a_rectangular_material_window():
+    scene = grounded_footprint_scene()
     assert scene.domain.HasField('geometry_bounds') and not scene.domain.HasField('box')
     assert scene.domain.geometry_bounds.upper_right.x == 120
     assert scene.electrical_reference.box.upper_right.x == 130
@@ -132,3 +136,15 @@ def test_bad_protobuf_footprint_rejected(which: str, resolved: bool):
         box.lower_left.x = box.lower_left.y = box.lower_left.z = -100
         box.upper_right.x, box.upper_right.y, box.upper_right.z = 100, 100, 100
     assert pex25d.validate(message).num_errors > 0
+
+
+def test_binary_footprint_cannot_extend_past_wall_despite_stale_bounds():
+    from kpex.pex25d.exporters import InvalidSceneError, validate_export_scene
+
+    scene = grounded_footprint_scene()
+    ring = scene.dielectrics[0].footprint.polygons[-1].outer
+    ring.points[1].x = ring.points[2].x = 131
+    restored = type(scene).FromString(scene.SerializeToString())
+    assert pex25d.validate(restored, strict=True).num_errors
+    with pytest.raises(InvalidSceneError):
+        validate_export_scene(restored)

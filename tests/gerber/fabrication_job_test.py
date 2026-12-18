@@ -67,7 +67,9 @@ def test_registered_copper_and_return_survive_import_and_export(
     assert result.returncode == 0, result.stdout + result.stderr
     scene = pex25d.resolve(pex25d.read(str(path)), strict=True)
     assert not scene.HasField('ground_plane') and scene.electrical_reference.net == 'GND'
-    assert scene.domain.box.lower_left.z == -500000
+    # The four-layer return occupies In1. Its outer bottom foil is empty.
+    bottom_nm = 35_000 if layers == 4 else 0
+    assert scene.domain.box.lower_left.z == bottom_nm - 500_000
     assert scene.domain.box.upper_right.z == round((top_um + 500)*1000)
     expected = {'A': box(3, 3, 5, 5) - box(3.5, 3.5, 4.5, 4.5),
                 'B': box(7, 3, 9, 5), 'GND': box(1, 1, 11, 7)}

@@ -45,6 +45,8 @@ from kpex import pex25d
 from kpex.pex25d.electrical import BodyKind, ElectricalBody
 from kpex.plugin_api.v1 import ExportError, SceneSolids, SolidKind, scene_solids
 
+from .pex25d_fixtures import film
+
 STACK = '''PEX25D 1.0-rc1
 UNITS LENGTH um GRID 0.001
 GROUND_PLANE subs Z_OFFSETS -0.4 0.0
@@ -62,12 +64,6 @@ def resolve(text: str) -> Any:
 
 def solids_of(text: str, field_margin_um: float = 8.0) -> SceneSolids:
     return scene_solids(resolve(text), field_margin_um=field_margin_um)
-
-
-def film(name: str, wraps: str, over: float, beside: float, on_field: float) -> str:
-    return (f'DIELECTRIC_CONFORMAL {name} WRAPS {wraps} PERMITTIVITY 5.0 '
-            f'THICKNESS_OVER_WRAPPED {over} THICKNESS_BESIDE_WRAPPED {beside} '
-            f'THICKNESS_ON_FIELD {on_field}\n')
 
 
 def material_at(solids: SceneSolids, x: int, y: int, z: int) -> Optional[str]:

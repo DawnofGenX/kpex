@@ -25,18 +25,20 @@
 """Reference copper and the exterior remain separate through each representation."""
 
 from pathlib import Path
-from typing import Any
+from typing import Any, FrozenSet, List
 
 import pytest
 
+from kpex import pex25d
+from kpex.pex25d.exporters import InvalidSceneError, validate_export_scene
 from kpex.pex25d.artifact import ArtifactFormat, ArtifactKind, ArtifactSpec
 from kpex.pex25d.codec import load_artifact, save_artifact
 from kpex.pex25d.reader import ReadError
 from kpex.pex25d.resolver import resolve
 from kpex.pex25d.validator import validate
 from kpex.pex25d.writer import write_pex25d_text
-from kpex.plugin_api.v1 import SolidKind, scene_solids
-from .pex25d_fixtures import MINIMAL, codes, read, replacing
+from kpex.plugin_api.v1 import PEX25DSceneExporter, SceneCapability, SolidKind, scene_solids
+from .pex25d_fixtures import MINIMAL, codes, film, read, replacing
 
 
 COPLANAR = """PEX25D 1.0-rc2 REQUIRES CAPABILITIES FINITE_REFERENCE
@@ -315,3 +317,183 @@ def test_slab_cannot_drop_invalid_parameters_on_write(bad: str):
         slab.ClearField('slab')
     with pytest.raises(WriteError, match='slab'):
         write_pex25d_text(original)
+
+
+@pytest.mark.parametrize('which', ['left', 'signal'])
+def test_floating_flag_must_match_each_conductors_net(which: str):
+    scene = resolve(read(COPLANAR))
+    # There is still a valid return on the right, so testing mere existence
+    # of non-floating copper on the reference net misses the split.
+    conductor = scene.conductors[1 if which == 'left' else 0]
+    conductor.ClearField('terminals')  # Avoid the separate floating-pin diagnostic.
+    conductor.floating = True
+    restored = type(scene).FromString(scene.SerializeToString())
+    assert 'PEX25D-E0219' in codes(validate(restored, strict=True))
+    with pytest.raises(InvalidSceneError):
+        validate_export_scene(restored)
+
+
+@pytest.mark.parametrize('wall,gap', [(False, -1), (False, 0), (False, 1), (True, 0), (True, 1)])
+def test_finite_contacts_checked_before_backend_invocation(tmp_path: Path, wall: bool, gap: int):
+    # The backend records dispatch but never asks for shared solids. A short
+    # at just one grid edge must stop export before it can create a deck.
+    class Recorder(PEX25DSceneExporter):
+        @classmethod
+        def supported_capabilities(cls) -> FrozenSet[SceneCapability]:
+            return frozenset({SceneCapability.FINITE_REFERENCE})
+
+        def export(self, scene: Any, **kwargs: Any) -> List[str]:
+            out.mkdir()
+            return [str(out)]
+
+    if wall:
+        source = COPLANAR.replace('DOMAIN_MARGIN X 5 Y 7 Z 3', '')
+        source = source.replace('LL -40 0', 'LL -40 2').replace('LL 20 0', 'LL 20 2')
+        source = source.replace('EXTERIOR OPEN', f'EXTERIOR GROUNDED LL -50 {-gap / 10:g} -2 UR 60 110 2')
+    else:
+        source = COPLANAR.replace('LL 20 0', f'LL {10 + gap / 10:g} 0')
+    file = read(source)
+    scene = resolve(file)
+    out = tmp_path / 'deck'
+    if gap > 0:
+        assert not validate(file, strict=True).num_errors and not validate(scene, strict=True).num_errors
+        assert pex25d.export_with_backend(Recorder(), scene, 'test', str(out)) == [str(out)]
+    else:
+        with pytest.raises(InvalidSceneError):
+            pex25d.export_with_backend(Recorder(), scene, 'test', str(out))
+        assert not out.exists()
+        assert validate(file, strict=True).num_errors and validate(scene, strict=True).num_errors
+        with pytest.raises(pex25d.ResolveError):
+            resolve(file, strict=True)
+
+
+@pytest.mark.parametrize('from_margin', [True, False])
+def test_scene_box_cannot_cut_through_return_copper(from_margin: bool):
+    scene = resolve(slab_file())
+    if not from_margin:
+        scene.domain.origin = scene.domain.ORIGIN_DOMAIN_BOX
+    scene.domain.box.lower_left.x = -400
+    assert not validate(scene, strict=True).num_errors
+    # The stored geometry bounds may be stale in a serialized scene.
+    scene.domain.geometry_bounds.lower_left.x = -399
+    scene.domain.box.lower_left.x = -399
+    restored = type(scene).FromString(scene.SerializeToString())
+    assert validate(restored, strict=True).num_errors
+    with pytest.raises(InvalidSceneError):
+        validate_export_scene(restored)
+
+
+def coated_coplanar(grounded: bool = True) -> Any:
+    source = COPLANAR.replace('DOMAIN_MARGIN X 5 Y 7 Z 3', '')
+    if grounded:
+        source = source.replace('EXTERIOR OPEN', 'EXTERIOR GROUNDED LL -43 -3 -2 UR 53 103 2')
+    return read(source + 'DIELECTRIC_CONFORMAL coat WRAPS F.Cu PERMITTIVITY 3 THICKNESS_OVER_WRAPPED 0.1 '
+                'THICKNESS_BESIDE_WRAPPED 1 THICKNESS_ON_FIELD 0\n')
+
+
+def rejected_binary_scene(scene: Any):
+    restored = type(scene).FromString(scene.SerializeToString())
+    assert validate(restored, strict=True).num_errors
+    with pytest.raises(InvalidSceneError):
+        validate_export_scene(restored)
+
+
+@pytest.mark.parametrize('face', ['side', 'top'])
+def test_film_cannot_grow_through_wall_using_stale_resolved_profile(face: str):
+    scene = resolve(coated_coplanar(), strict=True)
+    film, = scene.dielectrics
+    assert (film.root, film.zhigh) == ('F.Cu', 11)
+    # The solids builder follows WRAPS and actual thicknesses. At either
+    # face it would grow one grid step through the enclosure.
+    if face == 'side':
+        film.thickness_beside_wrapped = 31
+        film.ClearField('root')
+    else:
+        film.thickness_over_wrapped = 11
+    rejected_binary_scene(scene)
+
+
+def test_open_slab_implicit_field_cannot_clip_return_when_bounds_are_stale():
+    file = slab_file()
+    file.ClearField('domain_margin')
+    scene = resolve(file, strict=True)
+    assert scene.domain.geometry_bounds.lower_left.x == -400
+    assert not scene.domain.HasField('box')
+    scene.conductors[1].regions[0].boxes[0].lower_left.x -= 1
+    rejected_binary_scene(scene)
+
+
+@pytest.mark.parametrize('binary', [False, True])
+def test_film_growth_rejects_coordinate_overflow_in_file_and_binary_scene(binary: bool):
+    # The top edge in Y (1000 grid steps) is the limiting coordinate.
+    # No native geometry operation is needed to validate signed 64-bit bounds.
+    file = coated_coplanar(grounded=False)
+    maximum = 2 ** 63 - 1
+    film, = file.dielectrics
+    film.conformal.thickness_beside_wrapped = maximum - 1000
+    scene = resolve(file)
+    assert scene.domain.geometry_bounds.upper_right.y == maximum
+    assert not validate(scene).num_errors
+    if binary:
+        scene.dielectrics[0].thickness_beside_wrapped += 1
+        rejected_binary_scene(scene)
+    else:
+        film.conformal.thickness_beside_wrapped += 1
+        assert validate(file).num_errors
+        with pytest.raises(pex25d.ResolveError):
+            resolve(file)
+
+
+def test_coating_top_overflow_is_reported_before_scene_assignment():
+    file = coated_coplanar(grounded=False)
+    maximum = 2 ** 63 - 1
+    coat = file.dielectrics[0].conformal
+    coat.thickness_over_wrapped = maximum - 10
+    assert resolve(file).dielectrics[0].zhigh == maximum
+    coat.thickness_over_wrapped += 1
+    assert validate(file).num_errors
+    with pytest.raises(pex25d.ResolveError):
+        resolve(file)
+
+
+def nested_films(inner_field: float, ceiling: float) -> Any:
+    source = replacing('DOMAIN_MARGIN X 5 Y 7 Z 3', f'DOMAIN_BOX LL -45 -7 -1.5 UR 55 107 {ceiling}', COPLANAR)
+    return read(source + film('inner', 'F.Cu', 0.1, 0.1, inner_field) + film('outer', 'inner', 0.2, 0.1, 2.6))
+
+
+@pytest.mark.parametrize('inner_field', [2.3, 2.4, 2.5])
+def test_outer_film_uses_separate_copper_and_field_tops(inner_field: float):
+    # At 2.4 the spurious inner-field-plus-over value would just fit.
+    # A further grid step still leaves the real outer surface unchanged.
+    scene = resolve(nested_films(inner_field, 1.6), strict=True)
+    outer = next(s for s in scene_solids(scene, field_margin_um=0).solids if s.name == 'outer')
+    # Above copper the top is 10 + 1 + 2. On the field it is -10 + 26.
+    assert sorted(p.zhigh for p in outer.prisms) == [13, 16, 16]
+    assert scene.dielectrics[1].zhigh == max(p.zhigh for p in outer.prisms)
+    with pytest.raises(pex25d.ResolveError):
+        resolve(nested_films(inner_field, 1.5))
+
+
+def test_binary_outer_film_accepts_actual_top_and_rejects_stale_top():
+    scene = resolve(nested_films(2.5, 2.0))
+    scene.dielectrics[1].zhigh = 16
+    restored = type(scene).FromString(scene.SerializeToString())
+    assert not validate(restored, strict=True).num_errors
+    validate_export_scene(restored)
+    scene.dielectrics[1].zhigh = 17
+    rejected_binary_scene(scene)
+
+
+def test_lateral_overflow_is_reported_once_for_each_input_form():
+    file = coated_coplanar(grounded=False)
+    minimum = -(2 ** 63)
+    # A ten-step coating can touch the lower coordinate limit exactly.
+    file.shapes[1].box.lower_left.x = minimum + 10
+    scene = resolve(file)
+    assert scene.domain.geometry_bounds.lower_left.x == minimum
+    file.shapes[1].box.lower_left.x -= 1
+    scene.conductors[1].regions[0].boxes[0].lower_left.x -= 1
+    for message in (file, type(scene).FromString(scene.SerializeToString())):
+        report = validate(message)
+        assert [d.message for d in report.diagnostics if 'signed 64-bit' in d.message] == [
+            'Finite geometry extends beyond signed 64-bit grid coordinates']

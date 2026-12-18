@@ -54,7 +54,7 @@ def write_job(root: Path, inputs: Dict[str, str], archive: bool = False) -> Path
                 stream.writestr('batch/' + name, value.encode('utf-8'))
         return dest
     for name, value in inputs.items():
-        (root / name).write_text(value, encoding='utf-8')
+        (root / name).write_bytes(value.encode('utf-8'))
     return root
 
 

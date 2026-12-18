@@ -138,12 +138,15 @@ def validate_export_scene(scene: PEX25DScene, *, report: Optional[DiagnosticsRep
 
     report = report if report is not None else DiagnosticsReport()
     errors_before = report.num_errors
+    first_new = len(report.diagnostics)
     validate(scene, report=report)
     if report.num_errors == errors_before:
         Validator(report).check_ground_contacts(scene)
     errors = report.num_errors - errors_before
     if errors:
-        raise InvalidSceneError(f"The scene has {errors} error(s), so it was not exported")
+        detail = next((d.message for d in report.diagnostics[first_new:] if d.code == 'PEX25D-E0311'), '')
+        suffix = f": {detail}" if detail else ""
+        raise InvalidSceneError(f"The scene has {errors} error(s), so it was not exported{suffix}")
 
 
 def exporter_registry() -> ExporterRegistry:

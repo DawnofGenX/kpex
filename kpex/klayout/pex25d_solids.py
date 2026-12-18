@@ -60,6 +60,12 @@ def scene_solids(scene: Any, *, field_margin_um: float) -> SceneSolids:
         raise ExportError(f"Native export geometry cannot be represented: {exc}") from exc
 
 
+def check_finite_contacts(scene: Any):
+    """Check conductive geometry without constructing export fields or dielectrics."""
+    builder = _SceneSolidsBuilder(scene, 0)
+    builder.check_finite_conductors(builder.conductor_solids())
+
+
 def margin_grid_units(field_margin_um: float, grid_length_um: Fraction) -> int:
     """The margin in whole grid units, rounded up so that the field never falls short of it."""
     if isinstance(field_margin_um, bool) or not isinstance(field_margin_um, (int, float)) \
@@ -84,14 +90,16 @@ class _SceneSolidsBuilder:
         solids: List[SceneSolid] = []
         if self.scene.HasField('ground_plane'):
             solids.append(self.ground_plane_solid())
-        for conductor in self.scene.conductors:
-            for conductor_region in conductor.regions:
-                solids.append(self.conductor_solid(conductor, conductor_region))
+        solids.extend(self.conductor_solids())
         for dielectric in self.scene.dielectrics:
             solids.append(self.dielectric_solid(dielectric))
         if self.scene.HasField('electrical_reference'):
             self.check_finite_conductors(solids)
         return SceneSolids(grid_um=self.grid_um, field=self.field, solids=tuple(solids))
+
+    def conductor_solids(self) -> List[SceneSolid]:
+        return [self.conductor_solid(conductor, region) for conductor in self.scene.conductors
+                for region in conductor.regions]
 
     def check_finite_conductors(self, solids: List[SceneSolid]):
         """Reject missing matrix axes and shorts before applying material precedence."""

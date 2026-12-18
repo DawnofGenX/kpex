@@ -24,7 +24,7 @@
 
 import math
 from pathlib import Path
-from typing import Dict, Set, Tuple
+from typing import Dict, List, Set, Tuple
 
 from google.protobuf.json_format import MessageToJson, Parse
 import klayout.db as kdb
@@ -36,6 +36,7 @@ from kpex.pex25d.pex25d_cli import Pex25DCLI
 from kpex.plugin_api.v1 import ImporterError, region_of, scene_solids
 from kpex_protobuf.kpex.gerber.coupon_import_pb2 import GerberCouponSettings
 from kpex_protobuf.kpex.pex25d.pex25d_scene_pb2 import PEX25DScene
+from tests.common.cli_runner import run_cli, run_cli_process
 from tests.common.exported_surfaces import exported_surface_summary
 from tests.gerber.fixtures import board, box, image, rectangle, write_job
 
@@ -99,7 +100,7 @@ def test_cli_imports_named_and_floating_copper_from_a_fabrication_zip(tmp_path: 
     assert scene.electrical_reference.net == 'GND' and not scene.HasField('ground_plane')
     assert all(not d.HasField('footprint') for d in scene.dielectrics)
     assert scene.units.grid_numerator == 1 and scene.units.grid_denominator == 1000
-    assert (scene.domain.box.lower_left.z, scene.domain.box.upper_right.z) == (-250000, 2086200)
+    assert (scene.domain.box.lower_left.z, scene.domain.box.upper_right.z) == (35_000 - 250_000, 2086200)
     assert scene.domain.box.upper_right.x == 12000000 and scene.domain.box.upper_right.y == 8000000
     bodies = {body.net: body for body in scene.conductors}
     assert set(bodies) == {'/Channel A/FORCE', 'GND', 'FLOATING'}
@@ -183,7 +184,7 @@ def test_directory_and_external_stack_with_grounded_walls(tmp_path: Path):
         'settings': str(spec), 'stack': str(stack)}), strict=True)
     assert scene.electrical_reference == ref
     assert scene.domain.box.lower_left.x == 0
-    assert (scene.domain.box.lower_left.z, scene.domain.box.upper_right.z) == (0, 1_586_200)
+    assert (scene.domain.box.lower_left.z, scene.domain.box.upper_right.z) == (35_000, 1_586_200)
 
 
 def test_profiled_through_via_and_nonplated_bore_in_physical_solids():
@@ -403,3 +404,159 @@ def test_substituted_coating_height_crosses_foil_and_pad_faces(tmp_path: Path, h
     volume = sum((hi - lo) * region.area() for (lo, hi), region in mask_sections(scene).items())
     assert volume == (8 * 15240 + 88 * height_nm) * 10**12
     assert scene.domain.box.upper_right.z == 1551200 + max(50240, height_nm) + 500000
+
+
+@pytest.mark.parametrize('target', ['member', 'zip', 'settings', 'diagnostics'])
+def test_import_never_truncates_linked_inputs(tmp_path: Path, target: str):
+    directory = tmp_path / 'source'
+    directory.mkdir()
+    source = write_job(directory, four_layer_job(), archive=target == 'zip')
+    settings = tmp_path / 'settings.pb.json'
+    settings.write_text(MessageToJson(coupon_settings()), encoding='utf-8')
+    output, diagnostics = tmp_path / 'result.pex25d', tmp_path / 'report.txt'
+    original = source if target == 'zip' else directory / 'top.gbr' if target == 'member' else settings
+    before = original.read_bytes()
+    (diagnostics if target == 'diagnostics' else output).hardlink_to(original)
+    code, message = run_cli(Pex25DCLI().main, ['pex25d', 'import', str(source), '--from', 'gerber',
+                                              '--supporting', f'settings={settings}', '-o', str(output),
+                                              '--out-diagnostics', str(diagnostics)])
+    assert original.read_bytes() == before
+    assert code == pex25d.ExitCode.USAGE and 'overwrite' in message
+    assert not (output if target == 'diagnostics' else diagnostics).exists()
+
+
+@pytest.mark.parametrize('field', ['plating_um', 'air_above_um', 'x_um'])
+def test_boolean_is_not_a_board_dimension(tmp_path: Path, field: str):
+    settings, inputs = coupon_settings(), four_layer_job()
+    # Numeric one is valid at each location, including the edge pad and
+    # a narrow wall. Converting true to 1.0 makes every case look plausible.
+    settings.plating_um = settings.air_above_um = settings.seeds[0].x_um = 1
+    settings.hole_free = False
+    inputs['top.gbr'] = image('Copper,L1,Top', 'D10*\nX1000000Y4000000D03*')
+    inputs['hole.xnc'] = 'M48\n; #@! TF.FileFunction,Plated,1,4,PTH\nMETRIC\nT01C0.4\n%\nT01\nX8Y4\nM30\n'
+    archive = write_job(tmp_path, inputs, archive=True)
+    spec = tmp_path / 'request.pb.json'
+    text = MessageToJson(settings, preserving_proto_field_name=True)
+
+    def load(data: str) -> PEX25DScene:
+        spec.write_text(data, encoding='utf-8')
+        request = pex25d.import_file(str(archive), 'gerber', supporting_files={'settings': str(spec)})
+        return pex25d.resolve(request, strict=True)
+
+    assert load(text).conductors
+    token = f'"{field}": 1.0'
+    assert token in text
+    with pytest.raises(ImporterError, match='Invalid Gerber coupon settings'):
+        load(text.replace(token, f'"{field}": true'))
+
+
+def test_quoted_layer_requires_exact_integer(tmp_path: Path):
+    job = write_job(tmp_path, four_layer_job(), archive=True)
+    text = MessageToJson(coupon_settings())
+    path = tmp_path / 'settings.pb.json'
+    for value in ('1', '1.00000000000000001'):
+        path.write_text(text.replace('"layer": 1', f'"layer": "{value}"'), encoding='utf-8')
+        if value == '1':
+            assert pex25d.import_file(str(job), 'gerber', supporting_files={'settings': str(path)}).conductors
+        else:
+            with pytest.raises(ImporterError, match='Invalid Gerber coupon settings'):
+                pex25d.import_file(str(job), 'gerber', supporting_files={'settings': str(path)})
+
+
+@pytest.mark.parametrize('empty', ['top', 'bottom', 'neither'])
+def test_clearance_starts_at_occupied_stack_surfaces(tmp_path: Path, empty: str):
+    settings, files = coupon_settings(), four_layer_job()
+    if empty == 'top':
+        files['top.gbr'] = image('Copper,L1,Top')
+        del settings.seeds[0]
+    if empty != 'bottom':
+        files['bottom.gbr'] = image('Copper,L4,Bot', 'D10*\nX4000000Y4000000D03*')
+    scene = import_coupon(tmp_path, files, settings)
+    prisms = [p for body in scene_solids(scene, field_margin_um=0).solids for p in body.prisms]
+    assert min(p.zlow for p in prisms) - scene.domain.box.lower_left.z == 250_000
+    assert scene.domain.box.upper_right.z - max(p.zhigh for p in prisms) == 500_000
+
+
+def test_grounded_box_can_end_at_air_margin_below_empty_foil(tmp_path: Path):
+    settings = coupon_settings()
+    ref = settings.electrical_reference
+    ref.exterior = ref.GROUNDED
+    # The first 35 micrometres contain no copper. The first material is
+    # the laminate, so the grounded wall may sit 250 micrometres below it.
+    ref.box.lower_left.x = ref.box.lower_left.y = -1_000_000
+    ref.box.lower_left.z = 35_000 - 250_000
+    ref.box.upper_right.x, ref.box.upper_right.y, ref.box.upper_right.z = 13_000_000, 9_000_000, 3_000_000
+    scene = import_coupon(tmp_path, four_layer_job(), settings)
+    assert scene.domain.box.lower_left.z == ref.box.lower_left.z
+
+
+def import_args(source: Path, output: Path, report: Path) -> List[str]:
+    settings = source.parent / 'settings.pb.json'
+    settings.write_text(MessageToJson(coupon_settings()), encoding='utf-8')
+    return ['import', str(source), '--from', 'gerber', '--supporting', f'settings={settings}',
+            '-o', str(output), '--out-diagnostics', str(report)]
+
+
+@pytest.mark.parametrize('existing', [False, True])
+def test_diagnostics_cannot_start_aliasing_a_member_after_mkdir(tmp_path: Path, existing: bool):
+    source = tmp_path / 'artwork'
+    source.mkdir()
+    write_job(source, four_layer_job())
+    member = source / 'top.gbr'
+    original = member.read_bytes()
+    (tmp_path / 'report.txt').hardlink_to(member)
+    build = tmp_path / 'build'
+    if existing:
+        build.mkdir()
+    # On POSIX, the diagnostics path first becomes reachable when writing
+    # the artifact creates build/. Both spellings refer to the same member.
+    artifact = build / 'coupon.pex25d'
+    args = import_args(source, artifact, build / '..' / 'report.txt')
+    result = run_cli_process('kpex.pex25d', args, timeout=30)
+    assert member.read_bytes() == original, result.stderr
+    assert result.returncode == pex25d.ExitCode.USAGE, result.stderr
+    assert not artifact.exists() and build.exists() == existing
+
+
+@pytest.mark.parametrize('diagnostics', [False, True])
+def test_import_output_link_loop_is_a_usage_error(tmp_path: Path, diagnostics: bool):
+    source = write_job(tmp_path, four_layer_job(), archive=True)
+    artifact, report = tmp_path / 'coupon.pex25d', tmp_path / 'report.txt'
+    link = report if diagnostics else artifact
+    try:
+        link.symlink_to(link.name)
+    except OSError as exc:
+        pytest.skip(f'Cannot create a symlink: {exc}')
+    result = run_cli_process('kpex.pex25d', import_args(source, artifact, report), timeout=30)
+    assert result.returncode == pex25d.ExitCode.USAGE, result.stderr
+    error = result.stdout + result.stderr
+    assert 'Traceback' not in error and link.name in ''.join(error.split()), error
+    assert link.is_symlink() and not (artifact if diagnostics else report).exists()
+
+
+def test_new_output_directory_does_not_activate_a_dangling_report_link(tmp_path: Path):
+    source = tmp_path / 'artwork'
+    source.mkdir()
+    write_job(source, four_layer_job())
+    member = source / 'top.gbr'
+    original = member.read_bytes()
+    (tmp_path / 'linked.txt').hardlink_to(member)
+    build = tmp_path / 'build'
+    report = tmp_path / 'report.txt'
+    # Here the missing component before '..' is inside a link target,
+    # invisible in both CLI arguments. Spelling checks alone cannot catch it.
+    try:
+        report.symlink_to(Path('build') / '..' / 'linked.txt')
+    except OSError as exc:
+        pytest.skip(f'Cannot create a symlink: {exc}')
+    args = import_args(source, build / 'coupon.pex25d', report)
+    result = run_cli_process('kpex.pex25d', args, timeout=30)
+    assert member.read_bytes() == original, result.stderr
+    assert result.returncode == pex25d.ExitCode.USAGE, result.stderr
+    assert not build.exists()
+
+    # Sharing a new output directory is otherwise a legitimate use case.
+    args = import_args(source, build / 'coupon.pex25d', build / 'report.txt')
+    result = run_cli_process('kpex.pex25d', args, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert (build / 'coupon.pex25d').is_file() and (build / 'report.txt').is_file()

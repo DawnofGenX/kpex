@@ -26,7 +26,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from itertools import batched
 from pathlib import Path
@@ -38,24 +38,22 @@ import klayout.db as kdb
 from kpex.klayout.native_coordinates import is_supported_native_coordinate
 
 from .artwork import BoardArtwork, render_images
-from .commands import Attribute, GerberCoordinates, GerberError, commands, ordered_repeats
-from .inventory import ArtworkFile
+from .commands import GRID_UM, Attribute, GerberCoordinates, GerberError, commands, decode_attribute, ordered_repeats
+from .drills import nc_image
+from .inventory import ArtworkFile, is_nc_program
 
 
 def _net_value(attr: Attribute, path: str) -> Optional[str]:
     if len(attr.values) > 1:
         raise GerberError(f'{path}:{attr.line}: multiple nets on one object (net tie) are unsupported')
-    if not attr.values or attr.values[0] in ('', 'N/C'):
+    if not attr.values:
         return None
-    def decode(match: re.Match) -> str:
-        value = int(match[1] or match[2], 16)
-        if value > 0x10ffff or 0xd800 <= value <= 0xdfff:
-            raise GerberError(f'{path}:{attr.line}: invalid Unicode escape in net name')
-        return chr(value)
-    return re.sub(r'\\u([0-9a-fA-F]{4})|\\U([0-9a-fA-F]{8})', decode, attr.values[0])
+    name = decode_attribute(attr.values[0], f'{path}:{attr.line}')
+    return None if name in ('', 'N/C') else name
 
 
-def _attributed_program(item: ArtworkFile) -> List[Tuple[Optional[str], str, str]]:
+def _attributed_program(item: ArtworkFile,
+                        flash_groups: Optional[Dict[int, str]] = None) -> List[Tuple[Optional[str], str, str]]:
     """One parsed instruction stream shared by every net mask on this foil.
 
     Each instruction contains the owner of the depositing object, what to render
@@ -97,10 +95,12 @@ def _attributed_program(item: ArtworkFile) -> List[Tuple[Optional[str], str, str
                 body = 'LPD' if deposit else 'LPC'
             append(f'%{body}*%')
             continue
-        if re.match(r'^G0?4(?:\s|$)', body):
+        if re.match(r'^G0?4', body):
             continue
         if body in ('G36', 'G37'):
             in_region = body == 'G36'
+            if flash_groups is not None:
+                active = None
             append(body + '*', '')
             continue
         body = ''.join(body.split())
@@ -115,6 +115,8 @@ def _attributed_program(item: ArtworkFile) -> List[Tuple[Optional[str], str, str
                 raise GerberError(f'{item.path}:{cmd.line}: combined aperture selection and coordinates')
             geometry = ''.join(key + v for key, v in tokens if key != 'D')
             move = ''.join(key + v for key, v in tokens if key not in 'DIJ')
+            if flash_groups is not None:
+                active = flash_groups.get(cmd.offset)
             append(f'{geometry}D{operation:02}*', f'{move}D02*')
         else:
             append(body + '*')
@@ -123,27 +125,35 @@ def _attributed_program(item: ArtworkFile) -> List[Tuple[Optional[str], str, str
 
 def object_evidence(board: BoardArtwork) -> Iterator[Tuple[int, str, kdb.Region]]:
     for item in board.files:
-        if not item.function.startswith('Copper,'):
+        if not item.function.startswith(('Copper,', 'Plated,')):
             continue
         names = sorted({name for attr in item.attributes if attr.command == 'TO' and attr.name == '.N'
                         if (name := _net_value(attr, item.path)) is not None})
         if not names:
             continue
-        number = int(item.function.split(',')[1][1:])
-        program = _attributed_program(item)
-        repeats = any(text.startswith('%SRX') for _, text, _ in program)
-        def mask(name: str) -> str:
-            source = [own if active == name else other for active, own, other in program]
-            return '\n'.join(ordered_repeats(source) if repeats else source)
-        # Each name replays the foil with foreign deposits suppressed. Avoid
-        # holding a complete copy of the input and layout for every net at once.
-        for batch in batched(names, 8):
-            layout = render_images([(item.path, mask(name)) for name in batch], board.dbu_um)
-            top = layout.top_cell()
-            if top:
-                for index, name in enumerate(batch, 1):
-                    shape = kdb.Region(top.begin_shapes_rec(layout.layer(index, 0))).merged()
-                    yield number, name, shape & board.copper[number]
+        number = 0 if item.function.startswith('Plated,') else int(item.function.split(',')[1][1:])
+        if is_nc_program(item.text):
+            item = replace(item, text=nc_image(item, retain_names=True))
+        for name, shape in _masks(item, names):
+            yield number, name, (shape & board.copper[number]) if number else shape
+
+
+def _masks(item: ArtworkFile, names: List[str],
+           flash_groups: Optional[Dict[int, str]] = None) -> Iterator[Tuple[str, kdb.Region]]:
+    program = _attributed_program(item, flash_groups)
+    repeats = any(text.startswith('%SRX') for _, text, _ in program)
+    def mask(name: str) -> str:
+        source = [own if active == name else other for active, own, other in program]
+        return '\n'.join(ordered_repeats(source) if repeats else source)
+    # Each name replays the foil with foreign deposits suppressed. Avoid
+    # holding a complete copy of the input and layout for every net at once.
+    for batch in batched(names, 8):
+        layout = render_images([(item.path, mask(name)) for name in batch], GRID_UM)
+        top = layout.top_cell()
+        if top:
+            for index, name in enumerate(batch, 1):
+                shape = kdb.Region(top.begin_shapes_rec(layout.layer(index, 0))).merged()
+                yield name, shape
 
 
 @dataclass(frozen=True)
@@ -192,7 +202,7 @@ def ipc_pads(path: Path, dbu_um: float) -> Iterator[PadRecord]:
             continue
         if not unit or line[:3] not in ('317', '327', '367'):
             raise GerberError(f'{where}: unsupported IPC pad or missing CUST 0 units: {line[:18]}')
-        access = re.match(r'A(\d\d)X([+-]\d{6})Y([+-]\d{6})', line[38:])
+        access = re.match(r'A(\d\d)X([+-]\d{6})Y([+-]\d{6})(?=X)', line[38:])
         kind = int(line[:3])
         hole = line[32:38]
         valid_hole = (hole == '      ' if kind == 327 else
@@ -218,7 +228,12 @@ def flash_centers(item: ArtworkFile) -> Set[Tuple[int, int]]:
     coordinates = {'X': 0, 'Y': 0}
     operation = 2
     deposit = item.polarity == 'Positive'
-    centres = set()
+    # Separate deposits across erases. A later trace, region or offset
+    # flash cannot restore a previous pad as an IPC registration point.
+    groups: Dict[int, str] = {}
+    centres: Dict[str, Set[Tuple[int, int]]] = {}
+    group = '0'
+
     for cmd in commands(item.text, item.path):
         body = cmd.body
         if cmd.extended:
@@ -227,8 +242,10 @@ def flash_centers(item: ArtworkFile) -> Set[Tuple[int, int]]:
             fmt.declare(body, f'{item.path}:{cmd.line}')
             if body in ('LPD', 'LPC'):
                 deposit = (body == 'LPD') == (item.polarity == 'Positive')
+                if not deposit:
+                    group = str(cmd.offset)
             continue
-        if re.match(r'^G0?4(?:\s|$)', body):
+        if re.match(r'^G0?4', body):
             continue
         for axis, raw in re.findall(r'([XY])([+-]?\d+)', body):
             coordinates[axis] = fmt.decode(axis, raw, f'{item.path}:{cmd.line}')
@@ -236,5 +253,15 @@ def flash_centers(item: ArtworkFile) -> Set[Tuple[int, int]]:
         if code and int(code[1]) in (1, 2, 3):
             operation = int(code[1])
         if operation == 3 and deposit and (re.search(r'[XY]', body) or (code and int(code[1]) == 3)):
-            centres.add((coordinates['X'], coordinates['Y']))
-    return centres
+            groups[cmd.offset] = group
+            centres.setdefault(group, set()).add((coordinates['X'], coordinates['Y']))
+    surviving = set()
+    for group, mask in _masks(item, list(centres), groups):
+        shapes = kdb.Shapes()
+        for polygon in mask.each():
+            shapes.insert(polygon)
+        for xy in centres[group]:
+            point = kdb.Point(*xy)
+            if any(s.polygon.inside(point) for s in shapes.each_touching(kdb.Box(point, point))):
+                surviving.add(xy)
+    return surviving

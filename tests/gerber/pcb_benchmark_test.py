@@ -65,7 +65,9 @@ def test_bare_gerber_coupon(arguments: List[str], stem: str, width: int, depth: 
     walls = scene.electrical_reference.box
     assert (walls.upper_right.x - walls.lower_left.x, walls.upper_right.z - walls.lower_left.z) == (
         12_000_000, 8_000_000)
-    assert scene.domain.box.lower_left.z == -500_000
+    # The four-layer coupon leaves the bottom foil empty. Its underside
+    # is the laminate surface, 35 um above the nominal foil datum.
+    assert scene.domain.box.lower_left.z == (35_000 if depth == 210.4 else 0) - 500_000
     layers = {layer.name: layer for layer in scene.layers}
     plane = 'In1.Cu' if depth == 210.4 else 'B.Cu'
     assert layers['F.Cu'].zlow - layers[plane].zhigh == round(depth * 1000)

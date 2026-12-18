@@ -98,10 +98,7 @@ def test_native_aliases_preserve_real_names_and_avoid_wall_collision(tmp_path: P
     (COUPON.replace('core PERMITTIVITY', '"unsafe/material" PERMITTIVITY'), 'filename-safe'),
 ])
 def test_incompatible_enclosure_or_native_name_writes_nothing(source: str, reason: str, tmp_path: Path):
-    out = tmp_path/'unused'
-    with pytest.raises(pex25d.ExportError, match=reason):
-        export(source, out)
-    assert not out.exists()
+    rejected_deck(source, reason, tmp_path)
 
 
 @pytest.mark.parametrize('left', ['0', '10', '10.1'])
@@ -122,7 +119,65 @@ def test_finite_copper_needs_insulation_between_bodies(tmp_path: Path, left: str
 
 def test_no_phantom_matrix_axis_without_copper(tmp_path: Path):
     # A declared but undrawn conductor cannot produce a row in the solver report.
-    out = tmp_path / 'deck'
-    with pytest.raises(pex25d.ExportError, match='NC'):
-        export(COUPON + 'CONDUCTOR spare NC\n', out)
-    assert not out.exists()
+    rejected_deck(COUPON + 'CONDUCTOR spare NC\n', 'NC', tmp_path)
+
+
+def rejected_deck(text: str, reason: str, root: Path):
+    # A caller can pass a resolved scene without first running strict
+    # validation. Both export paths must perform their own preflight.
+    scene = pex25d.resolve(pex25d.read_text(text.encode('utf-8')))
+    for direct in (True, False):
+        out = root / ('direct' if direct else 'registered')
+        with pytest.raises(pex25d.ExportError, match=reason):
+            if direct:
+                FasterCapSceneExporter().export_deck(scene, output_dir_path=str(out), options={'delaunay_b': 0.0})
+            else:
+                pex25d.export(scene, 'fastercap', str(out), options={'delaunay_b': 0.0})
+        assert not out.exists()
+
+
+@pytest.mark.parametrize('lower', [214748363, 214748365, 10**17])
+def test_open_coupon_keeps_both_axes_or_rejects_unmeshable_z(tmp_path: Path, lower: int):
+    # With a 0.1 um grid the first top still fits the native mesh, the
+    # second overflows it and the last loses the entire thickness in float.
+    source = COUPON.replace('copper Z_OFFSETS 0 1', f'copper Z_OFFSETS {lower} {lower + 1}')
+    source = source.replace('UR 55 107 1', f'UR 55 107 {lower + 1}')
+    if lower == 214748363:
+        assert set(export(source, tmp_path).conductor_ids) == {'SIG', 'GND'}
+    else:
+        rejected_deck(source, 'meshing grid', tmp_path)
+
+
+def test_open_coupon_rejects_unmeshable_prism_height(tmp_path: Path):
+    # Both faces fit independently. Their separation does not.
+    text = COUPON.replace('-5 -1', '-150000000 -1').replace('-7 -5 UR 55 107 1', '-7 -150000000 UR 55 107 150000000')
+    text = text.replace('core PERMITTIVITY 4.5 Z_OFFSETS -150000000 -1',
+                        'core PERMITTIVITY 4.5 Z_OFFSETS -150000000 100000000')
+    text = text.replace('bond PERMITTIVITY 4.5 Z_OFFSETS -1 0', 'bond PERMITTIVITY 4.5 Z_OFFSETS 100000000 100000001')
+    text = text.replace('copper Z_OFFSETS 0 1', 'copper Z_OFFSETS 100000001 100000002')
+    rejected_deck(text, 'meshing grid', tmp_path)
+
+
+PLANE = COUPON.replace('FINITE_REFERENCE,', '').replace('ELECTRICAL_REFERENCE NET GND EXTERIOR OPEN',
+                                                       'GROUND_PLANE REF Z_OFFSETS -6 -5')
+
+
+@pytest.mark.parametrize('name', ['Laminate A', 'Laminate/A'])
+def test_slab_name_cannot_break_ground_plane_deck_paths(tmp_path: Path, name: str):
+    rejected_deck(PLANE.replace('core', f'"{name}"'), 'filename-safe', tmp_path)
+
+
+@pytest.mark.parametrize('same', [True, False])
+def test_ground_plane_deck_has_only_physical_slab_interfaces(tmp_path: Path, same: bool):
+    source = PLANE if same else PLANE.replace('bond PERMITTIVITY 4.5', 'bond PERMITTIVITY 3.8')
+    listing = Path(export(source, tmp_path).list_file).read_text(encoding='utf-8')
+    interfaces = [tuple(map(float, s.split()[2:4])) for s in listing.splitlines() if s.startswith('D ')]
+    assert all(outside != inside for outside, inside in interfaces)
+    assert any(set(pair) == {3.8, 4.5} for pair in interfaces) == (not same)
+
+
+def test_exterior_only_reference_still_needs_conductor_panels(tmp_path: Path):
+    text = COUPON.replace('NET GND ', '')
+    assert set(export(text, tmp_path / 'copper').conductor_ids) == {'SIG', 'GND'}
+    bare = '\n'.join(line for line in text.splitlines() if 'CONDUCTOR' not in line) + '\n'
+    rejected_deck(bare, 'conductor panels', tmp_path)

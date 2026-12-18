@@ -32,7 +32,7 @@ pex25d export board.pex25d.scene.pb --to fastercap --delaunay-b 0.2 --delaunay-a
 ```
 
 For a numerical run use `board.lst` from `board-deck` with
-`--report=report.json`. Apply the [solver resource controls](../microstrip/README.md#prepare-a-series)
+`--report=report.json`. Apply the [solver resource controls](../README.md#solver-resource-controls)
 and retain the complete native report. Read it with the same resolved scene.
 
 ```sh

@@ -665,6 +665,14 @@ class Validator:
         require XY contact checking. Empty anchor profiles have no
         solid, while a closed boundary touch already joins electrical bodies.
         """
+        if scene.HasField('electrical_reference'):
+            from ..plugin_api.v1 import ExportError, GroundGeometryError
+            try:
+                from ..klayout.pex25d_solids import check_finite_contacts
+                check_finite_contacts(scene)
+            except (ExportError, GroundGeometryError, ImportError) as exc:
+                self.geometric('PEX25D-E0311', str(exc), scene.electrical_reference)
+            return
         if not scene.HasField('ground_plane'):
             return
         ground = scene.ground_plane
@@ -1160,12 +1168,15 @@ def geometric_tier(report: DiagnosticsReport,
     overlap runs on the scene, the only form that knows how high a layer is.
     """
     validator = Validator(report, strict=True)
+    errors_before = report.num_errors
     if pex25d_file is not None:
         validator.check_shapes(shapes_of_file(pex25d_file))
     elif scene is not None:
         validator.check_shapes(shapes_of_scene(scene))
     if scene is not None:
         validator.check_conductor_overlap(scene)
+        if scene.HasField('electrical_reference') and report.num_errors == errors_before:
+            validator.check_ground_contacts(scene)
 
 
 def validate(message: Any,

@@ -54,6 +54,7 @@ from kpex.pex25d.diagnostics import ExitCode
 from kpex.pex25d.reader import read_pex25d_text
 from kpex.rcx25.extraction_result import rcx25_result_summary
 from kpex.rcx25.extraction_results import ExtractionSummary
+from kpex.rcx25.extractor import RCX25Extractor
 from kpex.rcx25.r.r_extractor import RExtractionTechError
 from kpex.run_result import RESULT_FILE_NAME
 from kpex.tech_info import TechDefError, TechInfo
@@ -841,7 +842,7 @@ def test_2_5d_rerun_leaves_no_result_of_the_earlier_run(tmp_path: Path, earlier:
     assert [path.name for path in run_dir.glob('nfet_li1_k25d_pex_result.pb*')] == [
         f'nfet_li1_k25d_pex_result.{"pb" if earlier == "pb" else "pb.json"}']
     failure = RExtractionTechError("the tech info has no sheet resistance of li1")
-    with mock.patch('kpex.kpex_cli.RCX25Extractor.extract', side_effect=failure) if fail else contextlib.nullcontext():
+    with mock.patch.object(RCX25Extractor, 'extract', side_effect=failure) if fail else contextlib.nullcontext():
         code, output = extract(rerun)
     assert code == (ExitCode.DIAGNOSTIC_ERRORS if fail else 0), output
     suffix = "pb" if rerun == "pb" else "pb.json"

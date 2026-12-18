@@ -27,6 +27,7 @@
 import argparse
 from pathlib import Path
 import sys
+import zlib
 from typing import Optional, Sequence
 
 from google.protobuf.json_format import MessageToJson
@@ -36,12 +37,13 @@ from kpex.fastercap.pcb_capacitance import NetCapacitance, pcb_capacitance, reci
 from kpex.pex25d import read
 from kpex.pex25d.artifact import ArtifactFormat, ArtifactKind, derive_path
 from kpex.plugin_api.v1 import ExportError
+from kpex.util.stdio import use_utf8_stdio
 
 
 def print_load(title: str, values: NetCapacitance, net: str):
     print(f'\n{title}')
     print(f'  Cii on {net!r} = {values.diagonal_f * 1e12:.9g} pF')
-    print(f'  {"Body":32} {"−Q(body)/V(net) [pF]":>23} {"−Q(net)/V(body) [pF]":>23} {"Reciprocity":>13}')
+    print(f'  {"Body":32} {"-Q(body)/V(net) [pF]":>23} {"-Q(net)/V(body) [pF]":>23} {"Reciprocity":>13}')
     for pair in values.couplings:
         body = pair.body
         label = f'{body.kind.value} {body.name!r}' if body else 'grounded enclosure'
@@ -63,7 +65,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                         'farads as MaxwellCapacitanceMatrix protobuf JSON to a new file')
     args = parser.parse_args(argv)
     try:
-        scene = read(str(args.scene), kind=ArtifactKind.SCENE)
+        try:
+            scene = read(str(args.scene), kind=ArtifactKind.SCENE)
+        except (EOFError, zlib.error, OSError) as exc:
+            raise FasterCapError(f'Cannot read scene {args.scene}: {exc}') from exc
         stem = Path(derive_path(str(args.scene), ArtifactKind.FILE, ArtifactFormat.TEXT)).stem
         result = pcb_capacitance(scene, args.report, args.net, expected_input=(
             args.input_list if args.input_list is not None else f'{stem}.lst'))
@@ -82,4 +87,5 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 if __name__ == '__main__':
+    use_utf8_stdio()
     sys.exit(main())

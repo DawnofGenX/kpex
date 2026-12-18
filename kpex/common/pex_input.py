@@ -1,0 +1,244 @@
+#
+# --------------------------------------------------------------------------------
+# SPDX-FileCopyrightText: 2024-2026 Martin Jan Köhler and Harald Pretl
+# Johannes Kepler University, Institute for Integrated Circuits.
+#
+# This file is part of KPEX
+# (see https://github.com/iic-jku/kpex).
+#
+# This program is free software: you can redistribute it and/or modify
+# it under the terms of the GNU General Public License as published by
+# the Free Software Foundation, either version 3 of the License, or
+# (at your option) any later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of
+# MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+# GNU General Public License for more details.
+#
+# You should have received a copy of the GNU General Public License
+# along with this program. If not, see <http://www.gnu.org/licenses/>.
+# SPDX-License-Identifier: GPL-3.0-or-later
+# --------------------------------------------------------------------------------
+#
+
+"""Prepare and verify a self-contained analytical extraction input without loading a layout or a catalog."""
+
+from __future__ import annotations
+
+import hashlib
+import math
+from pathlib import Path
+from typing import Final, Optional, TYPE_CHECKING
+
+from google.protobuf.json_format import MessageToDict
+
+from .artifacts import ArtifactError, ProtobufEncoding, is_sha256_digest, read_message, write_message
+from .connectivity_snapshot import snapshot_top_circuit, validate_connectivity_snapshot
+from .extraction_geometry import validate_extraction_geometry
+from ..tech_catalog import DatasetIdentity, TechnologySelection, _device_references, _id, _provenance, _validate_values
+from ..tech_identity import message_sha256
+from ..tech_info import TechDefError, TechInfo
+from ..util.multiple_choice import MultipleChoicePattern
+from kpex_protobuf.kpex.layout.extraction_geometry_pb2 import ExtractionGeometry
+from kpex_protobuf.kpex.request.pex_input_pb2 import PEXInput
+from kpex_protobuf.kpex.result.pex_result_pb2 import RCX25ExtractionSettings as Settings
+from kpex_protobuf.kpex.tech.tech_catalog_pb2 import CapacitanceDataset, TechnologyDataset
+from kpex_protobuf.kpex.tech.tech_pb2 import Technology
+
+if TYPE_CHECKING:
+    from google.protobuf.message import Message
+    from kpex_protobuf.kpex.connectivity.connectivity_snapshot_pb2 import ExtractionConnectivity
+    from kpex_protobuf.kpex.klayout.lvs_input_fingerprint_pb2 import FileFingerprint
+    from kpex_protobuf.kpex.tech.tech_selection_pb2 import SelectedDatasetIdentity, TechnologySelectionRecord
+
+PEX_INPUT_SCHEMA_VERSION: Final[int] = 1
+# The complete input must fit in memory along with its decoded polygons and the extraction regions.
+MAX_PEX_INPUT_BYTES: Final[int] = 256 * 1024 * 1024
+
+
+def connectivity_sha256(connectivity: ExtractionConnectivity) -> str:
+    """The embedded geometry always names the binary snapshot, even for an outer JSON encoding."""
+    return hashlib.sha256(connectivity.SerializeToString(deterministic=True)).hexdigest()
+
+
+def _content_sha256(unsigned: PEXInput) -> str:
+    """Hash a private copy without content_sha256. Unknown fields would be lost in JSON."""
+    # Dropping even one unknown field shortens the message. Let protobuf check nested messages
+    # here instead of visiting every polygon vertex again in Python.
+    size = unsigned.ByteSize()
+    unsigned.DiscardUnknownFields()
+    data = unsigned.SerializeToString(deterministic=True)
+    if len(data) != size:
+        raise ValueError("Unknown protobuf fields")
+    return hashlib.sha256(data).hexdigest()
+
+
+def _check_technology_enums(message: Message):
+    """Binary protobuf can carry undeclared numeric enum values. Only walk the technology."""
+    for field, value in message.ListFields():
+        if field.enum_type is not None:
+            for number in value if field.is_repeated else (value,):
+                if number not in field.enum_type.values_by_number:
+                    raise ValueError(f"Unknown {field.full_name} value {number}")
+        elif field.message_type is not None and not field.message_type.GetOptions().map_entry:
+            for child in value if field.is_repeated else (value,):
+                _check_technology_enums(child)
+
+
+def _check_device_references(tech: Technology, record: TechnologySelectionRecord):
+    # The catalog can select an empty dataset. Its original row order cannot be recovered from
+    # the resolved mappings, which the full technology digest covers.
+    dataset = TechnologyDataset()
+    for mapping in tech.device_models.device_model_mappings:
+        if mapping.capacitance_references:
+            if not record.datasets.HasField('device_references'):
+                raise ValueError("Embedded device references need a selected device reference dataset")
+            dataset.device_references.devices.add(lvs_device_class_name=mapping.lvs_device_class_name,
+                                                  capacitance_references=mapping.capacitance_references)
+    _device_references(Technology(device_models=tech.device_models), dataset)
+
+
+def _selection(tech: Technology, record: TechnologySelectionRecord) -> TechnologySelection:
+    """Restore catalog evidence without resolving its audit path or inferring a physical corner."""
+    _id(record.technology_id, 'technology ID')
+    _id(record.scenario_id, 'corner ID')
+    _provenance(record.catalog_provenance, 'Technology catalog')
+    if tech.name != record.technology_id:
+        raise ValueError(f"Selected technology {record.technology_id!r} differs from {tech.name!r}")
+    if not is_sha256_digest(record.catalog_sha256):
+        raise ValueError("Missing or invalid catalog SHA256")
+
+    def identity(dataset: SelectedDatasetIdentity, name: str) -> DatasetIdentity:
+        _id(dataset.id, f'{name} dataset ID')
+        _provenance(dataset.provenance, f'{name} dataset')
+        if not is_sha256_digest(dataset.sha256):
+            raise ValueError(f"Missing or invalid {name} dataset identity")
+        return DatasetIdentity(dataset.id, dataset.sha256,
+                               MessageToDict(dataset.provenance, preserving_proto_field_name=True))
+
+    datasets = record.datasets
+    parasitics = tech.process_parasitics
+    capacitance = CapacitanceDataset(capacitance=parasitics.capacitance, side_halo=parasitics.side_halo)
+    for name, dataset, payload in (('resistance', datasets.resistance, parasitics.resistance),
+                                   ('capacitance', datasets.capacitance, capacitance),
+                                   ('process stack', datasets.process_stack, tech.process_stack)):
+        if message_sha256(payload) != dataset.sha256:
+            raise ValueError(f"Resolved technology differs from the selected {name} dataset")
+    return TechnologySelection(
+        technology_id=record.technology_id, scenario_id=record.scenario_id,
+        catalog_path=record.catalog_path, catalog_sha256=record.catalog_sha256,
+        resolved_technology_sha256=record.resolved_technology_sha256,
+        resistance=identity(datasets.resistance, 'resistance'),
+        capacitance=identity(datasets.capacitance, 'capacitance'),
+        process_stack=identity(datasets.process_stack, 'process stack'),
+        device_references=identity(datasets.device_references, 'device references')
+        if datasets.HasField('device_references') else None,
+        physical_stack_matches=record.physical_stack_matches, catalog_description=record.catalog_description,
+        catalog_provenance=MessageToDict(record.catalog_provenance, preserving_proto_field_name=True))
+
+
+def pex_input_technology(message: PEXInput) -> TechInfo:
+    """Restore the selected technology. The effective halo is applied only at extraction."""
+    tech = message.technology
+    try:
+        _check_technology_enums(tech)
+        _validate_values(tech, 'PEX input')
+        _check_device_references(tech, message.technology_selection)
+        selection = _selection(tech, message.technology_selection)
+    except TechDefError as exc:
+        raise ValueError(str(exc)) from exc
+    if message_sha256(tech) != selection.resolved_technology_sha256:
+        raise ValueError('Resolved technology differs from the recorded SHA256')
+    pattern = MultipleChoicePattern(message.settings.dielectric_filter)
+    selected = TechInfo(tech, pattern, selection=selection)
+    names = [layer.name for layer in selected.filterable_dielectric_layers]
+    if pattern.unknown_choices(names):
+        raise ValueError(f"Invalid dielectric filter {pattern.pattern!r}, valid names: {', '.join(names)}")
+    return selected
+
+
+def _validate_components(message: PEXInput):
+    if message.schema_version != PEX_INPUT_SCHEMA_VERSION:
+        raise ValueError(f"Unsupported PEX input schema version {message.schema_version}, "
+                         f"supported: {PEX_INPUT_SCHEMA_VERSION}")
+    for field in ('connectivity', 'extraction_geometry', 'technology', 'technology_selection', 'settings'):
+        if not message.HasField(field):
+            raise ValueError(f"Missing PEX input field {field}")
+    snapshot, geometry, settings = message.connectivity, message.extraction_geometry, message.settings
+    if not message.kpex_version.strip() or message.kpex_version != snapshot.kpex_version or \
+            message.kpex_version != geometry.kpex_version:
+        raise ValueError("Missing or inconsistent producer versions")
+    for field in ('layout', 'lvs_database'):
+        if message.HasField(field):
+            fingerprint = getattr(message, field)
+            if not fingerprint.path.strip() or not is_sha256_digest(fingerprint.sha256):
+                raise ValueError(f"Invalid {field} fingerprint")
+    if settings.mode not in (Settings.MODE_C, Settings.MODE_CC):
+        raise ValueError(f"Saved capacitance inputs require C or CC, got mode {settings.mode}")
+    if settings.port_label_policy not in (Settings.PORT_LABEL_POLICY_AUTO, Settings.PORT_LABEL_POLICY_TOP):
+        raise ValueError("Saved capacitance inputs require port label policy auto or top")
+    if (settings.exclusion_marker_mode != Settings.EXCLUSION_MARKER_MODE_IGNORE or
+            settings.exclusion_marker_layers or settings.cut_specifications or settings.cut_kept_net_patterns or
+            settings.excluded_net_patterns):
+        raise ValueError("Saved capacitance inputs cannot reproduce exclusions or cuts")
+    if not math.isfinite(settings.side_halo_um) or settings.side_halo_um <= 0:
+        raise ValueError(f"Side halo must be finite and > 0 µm, got {settings.side_halo_um}")
+    validate_connectivity_snapshot(snapshot)
+    # The cell names the run directory and its files on the machine performing extraction.
+    cell = snapshot_top_circuit(snapshot).name
+    if cell in ('.', '..') or any(char in cell for char in ('/', '\\', ':', '\x00')):
+        raise ValueError(f"Unsafe top cell name {cell!r}")
+    validate_extraction_geometry(geometry, snapshot, connectivity_sha256(snapshot))
+    if (geometry.device_modeling == ExtractionGeometry.BLACK_BOX) != settings.blackbox_devices:
+        raise ValueError("Extraction geometry and settings disagree on device modeling")
+    pex_input_technology(message)
+
+
+def validate_pex_input(message: PEXInput):
+    """Check a sealed input without modifying the caller's message."""
+    unsigned = PEXInput()
+    unsigned.CopyFrom(message)
+    unsigned.ClearField('content_sha256')
+    if not is_sha256_digest(message.content_sha256) or message.content_sha256 != _content_sha256(unsigned):
+        raise ValueError("PEX input content SHA256 mismatch")
+    del unsigned
+    _validate_components(message)
+
+
+def prepare_pex_input(*, connectivity: ExtractionConnectivity, extraction_geometry: ExtractionGeometry,
+                      technology: Technology, technology_selection: TechnologySelectionRecord,
+                      settings: Settings, lvs_database: Optional[FileFingerprint] = None,
+                      layout: Optional[FileFingerprint] = None) -> PEXInput:
+    """Copy the prepared messages and seal their relationship before any run-specific overrides."""
+    message = PEXInput(schema_version=PEX_INPUT_SCHEMA_VERSION, kpex_version=connectivity.kpex_version,
+                       connectivity=connectivity, extraction_geometry=extraction_geometry,
+                       technology=technology, technology_selection=technology_selection, settings=settings,
+                       lvs_database=lvs_database, layout=layout)
+    try:
+        message.content_sha256 = _content_sha256(message)
+        _validate_components(message)
+    except ValueError as exc:
+        raise ArtifactError(f"Cannot prepare PEX input: {exc}") from exc
+    return message
+
+
+def write_pex_input(path: Path, message: PEXInput) -> Path:
+    """Write a new file without replacing an earlier preparation."""
+    encoding = ProtobufEncoding.of_path(path)
+    try:
+        validate_pex_input(message)
+    except ValueError as exc:
+        raise ArtifactError(f"Invalid PEX input for '{path}': {exc}") from exc
+    return write_message(path, message, encoding=encoding, max_bytes=MAX_PEX_INPUT_BYTES)
+
+
+def read_pex_input(path: Path, *, sha256: Optional[str] = None) -> PEXInput:
+    """Verify the exact bytes when a digest is supplied, then validate the embedded messages."""
+    message = read_message(path, PEXInput(), encoding=ProtobufEncoding.of_path(path),
+                           max_bytes=MAX_PEX_INPUT_BYTES, sha256=sha256)
+    try:
+        validate_pex_input(message)
+    except ValueError as exc:
+        raise ArtifactError(f"Invalid PEX input '{path}': {exc}") from exc
+    return message

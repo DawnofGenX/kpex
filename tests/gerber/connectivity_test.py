@@ -30,7 +30,7 @@ import klayout.db as kdb
 import pytest
 
 from kpex.gerber import GerberError, read_artwork
-from kpex.gerber.connectivity import TerminalSeed, reconstruct_nets
+from kpex.gerber.connectivity import BoardConnectivity, TerminalSeed, reconstruct_nets
 from tests.gerber.fixtures import board, box, image, rectangle, write_job
 
 
@@ -168,20 +168,22 @@ def test_kicad_fixed_point_inch_slot(tmp_path: Path):
     assert abs(b.width() - 3048000) < 500 and abs(b.height() - 508000) < 500
 
 
+def ipc_surface(x: int) -> str:
+    # Fixed-width KiCad record. Decimil quantization displaces the centre by 0.6 µm.
+    return ('P UNITS CUST 0\nP  NNAMEM0001 signal-long-name\n' +
+            f'327{"M0001":14}   {"U1":6}-{"1":4}       A01X{x:+07}Y+001181X0400Y0400R000 S0\n999\n')
+
+
 def test_ipc356_registration_alias_and_conflict(tmp_path: Path):
     files = board(image('Copper,L1,Top', flash(2, 3)))
     art = read_artwork(write_job(tmp_path, files))
     path = tmp_path / 'board.ipc'
-    def ipc(x: int) -> str:
-        # Fixed-width KiCad record. Decimil quantization displaces the centre by 0.6 µm.
-        return ('P UNITS CUST 0\nP  NNAMEM0001 signal-long-name\n' +
-                f'327{"M0001":14}   {"U1":6}-{"1":4}       A01X{x:+07}Y+001181X0400Y0400R000 S0\n999\n')
-    path.write_text(ipc(787), encoding='ascii')
+    path.write_text(ipc_surface(787), encoding='ascii')
     pcb = reconstruct_nets(art, drill_free=True, ipc356=path)
     assert pcb.components[0].name == 'signal-long-name'
     with pytest.raises(GerberError, match='Conflicting'):
         reconstruct_nets(art, drill_free=True, ipc356=path, seeds=[TerminalSeed('wrong', 1, 2, 3)])
-    path.write_text(ipc(807), encoding='ascii')
+    path.write_text(ipc_surface(807), encoding='ascii')
     with pytest.raises(GerberError, match='registered Gerber flash centre'):
         reconstruct_nets(art, drill_free=True, ipc356=path)
 
@@ -296,3 +298,155 @@ def test_drill_file_syntax_takes_precedence_over_extension(tmp_path: Path):
     assert pcb.bores.count() == 2
     for bore in (box(1.95, 2.95, 2.05, 3.05), box(4.95, 2.35, 5.05, 2.45)):
         assert (bore - pcb.bores).is_empty()
+
+
+def drill_job(path: Path, drill: str, suffix: str, pad: Optional[str] = None) -> BoardConnectivity:
+    files = board(image('Copper,L1,Top', flash(2, 3, pad)), bottom=image('Copper,L2,Bot', flash(2, 3)))
+    files['holes.' + suffix] = drill
+    return reconstruct_nets(read_artwork(write_job(path, files)), plating_um=25)
+
+
+@pytest.mark.parametrize('suffix', ['gbr', 'xnc'])
+@pytest.mark.parametrize('slot', [False, True])
+def test_plated_object_names_its_wall_and_detects_conflicting_pad(tmp_path: Path, suffix: str, slot: bool):
+    role = 'Plated,1,2,PTH'
+    # The named object is empty air after drilling. Its wall must own the
+    # name, even if a subsequent unlabelled hole uses the same tool.
+    if suffix == 'xnc':
+        moves = 'G00X2Y3\nM15\nG01X3Y3\nM16\nG05' if slot else 'X2Y3'
+        drill = nc(role, f'; #@! TO.N,SIG\n{moves}\n; #@! TD\nX8Y5')
+    else:
+        draw = 'X2000000Y3000000D02*\nX3000000Y3000000D01*' if slot else 'X2000000Y3000000D03*'
+        drill = image(role, f'D10*\n%TO.N,SIG*%\n{draw}\n%TD*%\nX8000000Y5000000D03*',
+                      definitions='%ADD10C,0.5*%')
+    named, other = drill_job(tmp_path, drill, suffix).components
+    assert named.name == 'SIG' and not named.barrel.is_empty() and not other.named
+    with pytest.raises(GerberError, match='Conflicting net names'):
+        drill_job(tmp_path, drill, suffix, 'RETURN')
+
+
+@pytest.mark.parametrize('suffix', ['gbr', 'xnc'])
+@pytest.mark.parametrize('tool,plated', [('ViaDrill', True), ('ComponentDrill,PressFit', True),
+                                          ('MechanicalDrill,Breakout', False),
+                                          (r'Via\u0044rill', True),
+                                          (r'ComponentDrill,Press\U00000046it', True),
+                                          (r'MechanicalDrill,Break\u006Fut', False)])
+def test_drill_function_must_agree_with_plating(tmp_path: Path, suffix: str, tool: str, plated: bool):
+    def job(is_plated: bool) -> str:
+        role = 'Plated,1,2,PTH' if is_plated else 'NonPlated,1,2,NPTH'
+        if suffix == 'xnc':
+            return nc(role, 'X2Y3', header=f'; #@! TA.AperFunction,{tool}\n')
+        return image(role, flash(2, 3), definitions=f'%TA.AperFunction,{tool}*%\n%ADD10C,0.5*%')
+    assert len(drill_job(tmp_path, job(plated), suffix).components) == (1 if plated else 2)
+    with pytest.raises(GerberError, match='tool plating'):
+        drill_job(tmp_path, job(not plated), suffix)
+
+
+@pytest.mark.parametrize('value', ['N/C', r'N\u002FC', r'\U0000004E/C'])
+def test_unconnected_name_after_escape_decoding(tmp_path: Path, value: str):
+    pads = flash(2, 3, value) + '\n' + flash(7, 3, value)
+    art = read_artwork(write_job(tmp_path, board(image('Copper,L1,Top', pads))))
+    parts = reconstruct_nets(art, drill_free=True).components
+    assert len(parts) == 2 and not any(part.named for part in parts)
+
+
+def test_registered_flash_must_survive_erasure(tmp_path: Path):
+    # A trace through the erased centre alone cannot register an IPC pad.
+    trace = 'D11*\nX1000000Y3000000D02*\nX3000000Y3000000D01*'
+    erased = flash(2, 3) + '\n%LPC*%\n' + flash(2, 3) + '\n%LPD*%\n'
+    path = tmp_path / 'fixture.ipc'
+    path.write_text(ipc_surface(787), encoding='ascii')
+    def registration(drawing: str) -> BoardConnectivity:
+        top = image('Copper,L1,Top', drawing, definitions='%ADD10R,2X2*%\n%ADD11C,0.2*%')
+        art = read_artwork(write_job(tmp_path, board(top)))
+        return reconstruct_nets(art, drill_free=True, ipc356=path)
+    assert registration(erased + flash(2, 3)).components[0].named
+    with pytest.raises(GerberError, match='registered Gerber flash centre'):
+        registration(erased + trace)
+
+
+def test_ipc_rejects_seventh_y_digit_before_pad_size(tmp_path: Path):
+    art = read_artwork(write_job(tmp_path, board(image('Copper,L1,Top', flash(2, 3)))))
+    path = tmp_path / 'fixture.ipc'
+    path.write_text(ipc_surface(787).replace('Y+001181X', 'Y+0011819X'), encoding='ascii')
+    with pytest.raises(GerberError, match='malformed IPC pad'):
+        reconstruct_nets(art, drill_free=True, ipc356=path)
+
+
+@pytest.mark.parametrize('end', ['0.12000199', '0.120002', '0.12000201'])
+def test_xnc_semicircle_limit_before_grid_rounding(tmp_path: Path, end: str):
+    # All endpoints round to the same grid point, but only two chords fit.
+    route = f'G00X0.1Y0.15\nM15\nG03X{end}Y0.15A0.010001\nM16'
+    drill = nc('NonPlated,1,2,NPTH', route, units='INCH', diameter='0.010')
+    if end == '0.12000201':
+        with pytest.raises(GerberError, match='chord or radius'):
+            drill_job(tmp_path, drill, 'xnc')
+    else:
+        bores = drill_job(tmp_path, drill, 'xnc').bores
+        assert (box(2.78, 3.54, 2.80, 3.57) - bores).is_empty()
+        assert (box(2.78, 4.05, 2.80, 4.08) & bores).is_empty()
+
+
+def test_region_is_not_a_drill_operation(tmp_path: Path):
+    boundary = rectangle(1500000, 2500000, 2500000, 3500000)
+    drill = image('Plated,1,2,PTH', 'D10*\nG36*\n' + boundary + '\nG37*', definitions='%ADD10C,0.5*%')
+    with pytest.raises(GerberError, match=r'holes.gbr:\d+.*region'):
+        drill_job(tmp_path, drill, 'gbr')
+
+
+def test_gerber_tool_must_survive_the_grid(tmp_path: Path):
+    def via(nm: int) -> str:
+        return image('Plated,1,2,PTH', flash(2, 3), definitions=f'%ADD10C,0.00000{nm}*%')
+    assert drill_job(tmp_path, via(2), 'gbr').bores.count() == 1
+    with pytest.raises(GerberError, match=r'holes.gbr:\d+.*grid'):
+        drill_job(tmp_path, via(1), 'gbr')
+
+
+def plated_rout(tmp_path: Path, path: str) -> BoardConnectivity:
+    data = image('Plated,1,2,PTH,Rout', 'D10*\n' + path, definitions='%ADD10C,0.2*%')
+    return drill_job(tmp_path, data, 'gbr')
+
+
+@pytest.mark.parametrize('repeat', [0, 1, 2])
+def test_repeated_linear_draw_keeps_open_slot_and_barrel(tmp_path: Path, repeat: int):
+    # A stationary linear cut removes no extra material along this slot.
+    points = ['X1800000Y3000000', 'X2000000Y3000000', 'X2200000Y3000000']
+    path = [point + ('D02*' if i == 0 else 'D01*') for i, point in enumerate(points)]
+    control = plated_rout(tmp_path, 'G01*\n' + '\n'.join(path))
+    path.insert(repeat + 1, points[repeat] + 'D01*')
+    result = plated_rout(tmp_path, 'G01*\n' + '\n'.join(path))
+    assert (result.bores ^ control.bores).is_empty()
+    assert len(result.components) == len(control.components) == 1
+    assert (result.components[0].barrel ^ control.components[0].barrel).is_empty()
+
+
+@pytest.mark.parametrize('end', ['X1800000Y3000000D01*', 'G75*\nG03*\nI200000J0D01*'])
+def test_stationary_draw_keeps_history_and_full_circle_is_closed(tmp_path: Path, end: str):
+    start = 'G01*\nX1800000Y3000000D02*\nX2000000Y3000000D01*\nX2000000Y3000000D01*'
+    with pytest.raises(GerberError, match=r'holes.gbr:\d+: .*closed'):
+        plated_rout(tmp_path, start + '\n' + end)
+
+
+def test_plated_rout_must_remain_open(tmp_path: Path):
+    # The last side would isolate a second plated wall on a central island.
+    outline = rectangle(1500000, 2500000, 2500000, 3500000)
+    open_slot = outline.rsplit('\n', 1)[0]
+
+    assert len(plated_rout(tmp_path, open_slot).components) == 1
+    # A move back to the start lifts the tool and must not close the chain.
+    assert len(plated_rout(tmp_path, open_slot + '\nX1500000Y2500000D02*').components) == 1
+    with pytest.raises(GerberError, match=r'holes.gbr:\d+: .*closed'):
+        plated_rout(tmp_path, outline)
+
+
+@pytest.mark.parametrize('scale', ['0.25', '0.5', '1', '1.00'])
+def test_scale_change_cannot_silently_remove_a_drill_hit(tmp_path: Path, scale: str):
+    # The first bore uses the declared diameter. Scaling only the second
+    # flash to half a grid unit used to make it disappear without an error.
+    draw = f'D10*\nX8000000Y5000000D03*\n%LS{scale}*%\nX2000000Y3000000D03*'
+    data = image('Plated,1,2,PTH', draw, definitions='%ADD10C,0.000002*%')
+    if scale in ('1', '1.00'):
+        assert drill_job(tmp_path, data, 'gbr').bores.count() == 2
+    else:
+        with pytest.raises(GerberError, match=r'holes.gbr:\d+: .*scaling'):
+            drill_job(tmp_path, data, 'gbr')

@@ -201,12 +201,24 @@ def _job(members: Dict[str, bytes]) -> Tuple[Dict[str, FileMapping], Optional[in
         raise GerberError(f'{path}: invalid Gerber job: {exc}') from exc
 
 
-def _function(name: str, values: Tuple[str, ...]) -> str:
+def _function(name: str, values: Tuple[str, ...], role: Optional[Tuple[str, ...]]) -> str:
+    descriptive = ('Other', 'OtherDrawing')
     fields = []
+    if role is not None:
+        # Gerber §§3.4.4 and 5.6.3. Only the free-text description can
+        # contain an escaped comma. Never split the decoded fields again.
+        if not role or not role[0]:
+            raise GerberError(f'{name}: invalid FileFunction {role!r}')
+        for index, field in enumerate(role):
+            if ',' in field and not (index == 1 and role[0] in descriptive):
+                raise GerberError(f'{name}: unsupported comma within a FileFunction field')
+        fields.append(list(role))
     for value in values:
         if not isinstance(value, str) or not value:
             raise GerberError(f'{name}: invalid FileFunction {value!r}')
-        tokens = value.split(',')
+        # In a job the description is the entire remainder of the string.
+        fields.append(value.split(',', 1) if value.partition(',')[0] in descriptive else value.split(','))
+    for tokens in fields:
         if tokens[0] == 'SolderMask':
             tokens[0] = 'Soldermask'
         if tokens[0] == 'SolderPaste':
@@ -215,10 +227,9 @@ def _function(name: str, values: Tuple[str, ...]) -> str:
         # before comparing file attributes with job and explicit declarations.
         if tokens[0] in ('Plated', 'NonPlated') and len(tokens) >= 3 and tokens[2] == '1':
             tokens[1], tokens[2] = tokens[2], tokens[1]
-        fields.append(tokens)
     full = max(fields, key=len)
     if any(full[:len(other)] != other for other in fields):
-        raise GerberError(f'{name}: conflicting FileFunction values {values}')
+        raise GerberError(f'{name}: conflicting FileFunction values {fields}')
     return ','.join(full)
 
 
@@ -238,7 +249,10 @@ def inventory(path: Path, mappings: Mapping[str, FileMapping]) -> Tuple[
     for name, raw in sorted(members.items()):
         role_by_name = _mapping_for_name(name)
         suffix = PurePosixPath(name.lower()).suffix
-        looks_like_cam = raw.lstrip().startswith((b'%FS', b'%MO', b'%TF', b'%LP', b'%AD', b'G04', b'M48', b'; #@!'))
+        prefix = raw.removeprefix(b'\xef\xbb\xbf').lstrip()
+        looks_like_cam = prefix.startswith((b'%FS', b'%MO', b'%TF', b'%LP', b'%AD', b'G04', b'M48', b'; #@!'))
+        if not looks_like_cam and prefix.startswith(b';'):
+            looks_like_cam = is_nc_program(raw.decode('utf-8-sig', errors='replace'))
         if suffix == '.gbrjob':
             continue
         if name in job and not looks_like_cam and name not in mappings and not role_by_name:
@@ -259,18 +273,20 @@ def inventory(path: Path, mappings: Mapping[str, FileMapping]) -> Tuple[
         attributes = tuple(nc_attributes(text)) if is_nc else tuple(
             attr for cmd in commands(text, name) if (attr := cmd.attribute()) is not None)
         header = file_attributes(attributes, name)
-        functions = [','.join(header['.FileFunction'])] if '.FileFunction' in header else []
+        role = header.get('.FileFunction')
+        functions: List[str] = []
         polarities = [','.join(header['.FilePolarity'])] if '.FilePolarity' in header else []
         for source in (job, mappings):
             if name in source:
                 functions.append(source[name].function)
                 if source[name].polarity is not None:
                     polarities.append(source[name].polarity)
-        if role_by_name and (not functions or (is_nc and role_by_name in ('Plated', 'NonPlated'))):
+        if role_by_name and ((role is None and not functions) or
+                             (is_nc and role_by_name in ('Plated', 'NonPlated'))):
             functions.append(role_by_name)
-        if not functions:
+        if role is None and not functions:
             raise GerberError(f'{name}: ambiguous file role, supply a FileMapping')
-        function = _function(name, tuple(functions))
+        function = _function(name, tuple(functions), role)
         kind = function.split(',')[0]
         if (is_nc or kind == 'MixedPlating') and kind not in ('Plated', 'NonPlated'):
             raise GerberError(f'{name}: ambiguous or unsupported drill plating {function!r}')
@@ -327,6 +343,13 @@ def inventory(path: Path, mappings: Mapping[str, FileMapping]) -> Tuple[
                 raise GerberError(f'{item.path}: invalid Profile declaration {item.function!r}')
             key = kind
         else:
+            if item.polarity != 'Positive':
+                raise GerberError(f'{item.path}: drill plot needs positive finished bores')
+            hole_type = 'PTH' if kind == 'Plated' else 'NPTH'
+            if ((len(fields) > 1 and fields[1:3] != ['1', str(copper_count)]) or
+                    (len(fields) > 3 and fields[3] != hole_type)):
+                raise GerberError(f'{item.path}: expected through span 1,{copper_count},{hole_type}, '
+                                  f'got {item.function!r}')
             checked.append(item)
             continue
         if key in roles:

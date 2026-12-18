@@ -63,7 +63,6 @@ class ChainInfo:
 
     depth: int
     root: str
-    lateral: int  # total offset from the root's surface, grid units
 
 
 class Resolver:
@@ -79,7 +78,7 @@ class Resolver:
         self.profiles: Dict[str, Profile] = {}
         self.dielectrics_by_name: Dict[str, Any] = {}
         self.chains: Dict[str, ChainInfo] = {}
-        self.resolved_dielectric_z: Dict[str, Tuple[int, int]] = {}
+        self.dielectric_profiles: Dict[str, Tuple[int, int]] = {}
 
     # ---------------------------------------------------------- diagnostics
 
@@ -146,8 +145,12 @@ class Resolver:
             # The geometric tier lives in the validator; running it from here
             # keeps `resolve --strict` and `validate --strict` the same checks.
             from .validator import geometric_tier
+            # This tier writes to the shared report directly. Count only its
+            # new errors so a strict resolve cannot publish a shorted scene.
+            before = self.report.num_errors
             geometric_tier(self.report, self.file,
                            scene=None if self.errors else scene)
+            self.errors += self.report.num_errors - before
 
         if self.errors:
             raise ResolveError(f"{self.errors} error(s) while resolving the file")
@@ -281,7 +284,7 @@ class Resolver:
 
     def chain_of(self, name: str, seen: Optional[Set[str]] = None) -> Optional[ChainInfo]:
         """
-        Depth, root and cumulative lateral offset of a dielectric's WRAPS chain.
+        Depth and root of a dielectric's WRAPS chain.
 
         Depth 1 is a film directly on a conductor or the ground plane; a film on
         that film is depth 2. Occupancy goes to the smallest depth, so this is
@@ -303,7 +306,7 @@ class Resolver:
                 self.diagnose('PEX25D-E0214', f"Slab '{name}' requires absolute Z_OFFSETS and cannot WRAP",
                               source=dielectric)
                 return None
-            return ChainInfo(depth=0, root='', lateral=0)
+            return ChainInfo(depth=0, root='')
         if dielectric.HasField('slab'):
             self.diagnose('PEX25D-E0214', f"Dielectric '{name}' has slab parameters but is not a slab",
                           source=dielectric)
@@ -311,7 +314,7 @@ class Resolver:
         wrapped = dielectric.wraps
 
         if wrapped in self.profiles:
-            info = ChainInfo(depth=1, root=wrapped, lateral=lateral_of(dielectric))
+            info = ChainInfo(depth=1, root=wrapped)
         elif wrapped in self.dielectrics_by_name:
             if self.dielectrics_by_name[wrapped].kind == pex25d_dielectric_pb2().DIELECTRIC_KIND_SLAB:
                 self.diagnose('PEX25D-E0218', f"Dielectric '{name}' cannot WRAP slab '{wrapped}'",
@@ -320,8 +323,7 @@ class Resolver:
             outer = self.chain_of(wrapped, seen)
             if outer is None:
                 return None
-            info = ChainInfo(depth=outer.depth + 1, root=outer.root,
-                             lateral=outer.lateral + lateral_of(dielectric))
+            info = ChainInfo(depth=outer.depth + 1, root=outer.root)
         else:
             self.diagnose('PEX25D-E0201',
                           f"Dielectric '{name}' WRAPS '{wrapped}', which is not a "
@@ -331,12 +333,12 @@ class Resolver:
         self.chains[name] = info
         return info
 
-    def wrapped_extent(self, name: str) -> Optional[Tuple[int, int]]:
-        """The z extent of whatever a dielectric is built on."""
+    def wrapped_profile(self, name: str) -> Optional[Tuple[int, int]]:
+        """Bottom and top over the root, excluding the height on the field."""
         profile = self.profiles.get(name)
         if profile is not None:
             return profile.zlow, profile.zhigh
-        return self.resolved_dielectric_z.get(name)
+        return self.dielectric_profiles.get(name)
 
     def declare_dielectric_names(self) -> None:
         """
@@ -391,10 +393,16 @@ class Resolver:
         ordered.sort(key=lambda entry: entry[0])
 
         for _, dielectric, info in ordered:
-            extent = self.resolve_dielectric_extent(dielectric, kinds)
-            if extent is None:
+            profile = self.resolve_dielectric_profile(dielectric, kinds)
+            if profile is None:
                 continue
-            self.resolved_dielectric_z[dielectric.name] = extent
+            extent = (_conformal_extent(profile, dielectric.conformal)
+                      if dielectric.kind == kinds.DIELECTRIC_KIND_CONFORMAL else profile)
+            if not _fits_grid(extent):
+                self.diagnose('PEX25D-E0251', f"Dielectric '{dielectric.name}' extends beyond signed 64-bit "
+                              "grid coordinates", source=dielectric)
+                continue
+            self.dielectric_profiles[dielectric.name] = profile
 
             resolved = scene.dielectrics.add()
             resolved.name = dielectric.name
@@ -428,15 +436,15 @@ class Resolver:
             self.diagnose('PEX25D-E0213',
                           "No DIELECTRIC_BACKGROUND: PEX25D requires exactly one")
 
-    def resolve_dielectric_extent(self,
-                                  dielectric: Any,
-                                  kinds: Any) -> Optional[Tuple[int, int]]:
+    def resolve_dielectric_profile(self,
+                                   dielectric: Any,
+                                   kinds: Any) -> Optional[Tuple[int, int]]:
         if dielectric.kind == kinds.DIELECTRIC_KIND_SLAB:
             return dielectric.slab.zlow, dielectric.slab.zhigh
         if dielectric.kind == kinds.DIELECTRIC_KIND_SIMPLE:
             simple = dielectric.simple
-            below = self.wrapped_extent(simple.between_below)
-            above = self.wrapped_extent(simple.between_above)
+            below = self.wrapped_profile(simple.between_below)
+            above = self.wrapped_profile(simple.between_above)
             for name, extent in ((simple.between_below, below),
                                  (simple.between_above, above)):
                 if extent is None:
@@ -458,16 +466,10 @@ class Resolver:
             if problem is not None:
                 self.diagnose('PEX25D-E0218', problem, source=dielectric)
                 return None
-            wrapped = self.wrapped_extent(dielectric.wraps)
+            wrapped = self.wrapped_profile(dielectric.wraps)
             if wrapped is None:
                 return None
-            conformal = dielectric.conformal
-            over = wrapped[1] + conformal.thickness_over_wrapped
-            # THICKNESS_ON_FIELD is measured up from the BOTTOM face of the
-            # wrapped object, so on the field the film may reach lower than it
-            # does over the object — or higher.
-            on_field = wrapped[0] + conformal.thickness_on_field
-            return wrapped[0], max(over, on_field)
+            return _conformal_profile(wrapped, dielectric.conformal)
 
         self.diagnose('PEX25D-E0214',
                       f"Dielectric '{dielectric.name}' has no kind",
@@ -610,7 +612,8 @@ class Resolver:
 
     # --------------------------------------------------------------- domain
 
-    def geometry_bounds(self, scene: Any) -> Optional[Tuple[int, int, int, int, int, int]]:
+    @staticmethod
+    def geometry_bounds(scene: Any) -> Optional[Tuple[int, int, int, int, int, int]]:
         """
         Bounding box of all finite, non-ground-plane geometry.
 
@@ -629,23 +632,25 @@ class Resolver:
         # laterally unbounded and contribute nothing here.
         finite_films: Dict[str, List[Any]] = {}
         reach: Dict[str, int] = {}
+        lateral: Dict[str, int] = {}
+        # Resolved dielectrics are ordered from the root outwards. Derive
+        # reach here too for binary input without the file resolver's cache.
         for dielectric in scene.dielectrics:
             if dielectric.HasField('footprint'):
                 for polygon in dielectric.footprint.polygons:
+                    if not polygon.outer.points:
+                        continue  # Reported by footprint validation.
                     x0, y0, x1, y1 = polygon_bounds_tuple(polygon)
                     bounds = extend(bounds, x0, y0, x1, y1, dielectric.zlow, dielectric.zhigh)
                 continue
             if dielectric.kind != kinds.DIELECTRIC_KIND_CONFORMAL:
                 continue
-            if dielectric.thickness_on_field:
-                continue
-            if dielectric.root not in layers:
-                continue
-            info = self.chains.get(dielectric.name)
-            if info is None:
+            growth = lateral.get(dielectric.wraps, 0) + dielectric.thickness_beside_wrapped
+            lateral[dielectric.name] = growth
+            if dielectric.thickness_on_field or dielectric.root not in layers:
                 continue
             finite_films.setdefault(dielectric.root, []).append(dielectric)
-            reach[dielectric.root] = max(reach.get(dielectric.root, 0), info.lateral)
+            reach[dielectric.root] = max(reach.get(dielectric.root, 0), growth)
 
         for conductor in scene.conductors:
             for region in conductor.regions:
@@ -661,13 +666,15 @@ class Resolver:
                                     box.upper_right.x + grow,
                                     box.upper_right.y + grow, layer.zlow, top)
                 for polygon in region.polygons:
+                    if not polygon.outer.points:
+                        continue
                     x0, y0, x1, y1 = polygon_bounds_tuple(polygon)
                     bounds = extend(bounds, x0 - grow, y0 - grow, x1 + grow, y1 + grow,
                                     layer.zlow, top)
 
         return tuple(bounds) if bounds else None
 
-    def resolve_domain(self, scene: Any) -> None:
+    def resolve_domain(self, scene: Any):
         origins = pex25d_scene_pb2().ResolvedDomain
         bounds = self.geometry_bounds(scene)
         which = self.file.WhichOneof('domain')
@@ -675,6 +682,10 @@ class Resolver:
         if bounds is None and which is None:
             return
         if bounds is not None:
+            if not _fits_grid(bounds):
+                self.diagnose('PEX25D-E0251', 'Finite geometry extends beyond signed 64-bit grid coordinates')
+                # No representable domain exists for the scene checks below.
+                raise ResolveError('Finite geometry exceeds the coordinate range')
             fill_box3d(scene.domain.geometry_bounds, *bounds)
 
         if which is None:
@@ -720,7 +731,7 @@ class Resolver:
             lower_z = scene.ground_plane.zhigh
         expanded = (x0 - margin.x, y0 - margin.y, x1 + margin.x, y1 + margin.y,
                     lower_z, z1 + margin.z)
-        if any(value < -(2 ** 63) or value >= 2 ** 63 for value in expanded):
+        if not _fits_grid(expanded):
             self.diagnose('PEX25D-E0251', 'DOMAIN_MARGIN extends beyond signed 64-bit grid coordinates')
             return
         fill_box3d(scene.domain.box, *expanded)
@@ -729,6 +740,44 @@ class Resolver:
 
 
 # ---------------------------------------------------------------- geometry
+
+def _fits_grid(values: Iterable[int]) -> bool:
+    """Check sums in Python integers before writing any signed protobuf coordinate."""
+    return all(-(2 ** 63) <= value < 2 ** 63 for value in values)
+
+
+def _conformal_profile(wrapped: Tuple[int, int], film: Any) -> Tuple[int, int]:
+    # Only the thicknesses above the root accumulate up the wrap chain.
+    low, high = wrapped
+    return low, high + film.thickness_over_wrapped
+
+
+def _conformal_extent(profile: Tuple[int, int], film: Any) -> Tuple[int, int]:
+    # Each film specifies its own field top relative to the root bottom.
+    low, high = profile
+    return low, max(high, low + film.thickness_on_field)
+
+
+def _finite_film_problems(scene: Any) -> Iterator[str]:
+    """Check derived profiles in ascending wrap depth before trusting their bounds."""
+    profiles = {layer.name: (layer.name, 0, (layer.zlow, layer.zhigh)) for layer in scene.layers}
+    conformal = pex25d_dielectric_pb2().DIELECTRIC_KIND_CONFORMAL
+    for film in scene.dielectrics:
+        if film.kind != conformal:
+            continue
+        wrapped = profiles.get(film.wraps)
+        if wrapped is None:
+            yield f"Film '{film.name}' must WRAP a layer or a preceding conformal film"
+            continue
+        root, depth, extent = wrapped
+        profile = _conformal_profile(extent, film)
+        profiles[film.name] = root, depth + 1, profile
+        expected = _conformal_extent(profile, film)
+        if (film.root, film.wrap_depth) != (root, depth + 1):
+            yield f"Film '{film.name}' has inconsistent root or depth for WRAPS '{film.wraps}'"
+        if (film.zlow, film.zhigh) != expected:
+            yield f"Film '{film.name}' has inconsistent elevations for WRAPS '{film.wraps}' and its thicknesses"
+
 
 def physical_z_extent(scene: Any) -> Optional[Tuple[int, int]]:
     """Extent of occupied conductor layers and dielectric material, in grid units."""
@@ -749,6 +798,9 @@ def electrical_reference_problems(scene: Any) -> Iterator[str]:
         yield 'GROUND_PLANE and ELECTRICAL_REFERENCE are mutually exclusive'
     if ref.exterior not in (ref.OPEN, ref.GROUNDED):
         yield f'Unknown or missing ELECTRICAL_REFERENCE EXTERIOR {ref.exterior}; expected OPEN or GROUNDED'
+    for conductor in scene.conductors:
+        if conductor.floating != (conductor.net == FLOATING_NET):
+            yield f"Conductor '{conductor.name}' floating flag disagrees with NET '{conductor.net}'"
     if ref.net:
         physical_layers = {layer.name for layer in scene.layers if layer.zhigh > layer.zlow}
         if ref.net == FLOATING_NET or not any(
@@ -760,6 +812,30 @@ def electrical_reference_problems(scene: Any) -> Iterator[str]:
     has_box = domain.origin in (domain.ORIGIN_DOMAIN_BOX, domain.ORIGIN_DOMAIN_MARGIN) and domain.HasField('box')
     if (domain.HasField('box') or domain.origin != domain.ORIGIN_UNSPECIFIED) and not has_box:
         yield 'ELECTRICAL_REFERENCE requires a box and a matching domain origin for an explicit extent'
+    yield from _finite_film_problems(scene)
+    # Serialized geometry_bounds is a cache, not evidence that the actual
+    # conductor polygons and finite slabs lie inside the selected window.
+    bounds = Resolver.geometry_bounds(scene)
+    if bounds and not _fits_grid(bounds):
+        yield 'Finite geometry extends beyond signed 64-bit grid coordinates'
+        return
+    if bounds:
+        actual = type(domain.geometry_bounds)()
+        fill_box3d(actual, *bounds)
+        # Without a physical box, the exporter uses the stored bounds
+        # directly for a zero field margin, including an open exterior.
+        if has_box:
+            problem = geometry_outside_problem(domain.box, actual, 'the physical domain')
+        elif domain.HasField('geometry_bounds'):
+            problem = geometry_outside_problem(domain.geometry_bounds, actual, 'the implicit field')
+        else:
+            problem = 'An implicit field needs the finite geometry bounds'
+        if problem:
+            yield problem
+        if ref.exterior == ref.GROUNDED and ref.HasField('box'):
+            problem = geometry_outside_problem(ref.box, actual, 'the GROUNDED exterior wall box')
+            if problem:
+                yield problem
     extent = physical_z_extent(scene)
     if has_box and extent and (domain.box.lower_left.z > extent[0] or domain.box.upper_right.z < extent[1]):
         yield 'The physical DOMAIN_BOX clips the vertical extent of stack material'
@@ -809,13 +885,6 @@ def slab_problems(scene: Any) -> Iterator[str]:
                 yield f"Dielectric '{other.name}' cannot WRAP slab '{slab.name}'"
             if max(other.zlow, slab.zlow) < min(other.zhigh, slab.zhigh):
                 yield f"DIELECTRIC_SLAB '{slab.name}' overlaps dielectric '{other.name}'"
-
-
-def lateral_of(dielectric: Any) -> int:
-    kinds = pex25d_dielectric_pb2()
-    if dielectric.kind == kinds.DIELECTRIC_KIND_CONFORMAL:
-        return dielectric.conformal.thickness_beside_wrapped
-    return 0
 
 
 def conformal_wrap_problem(name: str, wrapped: Any) -> Optional[str]:
