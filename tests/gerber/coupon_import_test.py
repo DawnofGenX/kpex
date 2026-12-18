@@ -24,7 +24,7 @@
 
 import math
 from pathlib import Path
-from typing import Dict, Set, Tuple
+from typing import Dict, List, Set, Tuple
 
 from google.protobuf.json_format import MessageToJson, Parse
 import klayout.db as kdb
@@ -36,7 +36,7 @@ from kpex.pex25d.pex25d_cli import Pex25DCLI
 from kpex.plugin_api.v1 import ImporterError, region_of, scene_solids
 from kpex_protobuf.kpex.gerber.coupon_import_pb2 import GerberCouponSettings
 from kpex_protobuf.kpex.pex25d.pex25d_scene_pb2 import PEX25DScene
-from tests.common.cli_runner import run_cli
+from tests.common.cli_runner import run_cli, run_cli_process
 from tests.common.exported_surfaces import exported_surface_summary
 from tests.gerber.fixtures import board, box, image, rectangle, write_job
 
@@ -488,3 +488,75 @@ def test_grounded_box_can_end_at_air_margin_below_empty_foil(tmp_path: Path):
     ref.box.upper_right.x, ref.box.upper_right.y, ref.box.upper_right.z = 13_000_000, 9_000_000, 3_000_000
     scene = import_coupon(tmp_path, four_layer_job(), settings)
     assert scene.domain.box.lower_left.z == ref.box.lower_left.z
+
+
+def import_args(source: Path, output: Path, report: Path) -> List[str]:
+    settings = source.parent / 'settings.pb.json'
+    settings.write_text(MessageToJson(coupon_settings()), encoding='utf-8')
+    return ['import', str(source), '--from', 'gerber', '--supporting', f'settings={settings}',
+            '-o', str(output), '--out-diagnostics', str(report)]
+
+
+@pytest.mark.parametrize('existing', [False, True])
+def test_diagnostics_cannot_start_aliasing_a_member_after_mkdir(tmp_path: Path, existing: bool):
+    source = tmp_path / 'artwork'
+    source.mkdir()
+    write_job(source, four_layer_job())
+    member = source / 'top.gbr'
+    original = member.read_bytes()
+    (tmp_path / 'report.txt').hardlink_to(member)
+    build = tmp_path / 'build'
+    if existing:
+        build.mkdir()
+    # On POSIX, the diagnostics path first becomes reachable when writing
+    # the artifact creates build/. Both spellings refer to the same member.
+    artifact = build / 'coupon.pex25d'
+    args = import_args(source, artifact, build / '..' / 'report.txt')
+    result = run_cli_process('kpex.pex25d', args, timeout=30)
+    assert member.read_bytes() == original, result.stderr
+    assert result.returncode == pex25d.ExitCode.USAGE, result.stderr
+    assert not artifact.exists() and build.exists() == existing
+
+
+@pytest.mark.parametrize('diagnostics', [False, True])
+def test_import_output_link_loop_is_a_usage_error(tmp_path: Path, diagnostics: bool):
+    source = write_job(tmp_path, four_layer_job(), archive=True)
+    artifact, report = tmp_path / 'coupon.pex25d', tmp_path / 'report.txt'
+    link = report if diagnostics else artifact
+    try:
+        link.symlink_to(link.name)
+    except OSError as exc:
+        pytest.skip(f'Cannot create a symlink: {exc}')
+    result = run_cli_process('kpex.pex25d', import_args(source, artifact, report), timeout=30)
+    assert result.returncode == pex25d.ExitCode.USAGE, result.stderr
+    error = result.stdout + result.stderr
+    assert 'Traceback' not in error and link.name in ''.join(error.split()), error
+    assert link.is_symlink() and not (artifact if diagnostics else report).exists()
+
+
+def test_new_output_directory_does_not_activate_a_dangling_report_link(tmp_path: Path):
+    source = tmp_path / 'artwork'
+    source.mkdir()
+    write_job(source, four_layer_job())
+    member = source / 'top.gbr'
+    original = member.read_bytes()
+    (tmp_path / 'linked.txt').hardlink_to(member)
+    build = tmp_path / 'build'
+    report = tmp_path / 'report.txt'
+    # Here the missing component before '..' is inside a link target,
+    # invisible in both CLI arguments. Spelling checks alone cannot catch it.
+    try:
+        report.symlink_to(Path('build') / '..' / 'linked.txt')
+    except OSError as exc:
+        pytest.skip(f'Cannot create a symlink: {exc}')
+    args = import_args(source, build / 'coupon.pex25d', report)
+    result = run_cli_process('kpex.pex25d', args, timeout=30)
+    assert member.read_bytes() == original, result.stderr
+    assert result.returncode == pex25d.ExitCode.USAGE, result.stderr
+    assert not build.exists()
+
+    # Sharing a new output directory is otherwise a legitimate use case.
+    args = import_args(source, build / 'coupon.pex25d', build / 'report.txt')
+    result = run_cli_process('kpex.pex25d', args, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert (build / 'coupon.pex25d').is_file() and (build / 'report.txt').is_file()

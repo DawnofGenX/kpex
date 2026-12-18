@@ -611,26 +611,42 @@ class Pex25DCLI:
     @staticmethod
     def _protect_import_inputs(args: argparse.Namespace):
         """Check both writers before loading plugins or emitting diagnostics."""
-        from ..common.path_validation import output_alias_problems
+        from ..common.path_validation import check_file_spelling, output_alias_problems
 
-        outputs = []
+        outputs: List[Tuple[str, Path]] = []
+
+        def add_output(label: str, raw: str):
+            path = Path(raw)
+            try:
+                # Check the original spelling, including missing components
+                # before '..', while neither writer has created directories.
+                check_file_spelling(raw)
+                try:
+                    path.resolve(strict=True)
+                except FileNotFoundError:
+                    pass  # A new file or output directory is permitted.
+            except (OSError, RuntimeError) as exc:
+                raise ArgumentValidationError(f'{label} path {raw}: {exc}') from exc
+            outputs.append((label, path))
+
         if not args.output_spec.is_stdio:
-            outputs.append(('Imported artifact', Path(args.output_spec.path)))
+            add_output('Imported artifact', args.output_spec.path)
         if args.diagnostics_path and args.diagnostics_path != STDIO_PATH:
-            outputs.append(('Diagnostics', Path(args.diagnostics_path)))
+            add_output('Diagnostics', args.diagnostics_path)
         if not outputs:
             return
 
         sources = [Path(args.source_path), *(Path(p) for p in args.supporting_files.values())]
         protected = [(f'input {path}', path) for path in sources]
-        # An output outside the fabrication directory can still be a hard
-        # link to an individual member. Only existing destinations can alias
-        # files inside the directory.
-        if any(path.exists() for _, path in outputs):
-            for source in sources:
-                if source.is_dir():
-                    protected.extend((f'input {p}', p) for p in source.rglob('*') if p.is_file())
-        problems = output_alias_problems(outputs, protected)
+        # An initially dangling output link can start reaching a directory
+        # member when the other writer creates its parent directory.
+        for source in sources:
+            if source.is_dir():
+                protected.extend((f'input {p}', p) for p in source.rglob('*') if p.is_file())
+        try:
+            problems = output_alias_problems(outputs, protected)
+        except (OSError, RuntimeError) as exc:
+            raise ArgumentValidationError(f'Cannot compare import paths: {exc}') from exc
         if problems:
             raise ArgumentValidationError('\n'.join(problems))
 
