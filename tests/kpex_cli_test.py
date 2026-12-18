@@ -29,6 +29,7 @@ The kpex command line tool, run more than once in a process (e.g. by tests or by
 from __future__ import annotations
 
 import contextlib
+import gzip
 import json
 import logging
 import os
@@ -1599,35 +1600,102 @@ def test_lvsdb_input_checks_python_module_without_needing_executable(version: st
     assert any('KLayout Python module' in message and '0.30.14' in message for message in messages) == (not accepted)
 
 
-@pytest.mark.parametrize('extension,rename,flatten', [
-    ('oas', False, False), ('oas.gz', False, False), ('oas', True, False), ('oas', False, True),
-    ('gds', False, False), ('gds.gz', False, False),
-])
-def test_magic_checks_the_actual_input_format(
-        tmp_path: Path, extension: str, rename: bool, flatten: bool):
-    layout = kdb.Layout()
-    layout.read(NFET_GDS_PATH)
-    path = tmp_path / f'input.{extension}'
-    layout.write(str(path))
-    if rename:
-        path = path.rename(tmp_path / 'renamed.gds')
-    magicrc = tmp_path / 'magicrc'
+def magic_layout_input(path: Path, out: Path, *options: str) -> Tuple[int, str, Optional[Path]]:
+    magicrc = path.parent / 'magicrc'
     magicrc.touch()
     argv = ['kpex', 'extract', '--pdk', 'sky130A', '--magic', '--gds', str(path),
-            '--magicrc', str(magicrc), '--out-dir', str(tmp_path / 'out')]
-    if flatten:
-        argv.append('--magic-pre-flatten')
-    with mock.patch.dict(os.environ, {'KPEX_MAGIC_EXE': sys.executable}), \
+            '--magicrc', str(magicrc), '--out-dir', str(out), *options]
+    with mock.patch.dict(os.environ, KPEX_MAGIC_EXE=sys.executable), \
             mock.patch('kpex.kpex_cli.check_tool_versions', return_value=True), \
-            mock.patch.object(KpexCLI, 'run_magic_extraction') as extract:
+            mock.patch('kpex.kpex_cli.run_magic') as launch, mock.patch('kpex.kpex_cli.parse_magic_pex_run'):
         code, output = run_cli(KpexCLI().main, argv)
-    if extension.startswith('oas') and not flatten:
-        assert code == 1, output
-        assert 'GDS2' in output and '--magic-pre-flatten' in output and 'Traceback' not in output
-        extract.assert_not_called()
+    if not launch.called:
+        return code, output, None
+    launch.assert_called_once()
+    script = Path(launch.call_args.kwargs['script_path']).read_text(encoding='utf-8')
+    command, = (line for line in script.splitlines() if line.startswith('gds read '))
+    return code, output, Path(command.removeprefix('gds read '))
+
+
+@pytest.mark.parametrize('extension,mode', [
+    ('oas', 'auto'), ('oas.gz', 'auto'), ('oas', 'renamed'), ('oas', 'flatten'),
+    ('oas', 'explicit'), ('oas', 'multiple'), ('gds', 'multiple'),
+    ('gds', 'auto'), ('gds.gz', 'auto'),
+])
+def test_magic_checks_the_actual_input_format(tmp_path: Path, extension: str, mode: str):
+    # Labels in child cells must reach MAGIC in their original hierarchy. Pre-flattening
+    # changes the extracted devices and capacitances and must remain a separate request.
+    layout = kdb.Layout()
+    layout.read(NFET_IN_SUBCELL_GDS_PATH)
+    top = layout.top_cell().name
+    options = []
+    if mode == 'multiple':
+        layout.create_cell('OTHER')
+    if mode in ('explicit', 'multiple'):
+        options += ['--cell', top]
+    if mode == 'flatten':
+        options.append('--magic-pre-flatten')
+    path = tmp_path / f'input.{extension}'
+    layout.write(str(path))
+    if mode == 'renamed':
+        path = path.rename(tmp_path / 'renamed.gds')
+    original = path.read_bytes()
+    code, output, actual = magic_layout_input(path, tmp_path / 'out', *options)
+    assert code == 0 and actual is not None, output
+    assert path.read_bytes() == original
+    assert actual.samefile(path) == (extension.startswith('gds') and mode == 'auto')
+    with (gzip.open if actual.suffix == '.gz' else open)(actual, 'rb') as stream:
+        assert stream.read(4) == b'\x00\x06\x00\x02'
+    exported = kdb.Layout()
+    exported.read(str(actual))
+    assert exported.top_cell().name == top
+    if mode == 'flatten':
+        assert exported.top_cell().is_leaf()
     else:
-        assert code == 0, output
-        extract.assert_called_once()
+        expected = kdb.Layout()
+        # Compare with the input as written. OASIS can normalize the source GDS2 representation.
+        expected.read(str(path))
+        assert kdb.LayoutDiff().compare(expected.cell(top), exported.top_cell(), 0)
+
+
+@pytest.mark.parametrize('options,problem', [
+    ([], 'Could not determine the default top cell'),
+    (['--cell', 'missing'], 'Could not find cell missing'),
+])
+def test_magic_conversion_requires_a_valid_top_cell(tmp_path: Path, options: List[str], problem: str):
+    layout = kdb.Layout()
+    layout.read(NFET_GDS_PATH)
+    layout.create_cell('OTHER')
+    source = tmp_path / 'input.oas'
+    layout.write(str(source))
+    code, output, actual = magic_layout_input(source, tmp_path / 'out', *options)
+    assert code == 1 and actual is None, output
+    assert problem in ' '.join(output.split())
+    assert not list(tmp_path.rglob('*_exported.gds.gz'))
+
+
+@pytest.mark.parametrize('collision', ['symlink', 'hardlink', '--out-result', '--out-netlist'])
+def test_magic_layout_export_protects_existing_files(tmp_path: Path, collision: str):
+    source = tmp_path / 'input.oas'
+    layout = kdb.Layout()
+    layout.read(NFET_GDS_PATH)
+    layout.write(str(source))
+    out = tmp_path / 'out'
+    exported = out / 'input__nfet_li1' / 'nfet_li1_exported.gds.gz'
+    exported.parent.mkdir(parents=True)
+    previous = tmp_path / 'saved.pb'
+    previous.write_bytes(b'earlier result')
+    options = []
+    if collision == 'symlink':
+        exported.symlink_to(previous)
+    elif collision == 'hardlink':
+        exported.hardlink_to(previous)
+    else:
+        options += [collision, str(exported)]
+    code, output, actual = magic_layout_input(source, out, *options)
+    assert previous.read_bytes() == b'earlier result'
+    assert code == 1 and actual is None and str(exported) in ' '.join(output.split()), output
+    assert exported.samefile(previous) if not options else not exported.exists()
 
 
 @allure.parent_suite("Unit Tests")
