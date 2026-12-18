@@ -22,14 +22,18 @@
 # --------------------------------------------------------------------------------
 #
 
-"""Overlap capacitance and exclusion weighting independent of geometry operations."""
+"""Capacitance integrals and shielding independent of native geometry operations."""
 
 import math
+from typing import List, Tuple
 
 import allure
 import pytest
 
-from kpex.rcx25.c.capacitance_integrals import _clipped_overlap_capacitance, _overlap_capacitance
+from kpex.rcx25.c.capacitance_integrals import (
+    _clipped_overlap_capacitance, _overlap_capacitance, _unshielded_fringe_intervals,
+    fringe_alpha, fringe_capacitance, fringe_normalization, sidewall_capacitance,
+)
 from tests.common.cli_runner import run_python_script
 from tests.common.numeric_assertions import approx
 
@@ -63,6 +67,43 @@ def test_overlap_retains_rounding_of_extraction():
     assert _clipped_overlap_capacitance(11.0, 5, 3) == 6.6000000000000005
 
 
+@pytest.mark.parametrize('near,far,expected', [
+    (0, 0, []),
+    (0, 1, [(0, 1)]),
+    (0, 2, [(0, 1)]),
+    (1, 7, []),
+    (1, 8, [(7, 8)]),
+    (1, 9, [(7, 8)]),
+    (0, 11, [(0, 1), (7, 8), (10, 11)]),
+])
+def test_full_width_shields_leave_one_grid_gaps(near: int, far: int, expected: List[Tuple[int, int]]):
+    # The first four shields form a continuous span even with a nested interval
+    # and a touching endpoint. Do not lose the one-grid gaps on either side.
+    shields = [(1, 4), (2, 3), (3, 5), (5, 7), (8, 10)]
+    assert list(_unshielded_fringe_intervals(near, far, shields)) == expected
+
+
+@pytest.mark.parametrize('scale', [False, True])
+def test_shielded_fringe_and_missing_fraction_sum_to_full_halo(scale: bool):
+    # At 1 µm and alpha = 1/µm the unscaled fraction is exactly one half.
+    # Split the receiver at the shield boundaries before applying any cutoff.
+    alpha = fringe_alpha(50.0)
+    normalization = fringe_normalization(alpha, 4.0, scale)
+    expected = 0.04 * (1.0 if scale else 2.0 * math.atan(4.0) / math.pi)
+    (near, far), = _unshielded_fringe_intervals(0, 4000, [(0, 1000)])
+    near_um, far_um = near * 0.001, far * 0.001
+    visible = fringe_capacitance(1.0, near_um, near_um, far_um, far_um, alpha, 40.0, normalization)
+    assert visible + 0.02 / normalization == approx(expected)
+
+
+def test_reversing_a_slanted_sidewall_reverses_its_fractional_interval():
+    # The gap crosses the fitted separation boundary. The first quarter is
+    # the last quarter when the two endpoints exchange places.
+    forward = sidewall_capacitance(2.0, 0.125, 0.625, 50.0, -0.125, 0, 0.25)
+    reverse = sidewall_capacitance(2.0, 0.625, 0.125, 50.0, -0.125, 0.75, 1)
+    assert forward == reverse == approx(0.2 * math.log(2.0))
+
+
 def test_overlap_without_klayout():
     check = run_python_script("""
 import sys
@@ -70,5 +111,17 @@ sys.modules['klayout'] = None
 from kpex.rcx25.c.capacitance_integrals import _clipped_overlap_capacitance, _overlap_capacitance
 whole = _overlap_capacitance(16, 0.25, 500.0)
 assert _clipped_overlap_capacitance(whole, 16, 4) == 0.125
+""")
+    assert check.returncode == 0, check.stderr
+
+
+def test_edge_capacitance_and_shielding_without_klayout():
+    check = run_python_script("""
+import sys
+sys.modules['klayout'] = None
+from kpex.rcx25.c.capacitance_integrals import _unshielded_fringe_intervals, fringe_capacitance, sidewall_capacitance
+assert sidewall_capacitance(1.0, 0.5, 0.5, 50.0, 0.0) == 0.05
+assert list(_unshielded_fringe_intervals(0, 5, [(1, 3), (2, 4)])) == [(0, 1), (4, 5)]
+assert fringe_capacitance(1.0, 0.0, 0.0, 1.0, 1.0, 1.0, 40.0, 1.0) == 0.02
 """)
     assert check.returncode == 0, check.stderr

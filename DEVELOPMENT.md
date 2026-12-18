@@ -957,6 +957,28 @@ The extraction reads them into KLayout with their points as they are, and reject
 the 32 bits of KLayout.
 The extraction rejects a geometry that its reader would reject, and writes none.
 
+### Analytical capacitance and shielding
+
+`KLayout` finds the neighbors of each directed edge in local coordinates.
+The edge runs along positive X and the distance outwards increases along Y.
+For each edge interval and receiving layer, the visitor sorts full-width rectangular
+shields once. The model subtracts their combined Y intervals separately from each
+rectangular receiver in integer database units. Partial-width shields, holes and
+diagonal boundaries use polygon subtraction in `KLayout`.
+
+For example, at 1 nm per database unit, a 4 µm edge sees a receiver from 0 to
+8,001 units. A full-width shield from 1,000 to 3,000 units and an 8 µm halo leave
+two strips. The fringe integral uses their unrounded near and far distances in µm.
+
+| Visible strip along Y | Length along X | Receiver midline for `RC` placement |
+|---|---|---|
+| 0–1 µm | 4 µm | 0.5 µm |
+| 3–8 µm | 4 µm | 5.5 µm |
+
+Rectangles use the same integral as trapezoids with constant near and far distances.
+The visitor keeps the net identities, applies the 0.0001 fF cutoff per remaining
+polygon and restores the original direction and position for reports and `RC` placement.
+
 ### Top-level port order
 
 The `KPEX/2.5D` interface follows a defined order:
