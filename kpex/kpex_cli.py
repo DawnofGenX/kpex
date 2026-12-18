@@ -60,6 +60,7 @@ from .klayout import capacitance_matrix_interpreter
 from .common.artifacts import (
     ArtifactError, ProtobufEncoding, artifact_path, artifact_reference, sha256_file, verify_artifacts,
 )
+from .common.atomic_output import copy_file_atomically
 from .common.connectivity_snapshot import read_connectivity_snapshot, write_connectivity_snapshot
 from .common.extraction_geometry import write_extraction_geometry
 from .common.pex_input import connectivity_sha256, prepare_pex_input, write_pex_input
@@ -1509,8 +1510,8 @@ class KpexCLI:
                 problems.extend(KpexCLI.unsafe_preparation_files(KpexCLI.gds_preparation_files(args)))
                 if needs_lvs:
                     database = Path(KpexCLI.run_lvs_database_path(args))
-                    # Even a cache hit copies the database in place. Cache entries themselves are
-                    # read or atomically replaced, and remain reserved against conflicting outputs.
+                    # Check before looking up the cache. On a miss KLayout can write the
+                    # database in place, even though a hit now replaces it atomically.
                     problems.extend(KpexCLI.unsafe_preparation_files([database]))
                     if previous_database is not None:
                         problems.append(f"Preparing here could replace the LVS database {previous_database} of an "
@@ -3109,7 +3110,7 @@ class KpexCLI:
                     else:
                         warning(f"Cache hit: Reusing cached LVSDB")
                         subproc(lvs_cache_entry.lvsdb_path)
-                        shutil.copy(lvs_cache_entry.lvsdb_path, lvsdb_path)
+                        copy_file_atomically(lvs_cache_entry.lvsdb_path, lvsdb_path)
                         lvs_needed = False
 
                 if lvs_needed:
