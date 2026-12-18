@@ -380,6 +380,36 @@ def test_exported_oblique_prism_preserves_its_outline_and_volume(
     assert_closed_panels(generator)
 
 
+@pytest.mark.parametrize('dielectric', [False, True])
+def test_check_oblique_rim_with_independent_subdivisions(tmp_path: Path, dielectric: bool):
+    # The wall divides the longest edge in quarters. The horizontal mesh
+    # also inserts non-dyadic points, off the integer line after rounding.
+    shape = kdb.Polygon([kdb.Point(7685, 5538), kdb.Point(6426, 8316),
+                         kdb.Point(3866, 10631), kdb.Point(17108, 5712)])
+    builder = FasterCapModelBuilder(dbu=0.001, k_void=1.0, delaunay_amax=50, delaunay_b=0.5)
+    generator = extruded_prism(builder, shape, kdb.Box(20000, 0, 21000, 1000), dielectric, z=0, height=1)
+    text = prism_deck(generator, tmp_path)
+    # Shoelace area in µm² times a 1 µm extrusion.
+    volume = exported_surface_summary({'prism.geo': text})['prism.geo'][7]
+    assert abs(volume) == pytest.approx(22.229375, rel=1e-11)
+    assert_closed_panels(generator)
+    assert prism_deck(generator, tmp_path) == text
+
+    # Move only the interior subdivisions of the bottom rim by one DBU.
+    # Shared edges within that face still match, but the wall must no longer fit.
+    def displace(p: Point) -> Point:
+        if 3.866 < p.x < 17.108 and abs((p.x - 3.866) * 4.919 + (p.y - 10.631) * 13.242) < 1e-10:
+            return Point(p.x, p.y + builder.dbu, p.z)
+        return p
+
+    panels = generator.diel_data if dielectric else generator.cond_data
+    for triangles in panels.values():
+        for i, t in enumerate(triangles):
+            if all(p.z == 0 for p in t):
+                triangles[i] = Triangle(*(displace(p) for p in t))
+    assert any('open surface' in msg for msg in panel_errors(generator))
+
+
 def test_refined_oblique_wall_follows_clipped_conductor_at_every_height():
     # Clipping the tall triangular prism leaves a shorter segment on the same
     # (4,3) plane. Refined vertices must translate with the input geometry.
