@@ -2298,31 +2298,68 @@ class KpexCLI:
             error(f"--out-result {args.out_result_path!r}: can't write the result file there: {exc}")
             sys.exit(ExitCode.USAGE)
 
-    @staticmethod
-    def out_result_may_alias_run_files(args: argparse.Namespace) -> bool:
+    @classmethod
+    def out_result_may_alias_run_files(cls, args: argparse.Namespace, *, failed_early: bool = False) -> bool:
         """
         :param args: once --out-dir is created and resolved, so that its run directories can be listed (#811)
         :return: whether --out-result or a parent could name a file known only to validate_args. In an existing
                  run directory even an individual file can link outside --out-dir. Defer both creation and writing
-                 until the cell identifies those files, without scanning the contents of previous runs.
+                 until the cell identifies those files. Only inspect earlier runs if validation failed
+                 before identifying the cell and leaving the old outcome would hide the failure.
         """
         if args.out_result_path is None:
             return False
         if (getattr(args, 'from_result_path', None) is not None or getattr(args, 'prepare_only', False)
                 or getattr(args, 'from_pex_input_path', None) is not None):
             return True
-        # A separate cache can contain files of this cell even on the first run in --out-dir.
-        if args.cache_lvs and args.cache_dir_path is not None and args.gds_path and not args.lvsdb_path:
-            return True
         out_dir = Path(args.output_dir_base_path)
+        cache = None
+        if args.cache_lvs and args.gds_path and not args.lvsdb_path:
+            if args.cache_dir_path is not None:
+                cache = Path(args.cache_dir_path) / args.pdk
+            elif failed_early:  # Even a catalog error can precede setup of the default cache.
+                cache = out_dir / '.kpex_cache' / args.pdk
         destination = write_destination(args.out_result_path)
-        # NOTE: same_file, also for another spelling of an existing directory, e.g. its case on macOS
-        if any(same_file(parent, out_dir) for parent in destination.parents):
-            return True
         try:
-            return any(entry.is_dir() or entry.is_symlink() for entry in out_dir.iterdir())
-        except OSError:
-            return True  # NOTE: e.g. a directory that the run may write and search, but not list
+            if any(same_file(parent, out_dir) for parent in destination.parents):
+                return True
+            if not failed_early:
+                return cache is not None or any(entry.is_dir() or entry.is_symlink() for entry in out_dir.iterdir())
+            # No cell means no list of generated files. Check links instead. Do not follow
+            # linked directories into unrelated trees or create a missing link target.
+            if destination.is_symlink() or (destination.exists() and destination.stat().st_nlink > 1):
+                return True
+            pending = [out_dir]
+            if cache is not None:
+                # The default and separate caches have the same per-PDK layout. Reserve both the
+                # cache tree and all directories needed to reach it, including steps before '..'.
+                required = cls.required_directories([('LVS cache', cache)])
+                if (cls.out_result_problems(args, [cache])
+                        or output_alias_problems(cls.out_result_file(args), required)):
+                    return True
+                if cache.is_symlink() or cache.is_junction():
+                    return True
+                resolved_cache = cache.resolve()
+                if resolved_cache.exists():
+                    pending.append(resolved_cache)
+            while pending:
+                directory = pending.pop()
+                for path in directory.iterdir():
+                    if path.is_junction():
+                        return True
+                    if path.is_symlink():
+                        if path.is_dir() or cls.out_result_problems(args, [path]):
+                            return True
+                        if any(same_file(destination, parent) for parent in path.resolve().parents):
+                            return True
+                    elif path.is_dir():
+                        # The run directories are named <input>__<cell>.
+                        # --out-dir may be a project directory with unrelated, much larger trees.
+                        if directory != out_dir or '__' in path.name:
+                            pending.append(path)
+            return False
+        except (OSError, RuntimeError):
+            return True  # A directory can't be listed, or a link can't be resolved.
 
     @staticmethod
     def unsafe_preparation_files(paths: Iterable[Path], *, allow_hardlinks: bool = False) -> Iterator[str]:
@@ -3286,6 +3323,10 @@ class KpexCLI:
             try:
                 self.setup_logging(args, stack)
             finally:
+                if (not written_early and not hasattr(args, 'output_dir_path')
+                        and not self.out_result_may_alias_run_files(args, failed_early=True)):
+                    self.prepare_out_result(args, create=True)
+                    args.out_result_checked = True
                 self.identify_run(argv, args)  # NOTE: with the cell and the run directory, as far as they are known
             if not written_early and not self.run_result.write(announce=False):
                 sys.exit(ExitCode.USAGE)
