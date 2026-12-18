@@ -1,0 +1,52 @@
+SUBPROCESS __kpex__:kpex_cli.py:3105 main extract --pdk ihp-sg13g2 --mode RC --blackbox n --lvsdb /home/runner/work/kpex/kpex/testdata/lvsdb/ihp-sg13g2/test_patterns/r_via_stack_1x1_minsize_poly_to_tm1.lvsdb.gz --out-dir /home/runner/work/kpex/kpex/output_ihp-sg13g2 --2.5D --halo 10000 --scale n
+INFO     __kpex__:kpex_cli.py:1278 LVSDB input file passed, bypassing LVS
+SUBPROCESS __kpex__:tool_version_constraints.py:364 Tool                   Found    Required                              Recommended
+SUBPROCESS __kpex__:tool_version_constraints.py:364 KLayout Python module  0.30.14  >=0.30.1,>=0.30.14,>=0.30.2,>=0.30.3  >=0.30.13
+INFO     __kpex__:run_result.py:251 Wrote result file to: /home/runner/work/kpex/kpex/output_ihp-sg13g2/r_via_stack_1x1_minsize_poly_to_tm1__r_via_stack_1x1_minsize_poly_to_tm1/kpex_result.json
+INFO     __kpex__:kpex_cli.py:3316 Peak memory (resident set size) after preparing the LVSDB: 1.3 GiB
+INFO     __kpex__:kpex_cli.py:3328 (19, 0) -> (via1_drw)
+INFO     __kpex__:kpex_cli.py:3328 (29, 0) -> (via2_drw)
+INFO     __kpex__:kpex_cli.py:3328 (66, 0) -> (via4_drw)
+INFO     __kpex__:kpex_cli.py:3328 (49, 0) -> (via3_drw)
+INFO     __kpex__:kpex_cli.py:3328 (46, 0) -> (pwell pwell_sub)
+INFO     __kpex__:kpex_cli.py:3328 (5, 0) -> (poly_con)
+INFO     __kpex__:kpex_cli.py:3328 (126, 0) -> (topmetal1_con)
+INFO     __kpex__:kpex_cli.py:3328 (125, 0) -> (topvia1_n_cap)
+INFO     __kpex__:kpex_cli.py:3328 (6, 4403) -> (cont_poly_con)
+INFO     __kpex__:kpex_cli.py:3328 (8, 0) -> (metal1_n_mom)
+INFO     __kpex__:kpex_cli.py:3328 (10, 0) -> (metal2_n_mom)
+INFO     __kpex__:kpex_cli.py:3328 (30, 0) -> (metal3_n_mom)
+INFO     __kpex__:kpex_cli.py:3328 (50, 0) -> (metal4_n_mom)
+INFO     __kpex__:kpex_cli.py:3328 (126, 2) -> (topmetal1_pin_con)
+INFO     __kpex__:kpex_cli.py:3328 (67, 0) -> (metal5_n_cap)
+INFO     __kpex__:kpex_cli.py:3328 (67, 2) -> (metal5_pin_con)
+INFO     __kpex__:kpex_cli.py:3328 (5, 2) -> (poly_pin_con)
+INFO     __kpex__:kpex_cli.py:3328 (8, 2) -> (metal1_pin_con)
+INFO     __kpex__:kpex_cli.py:3328 (10, 2) -> (metal2_pin_con)
+INFO     __kpex__:kpex_cli.py:3328 (30, 2) -> (metal3_pin_con)
+INFO     __kpex__:kpex_cli.py:3328 (50, 2) -> (metal4_pin_con)
+INFO     __kpex__:kpex_cli.py:2095 Wrote connectivity snapshot to: /home/runner/work/kpex/kpex/output_ihp-sg13g2/r_via_stack_1x1_minsize_poly_to_tm1__r_via_stack_1x1_minsize_poly_to_tm1/r_via_stack_1x1_minsize_poly_to_tm1_k25d_pex_connectivity.pb
+INFO     __kpex__:kpex_cli.py:2105 Wrote extraction geometry to: /home/runner/work/kpex/kpex/output_ihp-sg13g2/r_via_stack_1x1_minsize_poly_to_tm1__r_via_stack_1x1_minsize_poly_to_tm1/r_via_stack_1x1_minsize_poly_to_tm1_k25d_pex_geometry.pb
+INFO     __kpex__:kpex_cli.py:1941 Sidewall halo: 10000 µm (--halo)
+INFO     __kpex__:r_extractor.py:615 LVSDB: found 1pins
+INFO     __kpex__:extractor.py:554 Peak memory (resident set size) after the resistance extraction: 1.3 GiB
+INFO     __kpex__:extractor.py:624 Peak memory (resident set size) after the capacitance extraction: 1.3 GiB
+INFO     __kpex__:kpex_cli.py:2590 Wrote 2.5D extraction result to: /home/runner/work/kpex/kpex/output_ihp-sg13g2/r_via_stack_1x1_minsize_poly_to_tm1__r_via_stack_1x1_minsize_poly_to_tm1/r_via_stack_1x1_minsize_poly_to_tm1_k25d_pex_result.pb
+SUBPROCESS __kpex__:kpex_cli.py:2695 Device;Net1;Net2;Capacitance [fF];Resistance [Ω]
+SUBPROCESS __kpex__:kpex_cli.py:2695 C1;m1;sub!;0.039;
+SUBPROCESS __kpex__:kpex_cli.py:2695 C2;m1,m2,m3,m4,m5,tm1;sub!;0.068;
+SUBPROCESS __kpex__:kpex_cli.py:2695 C3;m2;sub!;0.045;
+SUBPROCESS __kpex__:kpex_cli.py:2695 C4;m3;sub!;0.047;
+SUBPROCESS __kpex__:kpex_cli.py:2695 C5;m4;sub!;0.039;
+SUBPROCESS __kpex__:kpex_cli.py:2695 C6;m5;sub!;0.14;
+SUBPROCESS __kpex__:kpex_cli.py:2695 C7;sub!;tm1;0.25;
+SUBPROCESS __kpex__:kpex_cli.py:2695 R1;m1;m1,m2,m3,m4,m5,tm1;;13.287
+SUBPROCESS __kpex__:kpex_cli.py:2695 R2;m1;m2;;11.242
+SUBPROCESS __kpex__:kpex_cli.py:2695 R3;m2;m3;;14.44
+SUBPROCESS __kpex__:kpex_cli.py:2695 R4;m3;m4;;8.123
+SUBPROCESS __kpex__:kpex_cli.py:2695 R5;m4;m5;;8.123
+SUBPROCESS __kpex__:kpex_cli.py:2695 R6;m5;tm1;;0.606
+SUBPROCESS __kpex__:kpex_cli.py:2698 /home/runner/work/kpex/kpex/output_ihp-sg13g2/r_via_stack_1x1_minsize_poly_to_tm1__r_via_stack_1x1_minsize_poly_to_tm1/r_via_stack_1x1_minsize_poly_to_tm1_k25d_pex_netlist.csv
+SUBPROCESS __kpex__:kpex_cli.py:2726 Wrote expanded netlist to: /home/runner/work/kpex/kpex/output_ihp-sg13g2/r_via_stack_1x1_minsize_poly_to_tm1__r_via_stack_1x1_minsize_poly_to_tm1/r_via_stack_1x1_minsize_poly_to_tm1_k25d_pex_netlist.spice
+INFO     __kpex__:kpex_cli.py:2760 Peak memory (resident set size) after the netlist: 1.3 GiB
+INFO     __kpex__:kpex_cli.py:3169 Peak memory (resident set size) after the run: 1.3 GiB
