@@ -402,20 +402,41 @@ def test_gerber_tool_must_survive_the_grid(tmp_path: Path):
         drill_job(tmp_path, via(1), 'gbr')
 
 
+def plated_rout(tmp_path: Path, path: str) -> BoardConnectivity:
+    data = image('Plated,1,2,PTH,Rout', 'D10*\n' + path, definitions='%ADD10C,0.2*%')
+    return drill_job(tmp_path, data, 'gbr')
+
+
+@pytest.mark.parametrize('repeat', [0, 1, 2])
+def test_repeated_linear_draw_keeps_open_slot_and_barrel(tmp_path: Path, repeat: int):
+    # A stationary linear cut removes no extra material along this slot.
+    points = ['X1800000Y3000000', 'X2000000Y3000000', 'X2200000Y3000000']
+    path = [point + ('D02*' if i == 0 else 'D01*') for i, point in enumerate(points)]
+    control = plated_rout(tmp_path, 'G01*\n' + '\n'.join(path))
+    path.insert(repeat + 1, points[repeat] + 'D01*')
+    result = plated_rout(tmp_path, 'G01*\n' + '\n'.join(path))
+    assert (result.bores ^ control.bores).is_empty()
+    assert len(result.components) == len(control.components) == 1
+    assert (result.components[0].barrel ^ control.components[0].barrel).is_empty()
+
+
+@pytest.mark.parametrize('end', ['X1800000Y3000000D01*', 'G75*\nG03*\nI200000J0D01*'])
+def test_stationary_draw_keeps_history_and_full_circle_is_closed(tmp_path: Path, end: str):
+    start = 'G01*\nX1800000Y3000000D02*\nX2000000Y3000000D01*\nX2000000Y3000000D01*'
+    with pytest.raises(GerberError, match=r'holes.gbr:\d+: .*closed'):
+        plated_rout(tmp_path, start + '\n' + end)
+
+
 def test_plated_rout_must_remain_open(tmp_path: Path):
     # The last side would isolate a second plated wall on a central island.
     outline = rectangle(1500000, 2500000, 2500000, 3500000)
     open_slot = outline.rsplit('\n', 1)[0]
 
-    def rout(path: str) -> BoardConnectivity:
-        data = image('Plated,1,2,PTH,Rout', 'D10*\n' + path, definitions='%ADD10C,0.2*%')
-        return drill_job(tmp_path, data, 'gbr')
-
-    assert len(rout(open_slot).components) == 1
+    assert len(plated_rout(tmp_path, open_slot).components) == 1
     # A move back to the start lifts the tool and must not close the chain.
-    assert len(rout(open_slot + '\nX1500000Y2500000D02*').components) == 1
+    assert len(plated_rout(tmp_path, open_slot + '\nX1500000Y2500000D02*').components) == 1
     with pytest.raises(GerberError, match=r'holes.gbr:\d+: .*closed'):
-        rout(outline)
+        plated_rout(tmp_path, outline)
 
 
 @pytest.mark.parametrize('scale', ['0.25', '0.5', '1', '1.00'])

@@ -234,12 +234,15 @@ class _Rout:
 
     point: Tuple[int, int] = (0, 0)
     operation: int = 2
+    linear: bool = True
     visited: Set[Tuple[int, int]] = field(default_factory=set)
 
     def observe(self, text: str, coordinates: GerberCoordinates, where: str):
         x, y = self.point
         motion = False
         for key, raw in re.findall(r'([GDXYIJ])([+-]?\d+)', text):
+            if key == 'G' and int(raw) in (1, 2, 3):
+                self.linear = int(raw) == 1
             if key == 'G' and int(raw) in (36, 37):
                 raise GerberError(f'{where}: a filled region is not a drill or rout operation')
             if key == 'D' and int(raw) in (1, 2, 3):
@@ -252,7 +255,9 @@ class _Rout:
                     y = coordinates.decode(key, raw, where)
         if self.operation != 1:
             self.visited.clear()
-        elif motion:
+        elif motion and (not self.linear or (x, y) != self.point):
+            # A stationary linear draw preserves the current path. With
+            # circular interpolation the same endpoints can cut a full circle.
             # Gerber §6.6 permits an open slot. Returning to a previous
             # vertex cuts out an island whose two rims would be plated.
             self.visited.add(self.point)
