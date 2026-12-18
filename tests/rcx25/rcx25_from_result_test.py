@@ -718,6 +718,7 @@ def test_linked_files_safe_for_lvs_cache(tmp_path: Path, name: str, hit: bool):
     ('same-directory', None), ('fingerprint-pipe', None), ('linked-pipe', None),
     ('database-directory', 'metadata'), ('fingerprint-directory', 'metadata'), ('fingerprint-pipe', 'metadata'),
     ('database-directory', 'cache'), ('fingerprint-directory', 'cache'),
+    ('database-directory', 'link'), ('fingerprint-directory', 'link'), ('fingerprint-pipe', 'link'),
 ])
 def test_reject_unsafe_lvs_cache_entry(tmp_path: Path, case: str, created_by: Optional[str]):
     pipe = case.endswith('-pipe')
@@ -755,8 +756,14 @@ def test_reject_unsafe_lvs_cache_entry(tmp_path: Path, case: str, created_by: Op
         # Metadata or the cache writer can create 'new' after validation. On POSIX that
         # makes an existing special file behind 'new/..' reachable for the first time.
         new = tmp_path / 'new'
-        options += ('--cache-dir', str(new / '..' / cache.name))
-        if created_by == 'metadata':
+        cache_path = new / '..' / cache.name
+        if created_by == 'link':
+            # Only the link target contains '..'. The argument itself names a directory.
+            alias = tmp_path / 'alias'
+            alias.symlink_to(cache_path, target_is_directory=True)
+            cache_path = alias
+        options += ('--cache-dir', str(cache_path))
+        if created_by in ('metadata', 'link'):
             options += ('--out-result', str(new / 'metadata.json'))
 
     def deadline(signum: int, frame: object):
@@ -782,13 +789,17 @@ def test_reject_unsafe_lvs_cache_entry(tmp_path: Path, case: str, created_by: Op
     assert seed.result_path.read_bytes() == previous
 
 
-@pytest.mark.parametrize('exists', [True, False])
-def test_cache_parent_with_regular_entries(tmp_path: Path, exists: bool):
+@pytest.mark.parametrize('exists,linked', [(True, False), (False, False), (True, True), (False, True)])
+def test_cache_parent_with_regular_entries(tmp_path: Path, exists: bool, linked: bool):
     # Missing parents before '..' are safe when creating them exposes ordinary cache files.
     parent = tmp_path / 'parent'
     if exists:
         parent.mkdir()
     cache = parent / '..' / 'cache'
+    if linked:
+        alias = tmp_path / 'alias'
+        alias.symlink_to(cache, target_is_directory=True)
+        cache = alias
     options = ('--mode', 'CC', '--cache-lvs', 'y', '--cache-dir', str(cache))
     first = extract_with_its_lvs(tmp_path / 'first', '--mode', 'CC', '--cache-lvs', 'y',
                                  '--cache-dir', str(tmp_path / 'cache'))

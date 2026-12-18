@@ -1458,10 +1458,9 @@ class KpexCLI:
                 cache = KpexCLI.lvs_cache_entry(args)
                 cached_database = Path(cache.lvsdb_path)
                 entries = [cached_database, Path(cache.fingerprint_path)]
-                if os.pardir in cached_database.parts:
-                    # Metadata or cache publication may create a missing directory before '..'.
-                    # Check the eventual destinations as well, without following the final links.
-                    entries += [write_destination(path) for path in entries]
+                # Creating a directory before '..' can expose an existing entry even when
+                # only a parent symlink contains '..'. Leave the final links unresolved.
+                entries += [write_destination(path) for path in entries]
                 problem = next(KpexCLI.unsafe_preparation_files(entries, allow_hardlinks=True), None)
                 if not problem and same_file(cached_database, Path(KpexCLI.run_lvs_database_path(args))):
                     problem = f"Cached LVS database {cached_database} is also the run's database"
