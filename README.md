@@ -267,6 +267,10 @@ inside the corresponding pads. Layers are numbered from the top.
 - For a custom stack replace `stack_preset` with `--supporting stack=stack.pb.json`. Conflicting job and preset data require an explicit `stack_conflicts` choice of `PREFER_JOB` or `PREFER_PRESET`
 - Use archive-relative paths in `file_mappings` for missing roles, for example `{"file_mappings":{"board/front.gbr":{"file_function":"Copper,L1,Top"}}}`
 
+The [line comparison](examples/pcb/microstrip/README.md) covers the open
+coplanar limit and two- and four-layer coupons. Export prepares inputs.
+Numerical results require separate solver runs and refinement checks.
+
 ## Technology and corner terminology
 
 The technology catalog separates independently sourced inputs. Their combination is
