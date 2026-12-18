@@ -291,6 +291,11 @@ prevent the next run with `--out-dir out` from opening its log.
 The solver input directory reserves `.geo` and `.stl` names, and the geometry preview directory
 reserves `.stl` names. Both directories must be readable to check for links from earlier runs.
 The layout determines the individual names only during export, when they are checked again.
+
+Metadata also leaves the named files of other engines and modes free for later runs in the
+same directory, including the layout export and dummy schematic needed when switching from
+`--lvsdb` to `--gds`. The `MAGIC` script flattens the selected cell before extraction, so each
+`magic_<mode>` directory reserves `<cell>.ext`, plus `<cell>.res.ext` in modes `R` and `RC`.
 On POSIX, the directories a writer needs include those it traverses before `..`, for example
 `work` in `--cache-dir work/../cache`.
 
