@@ -67,7 +67,6 @@ import os
 from pathlib import Path
 from typing import *
 from dataclasses import dataclass
-from functools import reduce
 import math
 
 import klayout.db as kdb
@@ -406,7 +405,7 @@ class FasterCapModelGenerator:
         dout: Dict[str, kdb.Region] = {}
         all_in = kdb.Region()
         all_out = kdb.Region()
-        all = kdb.Region()
+        occupied = kdb.Region()
         all_cin: Optional[kdb.Region] = None
         all_cout: Optional[kdb.Region] = None
 
@@ -432,7 +431,7 @@ class FasterCapModelGenerator:
                 # Deriving transitions from visible states also handles several
                 # overlapping films revealed by the end of an inner film: only
                 # the first surviving material owns the newly exposed region.
-                visible = current - all
+                visible = current - occupied
                 lin = visible - self.state[mk]
                 lout = self.state[mk] - visible
                 self.state[mk] = visible
@@ -447,7 +446,7 @@ class FasterCapModelGenerator:
 
                 all_in += lin
                 all_out += lout
-                all += self.state[mk]
+                occupied += visible
 
             if prefix == '+':
                 all_cin = all_in.dup()
@@ -456,14 +455,15 @@ class FasterCapModelGenerator:
         debug(f"All conductor region in: {all_cin}")
         debug(f"All conductor region out: {all_cout}")
 
-        # check whether states are separated
-        a = reduce(lambda x, y: x+y, self.state.values())
+        # Check for overlaps on the independent aggregate. Reducing the
+        # regions without an initial value aliases the only body, so in-place
+        # subtraction would erase its state before the next z plane.
         for k, s in self.state.items():
-            r: kdb.Region = s - a
+            r: kdb.Region = s - occupied
             if not r.is_empty():
                 error(f"State region of {k} ({s}) is not contained entirely "
-                      f"in remaining all state region ({a}) - this means there is an overlap")
-            a -= s
+                      f"in remaining all state region ({occupied}) - this means there is an overlap")
+            occupied -= s
 
         # Now we have legalized the in and out events
         for mni in self.materials.keys():
