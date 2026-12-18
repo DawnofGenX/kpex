@@ -372,6 +372,9 @@ class FasterCapModelGenerator:
         self.diel_vdata: Dict[VKey, kdb.Region] = {}
         self.cond_data: Dict[HCondKey, List[Triangle]] = {}
         self.cond_vdata: Dict[VKey, kdb.Region] = {}
+        # The local mesh uses integer distances along each vertical plane.
+        # Keep the original lattice vertices wherever this projection rounds.
+        self._wall_vertices: Dict[VKey, Dict[int, kdb.Point]] = {}
 
     def reset(self):
         self.layers_in = {}
@@ -614,10 +617,19 @@ class FasterCapModelGenerator:
         de = kdb.DVector(edge.d().x / el, edge.d().y / el)
         ne = kdb.DVector(edge.d().y / el, -edge.d().x / el)
         p0 = ne * ne.sprod(kdb.DPoint(edge.p1) - kdb.DPoint()) + kdb.DPoint()
-        x1 = (edge.p1 - p0).sprod(de)
-        x2 = (edge.p2 - p0).sprod(de)
-
         key = VKey(kk, p0, de)
+
+        # Anchor an oblique plane's grid at its first endpoint. Large
+        # translations then neither overflow the projection nor shift
+        # the grid used for refinement.
+        vertices = self._wall_vertices.setdefault(key, {}) if edge.d().x and edge.d().y else None
+        origin = kdb.DPoint(vertices.setdefault(0, edge.p1)) if vertices is not None else p0
+        # Point - DPoint selects the integer vector overload, which
+        # would also round the unit direction in sprod.
+        x1 = round((kdb.DPoint(edge.p1) - origin).sprod(de))
+        x2 = round((kdb.DPoint(edge.p2) - origin).sprod(de))
+        if vertices is not None:
+            vertices[x1], vertices[x2] = edge.p1, edge.p2
         surface = kdb.Box(x1,
                           math.floor(self.z / self.dbu + 0.5),
                           x2,
@@ -690,10 +702,18 @@ class FasterCapModelGenerator:
 
         self.cond_vdata[key].insert(surface)
 
-    def triangulate(self, p0: kdb.DPoint, de: kdb.DVector, region: kdb.Region, data: List[Triangle]):
+    def triangulate(self, key: VKey, region: kdb.Region, data: List[Triangle]):
+        vertices = self._wall_vertices.get(key, {})
+        origin = kdb.DPoint(vertices[0]) if vertices else key.p0
+
         def convert_point(pt: kdb.Point) -> Point:
-            pxy = (p0 + de * pt.x) * self.dbu
+            # Join the horizontal panels exactly at the original endpoints.
+            # Additional Delaunay points lie on the true line between them.
             pz = pt.y * self.dbu
+            if pt.x in vertices:
+                xy = vertices[pt.x]
+                return Point(xy.x * self.dbu, xy.y * self.dbu, pz)
+            pxy = (origin + key.de * pt.x) * self.dbu
             return Point(pxy.x, pxy.y, pz)
 
         for t in region.delaunay(self.delaunay_amax / self.dbu ** 2, self.delaunay_b):
@@ -712,7 +732,7 @@ class FasterCapModelGenerator:
                 self.diel_data[k.kk] = []
             data = self.diel_data[k.kk]
 
-            self.triangulate(p0=k.p0, de=k.de, region=r, data=data)
+            self.triangulate(key=k, region=r, data=data)
 
         for k, r in self.cond_vdata.items():
             debug(f"Finishing vertical conductor plane {k.kk} at {k.p0} / {k.de}")
@@ -721,7 +741,7 @@ class FasterCapModelGenerator:
                 self.cond_data[k.kk] = []
             data = self.cond_data[k.kk]
 
-            self.triangulate(p0=k.p0, de=k.de, region=r, data=data)
+            self.triangulate(key=k, region=r, data=data)
 
         dk: Dict[HDielKey, List[Triangle]] = {}
 

@@ -22,7 +22,9 @@
 # --------------------------------------------------------------------------------
 #
 import allure
+import math
 import os
+from pathlib import Path
 import pytest
 import time
 from typing import *
@@ -31,6 +33,7 @@ from unittest import mock
 import klayout.db as kdb
 from kpex.fastercap.fastercap_model_generator import FasterCapModelBuilder, FasterCapModelGenerator, HCondKey, \
     Point, Triangle
+from tests.common.exported_surfaces import exported_surface_summary
 
 
 @allure.parent_suite("Unit Tests")
@@ -264,3 +267,85 @@ def test_geometry_check_resolves_many_t_junctions_on_an_edge_quickly():
     start = time.perf_counter()
     assert geometry_check_errors(triangles) == []
     assert time.perf_counter() - start < 1.0
+
+
+@pytest.mark.parametrize('offset', [(0, 0), (600000, 600000), (-810000, 1200000)])
+@pytest.mark.parametrize('dielectric', [False, True])
+def test_exported_oblique_prism_preserves_its_outline_and_volume(
+        tmp_path: Path, offset: Tuple[int, int], dielectric: bool):
+    # A translated, faceted bore has the same volume at every location.
+    # Non-integral chord lengths exercise the return from the integer mesh.
+    x, y = offset
+    bore = [(round(200000 * math.cos(i * math.pi / 16)), round(200000 * math.sin(i * math.pi / 16)))
+            for i in range(32)]
+    shape = kdb.Polygon(kdb.Box(x - 330000, y - 330000, x + 330000, y + 330000))
+    shape.insert_hole([kdb.Point(x + dx, y + dy) for dx, dy in bore])
+    builder = FasterCapModelBuilder(dbu=0.001, k_void=1.0, delaunay_b=0.0)
+    # A separate reference electrode leaves a gap to the test prism.
+    reference = kdb.Box(x + 400000, y - 50000, x + 450000, y + 50000)
+    builder.add_conductor('reference', kdb.Region(reference), z=-40, height=160)
+    if dielectric:
+        builder.add_material('core', 4.5)
+        builder.add_dielectric('core', kdb.Region(shape), z=-40, height=160)
+    else:
+        builder.add_conductor('pad', kdb.Region(shape), z=-40, height=160)
+    generator = builder.generate()
+    paths = generator.write_fastcap(str(tmp_path), 'oblique')
+    panel, = [Path(p) for p in paths if p.endswith('.geo') and '_net=reference' not in p]
+    text = panel.read_text(encoding='utf-8')
+    summary = exported_surface_summary({panel.name: text})[panel.name]
+    adjacent = list(zip(bore, bore[1:] + bore[:1]))
+    area = 660**2 - sum(ax * by - ay * bx for (ax, ay), (bx, by) in adjacent) / 2e6
+    perimeter = 4 * 660 + sum(math.dist(a, b) for a, b in adjacent) / 1000
+    assert abs(summary[7]) == pytest.approx(area * 160, rel=1e-11)
+    assert summary[6] == pytest.approx(2 * area + perimeter * 160, rel=1e-11)
+    # Verify both rims directly in the solver deck. No volume agreement can
+    # compensate for a gap where a sidewall should meet a horizontal face.
+    walls = set()
+    for line in text.splitlines():
+        if line.startswith('T '):
+            coords = list(map(float, line.split()[2:11]))
+            if len(set(coords[2::3])) > 1:
+                walls.update(zip(coords[::3], coords[1::3], coords[2::3]))
+    for dx, dy in bore:
+        for z in (-40, 120):
+            assert ((x + dx) / 1000, (y + dy) / 1000, z) in walls
+
+
+def test_refined_oblique_wall_follows_clipped_conductor_at_every_height():
+    # Clipping the tall triangular prism leaves a shorter segment on the same
+    # (4,3) plane. Refined vertices must translate with the input geometry.
+    def vertices(x: int, y: int) -> Set[Tuple[float, float, float]]:
+        builder = FasterCapModelBuilder(dbu=0.001, k_void=1.0, delaunay_amax=0.6, delaunay_b=0.5)
+        ref = kdb.Box(x + 5000, y, x + 6000, y + 3000)
+        builder.add_conductor('reference', kdb.Region(ref), z=0, height=6)
+        for z, width, height in ((0, 4000, 3000), (3, 2000, 1500)):
+            triangle = kdb.Polygon([kdb.Point(x, y), kdb.Point(x + width, y), kdb.Point(x + width, y + height)])
+            builder.add_conductor('sloped', kdb.Region(triangle), z=z, height=3)
+        generator = builder.generate()
+        faces = [t for triangles in generator.cond_data.values() for t in triangles
+                 if len({p.z for p in t}) > 1 and len({p.x for p in t}) > 1 and len({p.y for p in t}) > 1]
+        assert len(faces) > 4
+        areas = []
+        for a, b, c in faces:
+            # The (4,3) slope scales the projection onto x-z by 5/4.
+            u, v = b - a, c - a
+            area = abs(u.x * v.z - v.x * u.z) * 5 / 8
+            areas.append(area)
+            lengths = sorted(math.hypot(d.x, d.y, d.z) for d in (u, v, c - b))
+            # The smallest angle lies between the two longest sides.
+            assert 2 * area / (lengths[1] * lengths[2]) >= builder.delaunay_b / 2
+        assert max(areas) <= builder.delaunay_amax
+        assert math.fsum(areas) == pytest.approx((5 + 2.5) * 3, rel=1e-10)
+        # Removing the large offset can lose a few floating-point digits.
+        # Compare to 1e-5 of a database unit.
+        return {(round(p.x - x / 1000, 8), round(p.y - y / 1000, 8), p.z) for face in faces for p in face}
+
+    wall = vertices(10000, 20000)
+    assert {(4, 3, 3), (2, 1.5, 6)} <= wall
+    for x, y, z in wall:
+        assert 4 * y == pytest.approx(3 * x, abs=1e-10)
+        assert 0 <= x <= (4 if z <= 3 else 2)
+    # Both absolute coordinates fit the integer grid, but their projection
+    # onto a unit tangent measured from (0,0) would exceed INT32_MAX.
+    assert vertices(1600000001, 1600000000) == wall
