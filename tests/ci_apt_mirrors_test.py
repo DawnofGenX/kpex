@@ -31,6 +31,7 @@ import runpy
 import shutil
 import socket
 import subprocess
+import textwrap
 import threading
 from typing import Dict
 
@@ -381,6 +382,48 @@ def test_native_apt_accepts_generated_sources_and_effective_limits(apt_dir: Path
     assert "noble-security/InRelease" in requests
     assert ELMER_PPA + "dists/noble/InRelease" in requests
     assert "packages.microsoft.com" not in requests
+
+
+@pytest.mark.parametrize("failure,attempts", [("update", 1), ("download", 1), ("download", 99), ("install", 1)])
+def test_elmer_download_recovery(tmp_path: Path, failure: str, attempts: int):
+    bash = shutil.which("bash")
+    if os.name != "posix" or not bash:
+        pytest.skip("The plugin job uses Bash on Ubuntu")
+    workflow = (SCRIPT.parents[2] / "workflows/ci-cd.yml").read_text(encoding="utf-8")
+    step = workflow.split('name: "Install Elmer FEM"', 1)[1].split("\n    - name:", 1)[0]
+    # Exercise the actual step with no executables on PATH. Simulate an
+    # archive error before unpacking and a separate, permanent install error.
+    stub = """
+    count=0
+    sleep() { :; }
+    sudo() {
+        case "$*" in
+            add-apt-repository*) return 0 ;;
+            *update*) phase=update ;;
+            *--download-only*) phase=download ;;
+            *elmerfem-csc*) phase=install ;;
+            *) return 2 ;;
+        esac
+        echo "$phase"
+        if [[ "$phase" == "$FAILURE" && $count -lt $ATTEMPTS ]]; then
+            count=$((count + 1))
+            return 100
+        fi
+        return 0
+    }
+    """
+    result = subprocess.run([bash, "-e", "-c", stub + textwrap.dedent(step.split("run: |", 1)[1])],
+                            env={"PATH": str(tmp_path), "FAILURE": failure, "ATTEMPTS": str(attempts)},
+                            capture_output=True, encoding="utf-8", timeout=5)
+    phases = result.stdout.splitlines()
+    if attempts > 1:
+        assert result.returncode == 100 and "install" not in phases, result.stderr
+        assert 1 < phases.count("download") <= 3, result.stderr
+    elif failure == "install":
+        assert result.returncode == 100 and phases.count("install") == 1, result.stderr
+    else:
+        assert result.returncode == 0, result.stderr
+        assert phases.count(failure) == 2 and phases[-1] == "install", result.stderr
 
 
 class _QuietHandler(SimpleHTTPRequestHandler):
