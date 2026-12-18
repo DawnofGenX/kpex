@@ -273,6 +273,7 @@ inside the corresponding pads. Layers are numbered from the top.
 - Set `bare_board` to `true` to omit both masks. Otherwise supply both registered mask images and the coating data. Mask openings, cutouts and unfilled bores remain open. The model assumes vertical coating over copper and laminate, without sidewall wrap or tenting
 - The air clearances start at the outermost material on each face. `OPEN` sets zero potential at infinity. For a finite grounded enclosure select `GROUNDED` and provide `electrical_reference.box` in integer nanometres. Its walls must contain the physical window, clear all copper and leave air above and below the board
 - For a custom stack replace `stack_preset` with `--supporting stack=stack.pb.json`. Conflicting job and preset data require an explicit `stack_conflicts` choice of `PREFER_JOB` or `PREFER_PRESET`
+- For four-layer jobs without `FileFunction`, [`.G2L` and `.G3L`](https://docs.oshpark.com/troubleshooting/naming-pattern/) identify `L2` and `L3`. The same foils are `.g1` and `.g2` when numbering only the inner layers
 - Use archive-relative paths in `file_mappings` for missing roles, for example `{"file_mappings":{"board/front.gbr":{"file_function":"Copper,L1,Top"}}}`
 
 The [line comparison](examples/pcb/microstrip/README.md) covers the open

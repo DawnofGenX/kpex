@@ -138,7 +138,12 @@ def _mapping_for_name(name: str) -> Optional[str]:
            '.gto': 'Legend,Top', '.gbo': 'Legend,Bot', '.gtp': 'Paste,Top', '.gbp': 'Paste,Bot'}
     if suffix in ext:
         return ext[suffix]
-    inner = re.fullmatch(r'\.g([12])l?', suffix) or re.search(r'(?:^|[-_.])in([12])[-_.]cu$', path.stem)
+    # .G2L and .G3L number foils from the top, including the outer copper.
+    # https://docs.oshpark.com/troubleshooting/naming-pattern/
+    physical = re.fullmatch(r'\.g([23])l', suffix)
+    if physical:
+        return f'Copper,L{physical[1]},Inr'
+    inner = re.fullmatch(r'\.g([12])', suffix) or re.search(r'(?:^|[-_.])in([12])[-_.]cu$', path.stem)
     if inner:
         return f'Copper,L{int(inner[1]) + 1},Inr'
     for face, position in (('f', 'Top'), ('b', 'Bot')):
