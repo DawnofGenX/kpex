@@ -304,6 +304,15 @@ class KpexCLILVSCacheTest(TempDirTestCase):
 
         self.assertEqual(0, fake_klayout.call_count)
 
+    def test_lvs_without_cache_or_extraction_engine(self):
+        # A standalone LVS invocation has no extraction engine flags and always launches KLayout.
+        self.args.cache_lvs = False
+        _, fake_klayout, _ = self.create_lvsdb()
+
+        self.assertEqual(1, fake_klayout.call_count)
+        self.assertTrue(os.path.isfile(self.lvsdb_path))
+        self.assertFalse(os.path.exists(self.cache_entry.lvsdb_path))
+
     def test_cache_miss_without_cached_lvsdb(self):
         _, fake_klayout, info_mock = self.create_lvsdb()
         self.assert_cache_miss("there is no cached LVSDB", fake_klayout, info_mock)

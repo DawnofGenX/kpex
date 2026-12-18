@@ -33,17 +33,20 @@ from __future__ import annotations
 from collections import defaultdict
 import contextlib
 from dataclasses import dataclass
+from datetime import datetime
 import json
 import math
 import os
 from pathlib import Path
 import re
 import shutil
+import signal
 from typing import Callable, Dict, List, MutableSequence, Optional, Sequence, Tuple
 from unittest import mock
 
 import allure
 from google.protobuf.descriptor import FieldDescriptor
+import klayout.db as kdb
 import klayout.pex as klp
 import pytest
 
@@ -672,6 +675,172 @@ def extract_again_with_its_lvs(out_dir: Path, result_path: Path, *arguments: str
     return Run(cli, code, output)
 
 
+def nfet_cache_directory(cache: Path) -> Path:
+    return cache.joinpath('sky130A', *Path(NFET.gds_path).parts[1:])
+
+
+@pytest.mark.parametrize('name,hit', [
+    ('nfet_li1.lvsdb.gz', True), ('nfet_li1.lvs_fingerprint.pb.json', True),
+    ('nfet_li1_lvs.log', True), ('nfet_li1_extracted.cir', True),
+    ('nfet_li1.lvsdb.gz', False), ('nfet_li1.lvs_fingerprint.pb.json', False),
+])
+def test_linked_files_safe_for_lvs_cache(tmp_path: Path, name: str, hit: bool):
+    cache = tmp_path / 'cache'
+    options = ('--mode', 'CC', '--cache-lvs', 'y', '--cache-dir', str(cache))
+    seed = extract_with_its_lvs(tmp_path / 'seed', *options)
+    assert seed.code == 0, seed.output
+    output = tmp_path / 'out'
+    if name.endswith(('.gz', '.json')):
+        # A cache hit reads this file. A miss replaces its directory entry.
+        path = nfet_cache_directory(cache) / name
+        backup = tmp_path / 'backup'
+        backup.hardlink_to(path)
+        if not hit:
+            other = 'nfet_li1.lvs_fingerprint.pb.json' if name.endswith('.gz') else 'nfet_li1.lvsdb.gz'
+            path.with_name(other).unlink()
+    else:
+        # A cache hit writes neither the log nor the extracted circuit.
+        backup = seed.result_path
+        path = output / 'nfet_li1__nfet_li1' / name
+        path.parent.mkdir(parents=True)
+        path.hardlink_to(backup)
+    original = backup.read_bytes()
+    run = extract_with_its_lvs(output, *options)
+    assert backup.read_bytes() == original
+    assert run.code == 0, run.output
+    assert ('Cache hit' if hit else 'Cache miss') in run.output, run.output
+    assert path.samefile(backup) == hit
+    read_pex_result(run.result_path)
+
+
+@pytest.mark.parametrize('case,created_by', [
+    ('database-directory', None), ('fingerprint-directory', None), ('same-database', None),
+    ('same-directory', None), ('fingerprint-pipe', None), ('linked-pipe', None),
+    ('database-directory', 'metadata'), ('fingerprint-directory', 'metadata'), ('fingerprint-pipe', 'metadata'),
+    ('database-directory', 'cache'), ('fingerprint-directory', 'cache'),
+    ('database-directory', 'link'), ('fingerprint-directory', 'link'), ('fingerprint-pipe', 'link'),
+])
+def test_reject_unsafe_lvs_cache_entry(tmp_path: Path, case: str, created_by: Optional[str]):
+    pipe = case.endswith('-pipe')
+    if pipe and os.name != 'posix':
+        pytest.skip('POSIX named pipe')
+    cache = tmp_path / 'cache'
+    options = ('--mode', 'CC', '--cache-lvs', 'y', '--cache-dir', str(cache))
+    output = tmp_path / 'out'
+    seed = extract_with_its_lvs(output, *options)
+    assert seed.code == 0, seed.output
+    previous = seed.result_path.read_bytes()
+    directory = nfet_cache_directory(cache)
+    database = directory / 'nfet_li1.lvsdb.gz'
+    fingerprint = directory / 'nfet_li1.lvs_fingerprint.pb.json'
+    if case == 'same-directory':
+        # The file looks regular even though a parent link makes the copy source and destination identical.
+        shutil.copyfile(fingerprint, seed.result_path.parent / fingerprint.name)
+        directory.rename(tmp_path / 'old-cache')
+        directory.symlink_to(seed.result_path.parent, target_is_directory=True)
+    elif case == 'same-database':
+        database.unlink()
+        database.symlink_to(seed.result_path.parent / database.name)
+    elif pipe:
+        fingerprint.unlink()
+        fifo = tmp_path / 'pipe' if case == 'linked-pipe' else fingerprint
+        os.mkfifo(fifo)
+        if fifo != fingerprint:
+            fingerprint.symlink_to(fifo)
+    else:
+        path = database if case == 'database-directory' else fingerprint
+        path.unlink()
+        path.mkdir()
+
+    if created_by:
+        # Metadata or the cache writer can create 'new' after validation. On POSIX that
+        # makes an existing special file behind 'new/..' reachable for the first time.
+        new = tmp_path / 'new'
+        cache_path = new / '..' / cache.name
+        if created_by == 'link':
+            # Only the link target contains '..'. The argument itself names a directory.
+            alias = tmp_path / 'alias'
+            alias.symlink_to(cache_path, target_is_directory=True)
+            cache_path = alias
+        options += ('--cache-dir', str(cache_path))
+        if created_by in ('metadata', 'link'):
+            options += ('--out-result', str(new / 'metadata.json'))
+
+    def deadline(signum: int, frame: object):
+        raise AssertionError('opening the fingerprint waited for a pipe writer')
+
+    # A FIFO without a writer would otherwise block the test indefinitely.
+    if pipe:
+        original_handler = signal.signal(signal.SIGALRM, deadline)
+        signal.alarm(5)
+    try:
+        retry = extract_with_its_lvs(output, *options)
+    finally:
+        if pipe:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, original_handler)
+    assert retry.code == ExitCode.DIAGNOSTIC_ERRORS, retry.output
+    diagnostic = ' '.join(retry.output.split())
+    assert 'Unsafe preparation file' in diagnostic or "also the run's database" in diagnostic, retry.output
+    if created_by:
+        assert not new.exists()
+    else:
+        assert str(directory) in diagnostic, retry.output
+    assert seed.result_path.read_bytes() == previous
+
+
+@pytest.mark.parametrize('exists,linked', [(True, False), (False, False), (True, True), (False, True)])
+def test_cache_parent_with_regular_entries(tmp_path: Path, exists: bool, linked: bool):
+    # Missing parents before '..' are safe when creating them exposes ordinary cache files.
+    parent = tmp_path / 'parent'
+    if exists:
+        parent.mkdir()
+    cache = parent / '..' / 'cache'
+    if linked:
+        alias = tmp_path / 'alias'
+        alias.symlink_to(cache, target_is_directory=True)
+        cache = alias
+    options = ('--mode', 'CC', '--cache-lvs', 'y', '--cache-dir', str(cache))
+    first = extract_with_its_lvs(tmp_path / 'first', '--mode', 'CC', '--cache-lvs', 'y',
+                                 '--cache-dir', str(tmp_path / 'cache'))
+    assert first.code == 0 and 'Cache miss' in first.output, first.output
+    second = extract_with_its_lvs(tmp_path / 'second', *options, '--out-result', str(parent / 'metadata.json'))
+    assert second.code == 0 and 'Cache hit' in second.output, second.output
+
+
+def test_binary_lvs_fingerprint_is_a_cache_miss(tmp_path: Path):
+    cache = tmp_path / 'cache'
+    options = ('--mode', 'CC', '--cache-lvs', 'y', '--cache-dir', str(cache))
+    seed = extract_with_its_lvs(tmp_path / 'seed', *options)
+    assert seed.code == 0, seed.output
+    previous = seed.result_path.read_bytes()
+    fingerprint = nfet_cache_directory(cache) / 'nfet_li1.lvs_fingerprint.pb.json'
+    fingerprint.unlink()
+    fingerprint.hardlink_to(seed.result_path)
+
+    retry = extract_with_its_lvs(tmp_path / 'out', *options)
+    assert retry.code == 0 and 'Cache miss' in retry.output, retry.output
+    assert seed.result_path.read_bytes() == previous
+    assert not fingerprint.samefile(seed.result_path)
+    again = extract_with_its_lvs(tmp_path / 'again', *options)
+    assert again.code == 0 and 'Cache hit' in again.output, again.output
+
+
+@pytest.mark.parametrize('name', ['nfet_li1_lvs.log', 'nfet_li1_extracted.cir'])
+def test_cache_miss_protects_files_written_by_lvs(tmp_path: Path, name: str):
+    first = extract(tmp_path / 'first', NFET, '--mode', 'CC')
+    assert first.code == 0, first.output
+    original = first.result_path.read_bytes()
+    output = tmp_path / 'out'
+    path = output / 'nfet_li1__nfet_li1' / name
+    path.parent.mkdir(parents=True)
+    path.hardlink_to(first.result_path)
+    run = extract_with_its_lvs(output, '--cache-lvs', 'y', '--cache-dir', str(tmp_path / 'empty'))
+    assert first.result_path.read_bytes() == original
+    assert run.code == ExitCode.DIAGNOSTIC_ERRORS, run.output
+    assert str(path) in ' '.join(run.output.split()), run.output
+
+
 @pytest.mark.parametrize('separate, name', [(False, 'nfet_li1.lvsdb.gz'), (True, 'nfet_li1.lvsdb.gz'),
                                             (True, 'nfet_li1.lvs_fingerprint.pb.json')])
 def test_result_preserves_lvs_cache_on_retry(tmp_path: Path, separate: bool, name: str):
@@ -684,7 +853,7 @@ def test_result_preserves_lvs_cache_on_retry(tmp_path: Path, separate: bool, nam
         options += ['--cache-dir', str(cache)]
     seed = extract_with_its_lvs(tmp_path / 'seed' if separate else out_dir, *options)
     assert seed.code == 0, seed.output
-    cached = cache.joinpath('sky130A', *Path(NFET.gds_path).parts[1:], name)
+    cached = nfet_cache_directory(cache) / name
     original = cached.read_bytes()
     retry = extract_with_its_lvs(out_dir, *options, '--out-result', str(cached))
     assert retry.code == 1, retry.output
@@ -720,7 +889,7 @@ def test_result_cannot_take_lvs_cache_directories(tmp_path: Path, collision: str
     out_dir = tmp_path / 'out'
     metadata = out_dir / 'nfet_li1__nfet_li1' / RESULT_FILE_NAME
     cache = metadata if collision == 'default' else tmp_path / 'cache'
-    database = cache.joinpath('sky130A', *Path(NFET.gds_path).parts[1:], 'nfet_li1.lvsdb.gz')
+    database = nfet_cache_directory(cache) / 'nfet_li1.lvsdb.gz'
     destination = database / 'run.json' if collision == 'database' else cache
     options = [] if collision == 'default' else ['--out-result', str(destination)]
     run = extract_with_its_lvs(out_dir, '--cache-lvs', 'y', '--cache-dir', str(cache), *options)
@@ -784,6 +953,196 @@ def test_options_that_extract_are_a_usage_error(tmp_path: Path, arguments: Seque
     assert code == ExitCode.USAGE, output
     assert message in ' '.join(output.split()), output
     assert not (tmp_path / name).exists()
+
+
+@pytest.mark.parametrize('name,format_name,expected', [
+    ('kpex_plain.log', 'spice', ExitCode.USAGE), ('kpex.log', 'spice', ExitCode.USAGE),
+    ('unnamed_LVS_layers.gds.gz', 'spice', ExitCode.DIAGNOSTIC_ERRORS),
+    ('nonempty_LVS_layers.gds.gz', 'spice', ExitCode.DIAGNOSTIC_ERRORS),
+    ('k25d_pex_report.rdb.gz', 'spice', ExitCode.DIAGNOSTIC_ERRORS),
+    ('k25d_pex_netlist.csv', 'spice', ExitCode.DIAGNOSTIC_ERRORS),
+    ('k25d_pex_netlist.dspf', 'dspf', ExitCode.DIAGNOSTIC_ERRORS),
+    ('k25d_pex_netlist.inc', 'vacask', ExitCode.DIAGNOSTIC_ERRORS),
+    ('k25d_pex_netlist.options.inc', 'vacask', ExitCode.DIAGNOSTIC_ERRORS),
+    # Reduction uses a different writer even for SPICE, and changes the base name for conversions.
+    ('k25d_pex_netlist_reduced.spice', 'spice', ExitCode.DIAGNOSTIC_ERRORS),
+    ('k25d_pex_netlist_reduced.dspf', 'dspf', ExitCode.DIAGNOSTIC_ERRORS),
+    ('k25d_pex_netlist_reduced.inc', 'vacask', ExitCode.DIAGNOSTIC_ERRORS),
+    ('k25d_pex_netlist_reduced.options.inc', 'vacask', ExitCode.DIAGNOSTIC_ERRORS),
+    ('external.spice', 'spice', ExitCode.DIAGNOSTIC_ERRORS),
+    ('external.dspf', 'dspf', ExitCode.DIAGNOSTIC_ERRORS),
+    ('external.inc', 'vacask', ExitCode.DIAGNOSTIC_ERRORS),
+    ('external.options.inc', 'vacask', ExitCode.DIAGNOSTIC_ERRORS),
+    # These writers already replace their destinations and can safely break a hard link.
+    ('k25d_pex_netlist.spice', 'spice', 0), ('l2n_extracted.oas', 'spice', 0),
+    ('l2n_internal.oas', 'spice', 0), (RESULT_FILE_NAME, 'spice', 0), ('run.json', 'spice', 0),
+])
+def test_linked_extraction_output_preserves_previous_result(tmp_path: Path, name: str, format_name: str,
+                                                           expected: int):
+    # The first result is unrelated to the second run, so checking only the command-line inputs misses it.
+    first = extract(tmp_path / 'first', NFET, '--mode', 'CC')
+    assert first.code == 0, first.output
+    saved = first.result_path.read_bytes()
+    result = read_pex_result(first.result_path)
+    output = tmp_path / 'second'
+    directory = output / 'nfet_li1__nfet_li1'
+    directory.mkdir(parents=True)
+    options = ['--mode', 'RC', '--reduce', 'floating'] if '_reduced' in name else ['--mode', 'CC']
+    options.extend(['--netlist-format', format_name])
+    if name.startswith('external.'):
+        path = output / name
+        options.extend(['--out-netlist', str(output / name.replace('.options.inc', '.inc'))])
+    elif name == 'run.json':
+        path = output / name
+        options.extend(['--out-result', str(path)])
+    elif name.endswith('.log'):
+        path = output / name
+    elif name == RESULT_FILE_NAME:
+        path = directory / name
+    else:
+        path = directory / f'nfet_li1_{name}'
+    path.hardlink_to(first.result_path)
+
+    run = extract(output, NFET, *options)
+    assert first.result_path.read_bytes() == saved
+    assert read_pex_result(first.result_path) == result
+    assert run.code == expected, run.output
+    if expected:
+        assert str(path) in ' '.join(run.output.split()), run.output
+        assert not run.written() and not any(f.kind == FileKind.PEX_RESULT for f in run.cli.run_result.files)
+    else:
+        assert path.is_file() and not path.samefile(first.result_path)
+        assert_same_netlists(first, run)
+
+
+@pytest.mark.parametrize('name', ['k25d_pex_netlist.spice', 'l2n_extracted.oas', 'l2n_internal.oas', 'replay'])
+def test_symbolic_link_to_saved_result(tmp_path: Path, name: str):
+    # KLayout replaces hard links safely, but follows a symbolic link before replacing its target.
+    first = extract(tmp_path / 'first', NFET, '--mode', 'CC')
+    assert first.code == 0, first.output
+    saved = first.result_path.read_bytes()
+    out = tmp_path / 'second'
+    directory = out / 'nfet_li1__nfet_li1'
+    directory.mkdir(parents=True)
+    suffix = 'k25d_pex_netlist.spice' if name == 'replay' else name
+    link = directory / f'nfet_li1_{suffix}'
+    link.symlink_to(first.result_path)
+    if name == 'replay':
+        run = extract_again(out, NFET, first.result_path, '--mode', 'CC')
+    else:
+        run = extract(out, NFET, '--mode', 'CC')
+    assert first.result_path.read_bytes() == saved
+    read_pex_result(first.result_path)
+    assert not link.is_symlink() and link.is_file()
+    assert_same_netlists(first, run)
+
+
+@pytest.mark.parametrize('case', ['spice', 'vacask-options', 'rotated-log'])
+def test_linked_netlist_after_validation(tmp_path: Path, case: str):
+    first = extract(tmp_path / 'first', NFET, '--mode', 'CC')
+    assert first.code == 0, first.output
+    saved = first.result_path.read_bytes()
+    out = tmp_path / 'second'
+    directory = out / 'nfet_li1__nfet_li1'
+    directory.mkdir(parents=True)
+    options = ['--mode', 'CC']
+    if case == 'rotated-log':
+        # Log rotation moves the hard link to a previously absent destination after validation.
+        old = directory / 'kpex.log'
+        old.hardlink_to(first.result_path)
+        stamp = datetime.fromtimestamp(old.stat().st_ctime).strftime('%Y-%m-%d_%H-%M-%S')
+        destination = directory / f'kpex_{stamp}.bak.log'
+        assert not destination.exists()
+    else:
+        # Saving the input creates 'new'. Only then can POSIX look up the link through 'new/..'.
+        linked = 'external.spice' if case == 'spice' else 'external.options.inc'
+        (out / linked).hardlink_to(first.result_path)
+        destination = out / 'new' / '..' / ('external.spice' if case == 'spice' else 'external.inc')
+        options.extend(['--out-pex-input', str(out / 'new' / 'input.pb')])
+        if case == 'vacask-options':
+            options.extend(['--netlist-format', 'vacask'])
+    run = extract(out, NFET, *options, '--out-netlist', str(destination))
+    assert first.result_path.read_bytes() == saved
+    read_pex_result(first.result_path)
+    assert run.code == ExitCode.DIAGNOSTIC_ERRORS, run.output
+    assert not run.written()
+
+
+@pytest.mark.parametrize('case', ['dummy', 'replay', 'export', 'cache-hit'])
+def test_linked_gds_output(tmp_path: Path, case: str):
+    # Replay can refer to its own input through an unused scratch file. It need not write that file.
+    first = extract_with_its_lvs(tmp_path / 'first', '--mode', 'CC')
+    assert first.code == 0, first.output
+    saved = first.result_path.read_bytes()
+    out = tmp_path / 'second'
+    directory = out / 'nfet_li1__nfet_li1'
+    directory.mkdir(parents=True)
+    if case == 'export':
+        layout = kdb.Layout()
+        layout.read(NFET.gds_path)
+        layout.create_cell('OTHER')
+        source = tmp_path / 'nfet_li1.gds'
+        layout.write(str(source))
+        (directory / 'nfet_li1_exported.gds.gz').hardlink_to(first.result_path)
+        run = extract(out, NFET, '--mode', 'CC', '--gds', str(source), '--cell', 'nfet_li1')
+    elif case == 'cache-hit':
+        options = ('--mode', 'CC', '--cache-lvs', 'y', '--cache-dir', str(tmp_path / 'cache'))
+        seed = extract_with_its_lvs(tmp_path / 'seed', *options)
+        assert seed.code == 0, seed.output
+        (directory / 'nfet_li1.lvsdb.gz').hardlink_to(first.result_path)
+        run = extract_with_its_lvs(out, *options)
+    else:
+        (directory / 'nfet_li1_dummy_schematic.spice').hardlink_to(first.result_path)
+        if case == 'replay':
+            run = extract_again_with_its_lvs(out, first.result_path, '--mode', 'CC')
+        else:
+            run = extract_with_its_lvs(out, '--mode', 'CC')
+    assert first.result_path.read_bytes() == saved
+    read_pex_result(first.result_path)
+    if case == 'replay':
+        assert_same_netlists(first, run)
+    else:
+        assert run.code == ExitCode.DIAGNOSTIC_ERRORS, run.output
+        assert not run.written()
+
+
+@pytest.mark.parametrize('format_name', ['spice', 'dspf', 'vacask'])
+def test_regular_extraction_outputs_allow_rerun(tmp_path: Path, format_name: str):
+    options = ('--mode', 'CC', '--netlist-format', format_name, '--out-netlist', str(tmp_path / 'external.inc'))
+    first = extract(tmp_path, NFET, *options)
+    assert first.code == 0, first.output
+    directory = first.result_path.parent
+    for name in ('kpex_plain.log', 'kpex.log'):
+        (tmp_path / name).write_text('previous log', encoding='utf-8')
+    for name in ('report.rdb.gz', 'netlist.csv'):
+        (directory / f'nfet_li1_k25d_pex_{name}').write_bytes(b'previous output')
+    again = extract(tmp_path, NFET, *options)
+    assert again.code == 0, again.output
+    read_pex_result(again.result_path)
+    for name in ('report.rdb.gz', 'netlist.csv'):
+        assert (directory / f'nfet_li1_k25d_pex_{name}').read_bytes() not in (b'', b'previous output')
+
+
+def test_netlist_rewrite_skips_linked_report_but_protects_csv(tmp_path: Path):
+    first = extract(tmp_path / 'first', NFET, '--mode', 'CC')
+    assert first.code == 0, first.output
+    saved = first.result_path.read_bytes()
+    output = tmp_path / 'again'
+    directory = output / 'nfet_li1__nfet_li1'
+    directory.mkdir(parents=True)
+    (directory / 'nfet_li1_k25d_pex_report.rdb.gz').hardlink_to(first.result_path)
+    rewritten = extract_again(output, NFET, first.result_path, '--mode', 'CC')
+    assert_same_netlists(first, rewritten)
+    assert first.result_path.read_bytes() == saved
+
+    csv = directory / 'nfet_li1_k25d_pex_netlist.csv'
+    csv.unlink()
+    csv.hardlink_to(first.result_path)
+    refused = extract_again(output, NFET, first.result_path, '--mode', 'CC')
+    assert first.result_path.read_bytes() == saved
+    read_pex_result(first.result_path)
+    assert refused.code == ExitCode.DIAGNOSTIC_ERRORS, refused.output
+    assert str(csv) in ' '.join(refused.output.split()), refused.output
 
 
 # NOTE: the inputs on the command line are checked before the first write, to --out-result, before the result is read.

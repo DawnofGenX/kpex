@@ -1452,6 +1452,22 @@ class KpexCLI:
         #       stays unwritten, as it could be one of them (#804)
         result_files = KpexCLI.result_files(args, needs_lvs) if hasattr(args, 'output_dir_path') else None
         if result_files is not None:
+            if needs_lvs and args.run_2_5D and args.cache_lvs:
+                # A hit reads both entries. A miss replaces them atomically, so extra hard links
+                # are harmless. Reject special files and symlinks before resolving paths.
+                cache = KpexCLI.lvs_cache_entry(args)
+                cached_database = Path(cache.lvsdb_path)
+                entries = [cached_database, Path(cache.fingerprint_path)]
+                # Creating a directory before '..' can expose an existing entry even when
+                # only a parent symlink contains '..'. Leave the final links unresolved.
+                entries += [write_destination(path) for path in entries]
+                problem = next(KpexCLI.unsafe_preparation_files(entries, allow_hardlinks=True), None)
+                if not problem and same_file(cached_database, Path(KpexCLI.run_lvs_database_path(args))):
+                    problem = f"Cached LVS database {cached_database} is also the run's database"
+                if problem:
+                    error(problem)
+                    raise ArgumentValidationError(problem)
+
             metadata = KpexCLI.run_directory(args) / RESULT_FILE_NAME
             default = (f'the result file {metadata} of the run', metadata)
             inputs = KpexCLI.input_files(args)
@@ -1494,18 +1510,18 @@ class KpexCLI:
                 problems.extend(output_alias_problems(pex_input, inputs + protected + directories))
                 problems.extend(output_alias_problems(KpexCLI.required_directories(pex_input),
                                                       inputs + protected + outputs))
+            if args.run_2_5D and args.saved_result is None:
                 problems.extend(KpexCLI.unsafe_preparation_files(KpexCLI.gds_preparation_files(args)))
                 if needs_lvs:
                     database = Path(KpexCLI.run_lvs_database_path(args))
-                    problems.extend(KpexCLI.unsafe_preparation_files([database, *KpexCLI.lvs_output_files(args)]))
+                    # Even a cache hit copies the database in place. Cache entries themselves are
+                    # read or atomically replaced, and remain reserved against conflicting outputs.
+                    problems.extend(KpexCLI.unsafe_preparation_files([database]))
                     if previous_database is not None:
                         problems.append(f"Preparing here could replace the LVS database {previous_database} of an "
                                         "earlier result, choose a different --out-dir")
-            if replay_path is not None or (pex_input and not args.prepare_only):
-                problems.extend(KpexCLI.unsafe_preparation_files(KpexCLI.in_place_2_5d_outputs(args)))
-                # --out-netlist copies even SPICE in place. Include the VACASK options file.
-                problems.extend(KpexCLI.unsafe_preparation_files(path for item, path in outputs
-                                                                if (item, path) not in pex_input))
+            if args.run_2_5D and not args.prepare_only:
+                problems.extend(KpexCLI.unsafe_2_5d_outputs(args))
             if replay_path is not None:
                 problems.extend(f"--out-netlist: {problem}" for problem in output_alias_problems(
                     KpexCLI.required_directories(outputs), protected))
@@ -1519,7 +1535,7 @@ class KpexCLI:
                 found_errors = True
 
         # Validate paths before writing scratch files, even when the executable check below fails.
-        if not found_errors:
+        if not found_errors and args.saved_result is None:
             if args.gds_path and args.effective_gds_path != args.gds_path:
                 write_output_file(args.layout.cell(args.cell_name).write, args.effective_gds_path)
             if args.input_mode == InputMode.GDS:
@@ -2309,7 +2325,7 @@ class KpexCLI:
             return True  # NOTE: e.g. a directory that the run may write and search, but not list
 
     @staticmethod
-    def unsafe_preparation_files(paths: Iterable[Path]) -> Iterator[str]:
+    def unsafe_preparation_files(paths: Iterable[Path], *, allow_hardlinks: bool = False) -> Iterator[str]:
         """An in-place write through a link could change an unrelated input or result."""
         for path in paths:
             try:
@@ -2319,8 +2335,9 @@ class KpexCLI:
             except OSError as exc:
                 yield f"Cannot check preparation file {path}: {exc}"
             else:
-                if not stat.S_ISREG(entry.st_mode) or entry.st_nlink != 1:
-                    yield f"Unsafe preparation file {path}, expected an unlinked regular file"
+                if not stat.S_ISREG(entry.st_mode) or (not allow_hardlinks and entry.st_nlink != 1):
+                    expected = 'a regular file' if allow_hardlinks else 'an unlinked regular file'
+                    yield f"Unsafe preparation file {path}, expected {expected}"
 
     @classmethod
     def lvs_output_files(cls, args: argparse.Namespace) -> Iterator[Path]:
@@ -2358,12 +2375,21 @@ class KpexCLI:
                 yield Path(vacask_output_paths(converted)[1])
 
     @classmethod
+    def unsafe_2_5d_outputs(cls, args: argparse.Namespace) -> Iterator[str]:
+        yield from cls.unsafe_preparation_files(cls.in_place_2_5d_outputs(args))
+        # The default SPICE writer replaces a regular file. An explicit copy opens it in place.
+        pex_input = cls.pex_input_output(args)
+        yield from cls.unsafe_preparation_files(path for item, path in cls.other_output_files(args)
+                                                if (item, path) not in pex_input)
+
+    @classmethod
     def other_run_files(cls, args: argparse.Namespace, needs_lvs: bool) -> Iterator[Path]:
         """Files of the run apart from its metadata and saved results."""
         directory = cls.run_directory(args)
         for name in CLI_LOG_NAMES:
             yield directory / name
-        yield from cls.gds_preparation_files(args)
+        if args.saved_result is None:
+            yield from cls.gds_preparation_files(args)
         if args.run_magic:
             yield from (Path(path) for path in _MagicOutputPaths.of(args) if path is not None)
         if args.run_fastercap or args.run_fastcap:
@@ -2784,6 +2810,11 @@ class KpexCLI:
                     'not arbitrary distributed-RC port impedance. Geometry reports and device-capacitance '
                     'checks still describe the coupled extraction')
 
+        # Log rotation and newly created input directories can expose links that were absent
+        # during argument validation. Check all destinations together before the first netlist.
+        problem = next(self.unsafe_2_5d_outputs(args), None)
+        if problem:
+            raise ArtifactError(problem)
         if netlist_csv_path is not None:
             # TODO: merge this with kpex/klayout/netlist_csv.py
 
@@ -3072,6 +3103,11 @@ class KpexCLI:
                         lvs_needed = False
 
                 if lvs_needed:
+                    if getattr(args, 'run_2_5D', False):
+                        outputs = [Path(lvs_log_path), Path(lvs_netlist_path)]
+                        problem = next(self.unsafe_preparation_files(outputs), None)
+                        if problem:
+                            raise ArtifactError(problem)
                     lvs_runner = LVSRunner()
                     try:
                         lvs_runner.run_klayout_lvs(exe_path=args.klayout_exe_path,
@@ -3236,8 +3272,7 @@ class KpexCLI:
                 log_files = [(f'log {log}', log) for log in logs]
                 problems.extend(output_alias_problems(log_files, self.input_files(args) + pex_input))
                 problems.extend(output_alias_problems(self.required_directories(pex_input), log_files))
-                # The destination of a linked log may be an earlier input or result of the same cell.
-                problems.extend(self.unsafe_preparation_files(logs))
+            problems.extend(self.unsafe_preparation_files(logs))
             if problems:
                 for problem in problems:
                     error(problem)
@@ -3449,10 +3484,9 @@ class KpexCLI:
                         layers: List[KLayoutExtractedLayerInfo],
                         layout_dump_path: str):
             # Only the compressed dumps actually requested by this layout use the gzip writer.
-            if args.out_pex_input_path is not None:
-                problem = next(self.unsafe_preparation_files([Path(layout_dump_path)]), None)
-                if problem:
-                    raise ArtifactError(problem)
+            problem = next(self.unsafe_preparation_files([Path(layout_dump_path)]), None)
+            if problem:
+                raise ArtifactError(problem)
             layout = kdb.Layout()
             layout.dbu = lvsdb.internal_layout().dbu
 
