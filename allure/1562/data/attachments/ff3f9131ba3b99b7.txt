@@ -1,1 +1,0 @@
-c0004-r07 stopped, see /tmp/pytest-of-runner/pytest-0/test_solve_deadline_tracks_sel2/attempts/c0004-r07-40acf56f5a3c4b508b67cf345e713efe
