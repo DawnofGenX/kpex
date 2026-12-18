@@ -360,6 +360,8 @@ def test_wrapped_attributes_keep_members_source_offsets_and_mask(tmp_path: Path)
     mask = next(item for item in art.files if item.path == 'mask.gbr')
     event = next(a for a in mask.attributes if a.name == '.FilePolarity')
     assert event.line == 6 and mask.text[event.offset:].startswith('%TF.FilePolarity')
+    assert mask.text == data['mask.gbr']
+    assert event.offset == data['mask.gbr'].index('%TF.FilePolarity')
 
 
 @pytest.mark.parametrize('signature', ['', '\ufeff'])
@@ -482,3 +484,15 @@ def test_member_line_uses_original_line_endings(tmp_path: Path, separator: str):
     data = image('Copper,L1,Top', 'G04 note*\nD99*\nX4000000Y4000000D03*')
     with pytest.raises(GerberError, match='batch/top.gbr:7:'):
         read_artwork(write_job(tmp_path, board(data.replace('\n', separator)), archive=True))
+
+
+@pytest.mark.parametrize('role, job', [('Other', False), ('OtherDrawing', False), ('OtherDrawing', True)])
+def test_auxiliary_description_keeps_escaped_comma_in_one_field(tmp_path: Path, role: str, job: bool):
+    data = board(image('Copper,L1,Top', 'D10*\nX4000000Y4000000D03*'))
+    data['aux.gbr'] = image(role + r',Fiducials\u002C tooling', 'D10*\nX8000000Y4000000D03*')
+    if job:
+        data['board.gbrjob'] = json.dumps({'FilesAttributes': [
+            {'Path': 'aux.gbr', 'FileFunction': role + ',Fiducials, tooling'}]})
+    result = read_artwork(write_job(tmp_path, data))
+    assert result.ignored_files == ('aux.gbr',)
+    assert (result.copper[1] ^ box(3, 3, 5, 5)).is_empty()
