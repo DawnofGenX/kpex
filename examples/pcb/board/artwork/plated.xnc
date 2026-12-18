@@ -1,0 +1,10 @@
+M48
+; #@! TF.FileFunction,Plated,1,4,PTH
+METRIC
+T01C0.40
+%
+G90
+G05
+T01
+X0.60Y0.60
+M30
