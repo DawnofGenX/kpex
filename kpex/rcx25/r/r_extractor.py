@@ -35,8 +35,9 @@ from kpex.log import (
     warning,
 )
 
-from kpex.types import DeviceID, GDSPair, Label, LayerName, NetName, TerminalID
+from kpex.types import DeviceID, Label, LayerName, NetName, TerminalID
 
+from kpex.klayout._resistance_tech import KLayoutResistanceOptions
 from kpex.klayout.shapes_pb2_converter import ShapesConverter
 from kpex.klayout.lvsdb_extractor import KLayoutExtractionContext, PortLabelKey
 from kpex.klayout.rex_core import extract_resistor_network
@@ -50,6 +51,7 @@ from kpex.rcx25.exclusion import (
     listed_names,
     polygons_by_center_inside,
 )
+from kpex.rcx25.r._materials import RExtractionTechError, resistance_materials
 from kpex.util.disjoint_sets import DisjointSets
 
 import kpex_protobuf.kpex.layout.device_pb2 as device_pb2
@@ -62,13 +64,6 @@ import kpex_protobuf.kpex.result.pex_result_pb2 as pex_result_pb2
 
 import klayout.db as kdb
 import klayout.pex as klp
-
-
-class RExtractionTechError(Exception):
-    """
-    The tech info can't model layers of the layout for the resistance extraction
-    """
-    pass
 
 
 # NOTE: the layer of what is within an exclusion marker is the one of the layout plus this (see ideal_layer_id),
@@ -326,7 +321,7 @@ class RExtractor:
                            a ratio of shortest triangle edge to circle radius
         :param delaunay_amax: The "max_area" specifies the maximum area of the triangles
                               produced in square micrometers.
-        :param via_merge_distance: Maximum distance where close vias are merged together
+        :param via_merge_distance: Maximum distance in micrometers for merging nearby vias
         :param skip_simplify: skip simplification of resistor network
         :param exclusions: within these, the network has no resistances (see split_at_exclusions)
         """
@@ -342,216 +337,19 @@ class RExtractor:
         self.shapes_converter = ShapesConverter(dbu=self.pex_context.dbu)
 
     def prepare_r_extractor_tech_pb(self,
-                                    rex_tech: pb_RExtractorTech):
+                                    rex_tech: pb_RExtractorTech) -> pb_RExtractorTech:
         """
         Prepare KLayout PEXCore Technology Description based on the KPEX Tech Info data
         :param rex_tech: RExtractorTech protobuffer message
         """
 
-        rex_tech.skip_simplify = self.skip_simplify
-
-        tech = self.pex_context.tech
-
-        # NOTE: a layer that can't be modeled is not part of the resistance network,
-        #       e.g. a via that joins nothing, which splits the networks of its nets.
-        #       This is never intended, so it's an error rather than a warning (#217).
-        #       It includes the LVS layers the tech info has no layer for (e.g. a via with another name)
-        unmodeled_layers: List[str] = list(self.pex_context.unmodeled_layers)
-
-        # NOTE: the resistance extraction works on the layer of a GDS pair, with the shapes of all its LVS layers,
-        #       so one model covers them all (e.g. sky130A mcon_con and mcon_vpp, the vias within MOM caps)
-        unmodeled_layers_by_gds_pair: Dict[GDSPair, List[str]] = defaultdict(list)
-        modeled_gds_pairs: Set[GDSPair] = set()
-
-        substrate_gds_pairs = {tech.gds_pair_for_computed_layer_name[name]
-                               for name in tech.tech.substrate.lvs_layer_names
-                               if name in tech.gds_pair_for_computed_layer_name}
-        wells_without_resistance: Set[str] = set()
-
-        for gds_pair, li in self.pex_context.extracted_layers.items():
-            for source_layer in li.source_layers:
-                computed_layer_info = tech.computed_layer_info_by_name.get(source_layer.lvs_layer_name, None)
-                if computed_layer_info is None:
-                    unmodeled_layers_by_gds_pair[gds_pair].append(f"LVS {source_layer.lvs_layer_name} {gds_pair}: "
-                                                                  f"no computed layer info")
-                    continue
-
-                canonical_layer_name = tech.canonical_layer_name_by_gds_pair[gds_pair]
-                layer_description = f"{canonical_layer_name} (LVS {source_layer.lvs_layer_name})"
-
-                LP = tech_pb2.LayerInfo.Purpose
-
-                match computed_layer_info.kind:
-                    case tech_pb2.ComputedLayerInfo.Kind.KIND_PIN:
-                        continue
-
-                    case tech_pb2.ComputedLayerInfo.Kind.KIND_LABEL:
-                        continue
-
-                    case _:
-                        pass
-
-                match computed_layer_info.layer_info.purpose:
-                    case LP.PURPOSE_NWELL | LP.PURPOSE_PWELL:
-                        # NOTE: a well is a conductor between the contacts over its taps, which land on the well
-                        #       (e.g. sky130A licon_ntap_con), and the device terminals on it (e.g. the PMOS bulks),
-                        #       but the substrate (e.g. IHP pwell_sub, on the GDS pair of pwell), which is ideal,
-                        #       as it is 3D bulk rather than a sheet, so the device terminals on it stay on
-                        #       the node of their net
-                        if gds_pair in substrate_gds_pairs:
-                            continue
-
-                        layer_resistance = tech.layer_resistance_by_layer_name.get(canonical_layer_name, None)
-                        if layer_resistance is None:
-                            wells_without_resistance.add(layer_description)
-                            continue
-
-                        cond = rex_tech.conductors.add()
-
-                        cond.layer.id = self.pex_context.annotated_layout.layer(*source_layer.gds_pair)
-                        cond.layer.canonical_layer_name = canonical_layer_name
-                        cond.layer.lvs_layer_name = source_layer.lvs_layer_name
-
-                        cond.triangulation_min_b = self.delaunay_b
-                        cond.triangulation_max_area = self.delaunay_amax
-
-                        cond.algorithm = self.substrate_algorithm
-                        cond.resistance = self.pex_context.tech.milliohm_to_ohm(layer_resistance.resistance)
-                        modeled_gds_pairs.add(gds_pair)
-
-                    case LP.PURPOSE_DNWELL:
-                        # NOTE: no conductor: no via joins the deep nwell to the nwell over it,
-                        #       so it would be a piece that joins nothing (see isolated_well_node_ids),
-                        #       and gf180mcuD has no sheet resistance for it. Like the substrate,
-                        #       the device terminals on it stay on the node of their net (#292)
-                        continue
-
-                    case LP.PURPOSE_NTAP | LP.PURPOSE_PTAP:
-                        # NOTE: no conductor, the contacts over a tap land on the well below it
-                        #       (e.g. sky130A licon_ntap_con on the nwell), neglecting the resistance
-                        #       of the tap itself, like the one of the diffusion (e.g. SkyWater rule SR.diff.1)
-                        continue
-
-                    case LP.PURPOSE_N_IMPLANT | LP.PURPOSE_P_IMPLANT:
-                        # device terminals
-                        #   - source/drain (e.g. sky130A: nsdm, psdm)
-                        #   - bulk (e.g. nwell)
-                        #
-                        # we will consider this only as a pin end-point, there are no wires at all on this layer,
-                        # so the resistance does not matter for PEX
-                        cond = rex_tech.conductors.add()
-
-                        cond.layer.id = self.pex_context.annotated_layout.layer(*source_layer.gds_pair)
-                        cond.layer.canonical_layer_name = canonical_layer_name
-                        cond.layer.lvs_layer_name = source_layer.lvs_layer_name
-
-                        cond.triangulation_min_b = self.delaunay_b
-                        cond.triangulation_max_area = self.delaunay_amax
-
-                        cond.algorithm = self.substrate_algorithm
-                        cond.resistance = 0  # see comment above
-                        modeled_gds_pairs.add(gds_pair)
-
-                    case LP.PURPOSE_METAL | LP.PURPOSE_MIM_CAP:
-                        # NOTE: the top plate of a MIM cap is a thin metal, which the white-box extraction keeps
-                        #       (the MIM cap layers are no part of the extraction in the black-box mode)
-                        layer_resistance = tech.layer_resistance_by_layer_name.get(canonical_layer_name, None)
-                        if layer_resistance is None:
-                            unmodeled_layers_by_gds_pair[gds_pair].append(f"{layer_description}: no sheet resistance")
-                            continue
-
-                        cond = rex_tech.conductors.add()
-
-                        cond.layer.id = self.pex_context.annotated_layout.layer(*source_layer.gds_pair)
-                        cond.layer.canonical_layer_name = canonical_layer_name
-                        cond.layer.lvs_layer_name = source_layer.lvs_layer_name
-
-                        cond.triangulation_min_b = self.delaunay_b
-                        cond.triangulation_max_area = self.delaunay_amax
-
-                        if canonical_layer_name == tech.internal_substrate_layer_name:
-                            cond.algorithm = self.substrate_algorithm
-                        else:
-                            cond.algorithm = self.wire_algorithm
-                        cond.resistance = self.pex_context.tech.milliohm_to_ohm(layer_resistance.resistance)
-                        modeled_gds_pairs.add(gds_pair)
-
-                    case LP.PURPOSE_CONTACT:
-                        contact = tech.contact_by_contact_lvs_layer_name.get(source_layer.lvs_layer_name, None)
-                        if contact is None:
-                            unmodeled_layers_by_gds_pair[gds_pair].append(f"{layer_description}: no contact")
-                            continue
-
-                        contact_resistance = tech.contact_resistance_by_device_layer_name.get(contact.layer_below,
-                                                                                              None)
-                        if contact_resistance is None:
-                            unmodeled_layers_by_gds_pair[gds_pair].append(
-                                f"{layer_description}: no contact resistance for {contact.layer_below}")
-                            continue
-
-                        via = rex_tech.vias.add()
-
-                        bot_gds_pair = tech.gds_pair(contact.layer_below)
-                        top_gds_pair = tech.gds_pair(contact.metal_above)
-
-                        via.layer.id = self.pex_context.annotated_layout.layer(*source_layer.gds_pair)
-                        via.layer.canonical_layer_name = canonical_layer_name
-                        via.layer.lvs_layer_name = source_layer.lvs_layer_name
-
-                        via.bottom_conductor.id = self.pex_context.annotated_layout.layer(*bot_gds_pair)
-                        via.top_conductor.id = self.pex_context.annotated_layout.layer(*top_gds_pair)
-
-                        via.resistance = self.pex_context.tech.milliohm_per_cut_to_ohm_um2_for_contact(
-                            contact=contact,
-                            contact_resistance=contact_resistance
-                        )
-                        via.merge_distance = self.via_merge_distance
-                        modeled_gds_pairs.add(gds_pair)
-
-                    case LP.PURPOSE_VIA:
-                        via_resistance = tech.via_resistance_by_layer_name.get(canonical_layer_name, None)
-                        if via_resistance is None:
-                            unmodeled_layers_by_gds_pair[gds_pair].append(f"{layer_description}: no via resistance")
-                            continue
-                        # NOTE: the via of the process stack on the GDS pair, if it has none named after the LVS layer
-                        #       (e.g. the vias of a device, which the LVS deck has apart from the others)
-                        via_name = tech.process_layer_name_by_lvs_layer_name.get(source_layer.lvs_layer_name,
-                                                                                 source_layer.lvs_layer_name)
-                        bot_top = tech.bottom_and_top_layer_name_by_via_computed_layer_name.get(via_name, None)
-                        if bot_top is None:
-                            unmodeled_layers_by_gds_pair[gds_pair].append(f"{layer_description}: no bottom/top layers")
-                            continue
-                        via = rex_tech.vias.add()
-
-                        (bot, top) = bot_top
-                        bot_gds_pair = tech.gds_pair(bot)
-                        top_gds_pair = tech.gds_pair(top)
-
-                        via.layer.id = self.pex_context.annotated_layout.layer(*source_layer.gds_pair)
-                        via.layer.canonical_layer_name = canonical_layer_name
-                        via.layer.lvs_layer_name = source_layer.lvs_layer_name
-
-                        via.bottom_conductor.id = self.pex_context.annotated_layout.layer(*bot_gds_pair)
-                        via.top_conductor.id = self.pex_context.annotated_layout.layer(*top_gds_pair)
-
-                        contact = self.pex_context.tech.contact_by_contact_lvs_layer_name[via_name]
-
-                        via.resistance = self.pex_context.tech.milliohm_per_cut_to_ohm_um2_for_via(
-                            contact=contact,
-                            via_resistance=via_resistance
-                        )
-
-                        via.merge_distance = self.via_merge_distance
-                        modeled_gds_pairs.add(gds_pair)
-
-                    case _:
-                        unmodeled_layers_by_gds_pair[gds_pair].append(
-                            f"{layer_description}: unhandled layer purpose {LP.Name(computed_layer_info.layer_info.purpose)}")
-
-        for gds_pair, descriptions in unmodeled_layers_by_gds_pair.items():
-            if gds_pair not in modeled_gds_pairs:
-                unmodeled_layers.extend(descriptions)
-
+        materials = resistance_materials(
+            tech=self.pex_context.tech,
+            sources=((layer.gds_pair, layer.lvs_layer_name)
+                     for merged in self.pex_context.extracted_layers.values() for layer in merged.source_layers)
+        )
+        unmodeled_layers = [*self.pex_context.unmodeled_layers, *materials.unmodeled_layers]
+        wells_without_resistance = materials.wells_without_resistance
         if wells_without_resistance:
             warning("The resistance network leaves out these wells, as the tech info has no sheet resistance "
                     "for them, so the device terminals on them (e.g. the PMOS bulks) are ideally on their nets:\n" +
@@ -563,6 +361,16 @@ class RExtractor:
                 "so their connections would be missing from the resistance network:\n" +
                 '\n'.join(f"  - {layer}" for layer in unmodeled_layers)
             )
+
+        options = KLayoutResistanceOptions(
+            substrate_algorithm=self.substrate_algorithm,
+            wire_algorithm=self.wire_algorithm,
+            delaunay_b=self.delaunay_b,
+            delaunay_amax=self.delaunay_amax,
+            via_merge_distance=self.via_merge_distance,
+            skip_simplify=self.skip_simplify,
+        )
+        options.populate(rex_tech, materials, self.pex_context.annotated_layout.layer)
 
         # NOTE: a via joins the conductors below and above it, but the layout may have none on one side,
         #       e.g. a via without metal below, or a tech info that puts the layer below on another GDS pair
