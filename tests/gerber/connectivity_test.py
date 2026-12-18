@@ -466,6 +466,48 @@ def test_xnc_arcs_returning_to_an_intermediate_vertex_close_a_rout(tmp_path: Pat
     assert len(result.components) == 1
 
 
+def frame_rout(role: str, end_y: int) -> str:
+    path = f'G00X1Y1\nM15\nG01X11Y1\nG01X11Y7\nG01X1Y7\nG01X1Y{end_y}\nM16'
+    return nc(role, path, diameter='0.2')
+
+
+@pytest.mark.parametrize('role', ['NonPlated,1,2,NPTH', 'Plated,1,2,PTH'])
+def test_rout_enclosing_all_surviving_copper_needs_a_profile(tmp_path: Path, role: str):
+    pads = flash(2, 3) + '\n' + flash(10, 5)
+    trace = 'D11*\nX2000000Y3000000D02*\nX10000000Y5000000D01*'
+    top = image('Copper,L1,Top', pads + '\n' + trace, definitions='%ADD10R,2X2*%\n%ADD11C,0.3*%')
+    files = board(top, bottom=image('Copper,L2,Bot', flash(2, 3)))
+    # A 1 mm gap still connects the populated board to the frame.
+    files['holes.xnc'] = frame_rout(role, end_y=2)
+    opened = reconstruct_nets(read_artwork(write_job(tmp_path, files)), plating_um=25)
+    assert any(1 in c.copper and (box(1.9, 2.9, 2.1, 3.1) - c.copper[1]).is_empty() for c in opened.components)
+
+    # A new plated wall on the frame cannot establish that it was the board.
+    files['holes.xnc'] = frame_rout(role, end_y=1)
+    with pytest.raises(GerberError, match='all surviving copper.*profile'):
+        reconstruct_nets(read_artwork(write_job(tmp_path, files)), plating_um=25)
+
+
+@pytest.mark.parametrize('copper', ['none', 'tool-path', 'frame'])
+def test_large_cutout_does_not_depend_on_an_area_ratio(tmp_path: Path, copper: str):
+    # Only the frame case retains a small pad, on the opposite foil.
+    top = image('Copper,L1,Top', flash(2, 3) if copper == 'frame' else '')
+    bottom = image('Copper,L2,Bot')
+    if copper != 'none':
+        x = 500000 if copper == 'frame' else 1000000
+        bottom = image('Copper,L2,Bot', f'D10*\nX{x}Y4000000D03*', definitions='%ADD10R,0.1X0.1*%')
+    files = board(top, bottom=bottom)
+    files['holes.xnc'] = frame_rout('NonPlated,1,2,NPTH', end_y=1)
+    result = reconstruct_nets(read_artwork(write_job(tmp_path, files)))
+    assert (box(1.2, 1.2, 10.8, 6.8) - result.bores).is_empty()
+    if copper == 'frame':
+        pad, = result.components
+        assert set(pad.copper) == {2}
+        assert (pad.copper[2] ^ box(0.45, 3.95, 0.55, 4.05)).is_empty()
+    else:
+        assert not result.components
+
+
 def test_cut_splitting_board_needs_an_unambiguous_profile(tmp_path: Path):
     # The finished cut reaches opposite edges. Neither half is an
     # enclosed island, and there is no way to choose the retained board.
