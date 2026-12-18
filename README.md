@@ -212,13 +212,13 @@ netlist as its reference.
 
 ## PCB stackups and Gerber artwork
 
-Start with the [bare four-layer via](examples/pcb/via/artwork).
-It includes a plated via and a cutout in the return plane. These
+Start with the [masked four-layer board](examples/pcb/board/README.md).
+It includes a plated via, a neighbouring trace and floating copper. These
 commands import the artwork, check the geometry and write a solver deck.
 
 ```sh
-pex25d import examples/pcb/via/artwork --from gerber \
-  --supporting settings=examples/pcb/via/settings.pb.json -o board.pex25d
+pex25d import examples/pcb/board/artwork --from gerber \
+  --supporting settings=examples/pcb/board/settings.pb.json -o board.pex25d
 pex25d resolve board.pex25d --strict -o board.pex25d.scene.pb
 pex25d export board.pex25d.scene.pb --to fastercap --out-dir board-deck --prefix board
 ```
@@ -261,7 +261,7 @@ inside the corresponding pads. Layers are numbered from the top.
 ```
 
 - Name copper by artwork attributes, registered `--supporting ipc356=board.ipc` pads or seeds. Unnamed islands retain separate floating identities
-- For drilled boards omit `hole_free`. Supply `plating_um` for the metal wall outside each finished plated bore. The [via example](examples/pcb/via/artwork) shows a wall passing through a plane clearance
+- For drilled boards omit `hole_free`. Supply `plating_um` for the metal wall outside each finished plated bore. The [via example](examples/pcb/via/README.md) shows a wall passing through a plane clearance
 - Set `bare_board` to `true` to omit both masks. Otherwise supply both registered mask images and the coating data. Mask openings, cutouts and unfilled bores remain open. The model assumes vertical coating over copper and laminate, without sidewall wrap or tenting
 - The air clearances start at the outermost material on each face. `OPEN` sets zero potential at infinity. For a finite grounded enclosure select `GROUNDED` and provide `electrical_reference.box` in integer nanometres. Its walls must contain the physical window, clear all copper and leave air above and below the board
 - For a custom stack replace `stack_preset` with `--supporting stack=stack.pb.json`. Conflicting job and preset data require an explicit `stack_conflicts` choice of `PREFER_JOB` or `PREFER_PRESET`
