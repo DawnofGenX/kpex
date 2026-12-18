@@ -278,6 +278,10 @@ in another Unicode normalization on macOS:
   or LVS database
 - a file that the result of `--from-result` refers to
 
+The directory for `--out-netlist` must exist by the end of argument validation. It can be
+the run directory created during validation. A missing directory stops the run before LVS or
+extraction with exit code 2.
+
 Both copies of the run metadata must leave inputs and generated files free, including the logs,
 netlists, engine scripts, solver input list, active LVS cache and both encodings of saved results.
 Neither copy may occupy a directory these files need. The directories of `--out-result` must also
@@ -778,7 +782,10 @@ It is written:
   files of the run. The same delay applies if `--out-dir` contains a directory or link, or cannot
   be listed, or if the run uses a separate LVS cache. An individual file in an earlier run can
   link to the destination or a parent outside `--out-dir`, so the check also precedes creation of
-  any missing directories
+  any missing directories. If validation fails before deciding whether the destination is
+  safe, kpex checks earlier runs, including linked run directories, and the active LVS cache
+  for links so it can still record the failure outside `--out-dir`. If it cannot rule out a
+  collision, kpex reports that `--out-result` was not updated and may contain an earlier result
 - at the start of each stage, so that a run killed by the OS (e.g. for its memory) leaves the
   stage it was in, with `exit_code` `null`
 - when the run ends, also if it fails. Each copy is written only if its path has passed the checks

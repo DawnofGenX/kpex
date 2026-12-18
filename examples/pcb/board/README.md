@@ -1,4 +1,4 @@
-# Whole-net loading on a masked four-layer board
+# Total net capacitance on a masked four-layer board
 
 This 3 × 2 mm synthetic board exercises a finite `GND` plane, an adjacent
 `SENSE` trace and an unnamed floating island. The `SIG` net includes a bend,
@@ -40,8 +40,8 @@ python -m examples.pcb.report_capacitance board.pex25d.scene.pb board-deck/repor
   --net SIG --native-matrix matrix.pb.json
 ```
 
-The first table gives the raw signal load `Cii` and directed mutual terms
-`−Cij` in pF with all other bodies clamped to zero volts. `GND` appears
+The first table gives the total capacitance `Cii` of `SIG` and directed
+mutual terms `−Cij` in pF with all other bodies at zero volts. `GND` appears
 separately as the finite reference. The two coupling columns excite the
 signal and the other body in turn. The reciprocity discrepancy is the
 absolute directional difference divided by the mean magnitude.
@@ -51,7 +51,7 @@ farads with excitation rows, including the floating island.
 For the physical floating island, read the second table. In charge-row
 form, partition the matrix into retained terminals `r` and floating bodies
 `f`. Solving `Cff Vf = −Cfr Vr` enforces zero net charge on **each** island.
-The resulting response is `Crr − Crf Cff⁻¹ Cfr`. The signal load includes
+The resulting response is `Crr − Crf Cff⁻¹ Cfr`. The reduced total capacitance includes
 all paths to ground, neighbours and the open exterior. It can differ from
 the sum of listed mutual terms.
 

@@ -29,6 +29,7 @@ import filecmp
 import io
 import os
 import shutil
+import stat
 import sys
 import tempfile
 import unittest
@@ -259,6 +260,28 @@ class KpexCLILVSCacheTest(TempDirTestCase):
     def make_cache_hit(self):
         self.cache_entry.store(lvsdb_path=CACHED_LVSDB_PATH,
                                fingerprint=KpexCLI.lvs_input_fingerprint(self.args))
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX permission bits')
+    def test_cache_store_follows_umask_on_creation_and_replacement(self):
+        self.addCleanup(os.umask, os.umask(0o002))
+        for mask in (0o002, 0o022, 0o077, 0o002):
+            os.umask(mask)
+            self.make_cache_hit()
+            for path in (self.cache_entry.lvsdb_path, self.cache_entry.fingerprint_path):
+                with self.subTest(path=path, mask=mask):
+                    self.assertEqual(0o666 & ~mask, stat.S_IMODE(os.stat(path).st_mode))
+
+    @unittest.skipUnless(os.name == 'posix', 'POSIX permission bits')
+    def test_cache_hit_follows_run_umask(self):
+        # A restored private cache can serve a shared run, then a private rerun.
+        self.addCleanup(os.umask, os.umask(0o077))
+        self.make_cache_hit()
+        for mask in (0o002, 0o077):
+            os.umask(mask)
+            _, fake_klayout, _ = self.create_lvsdb()
+            self.assertEqual(0, fake_klayout.call_count)
+            self.assertEqual(0o666 & ~mask, stat.S_IMODE(os.stat(self.lvsdb_path).st_mode))
+            self.assertEqual(0o600, stat.S_IMODE(os.stat(self.cache_entry.lvsdb_path).st_mode))
 
     def create_lvsdb(self) -> Tuple[Any, FakeKLayoutLVS, mock.Mock]:
         fake_klayout = FakeKLayoutLVS()

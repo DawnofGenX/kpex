@@ -955,6 +955,82 @@ def test_out_result_of_arguments_that_name_no_run_directory(tmp_path, out_dir: s
 
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('input_option', ['--lvsdb', '--gds'])
+def test_out_result_records_early_failure_after_success(tmp_path: Path, input_option: str):
+    out = tmp_path / 'out'
+    result = tmp_path / 'run.json'
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, out, '--out-result', str(result))
+    assert code == 0, output
+    assert json.loads(result.read_text(encoding='utf-8'))['stage'] == 'done'
+    # A symlink in an unrelated project tree must not suppress the new result.
+    if input_option == '--gds':
+        unrelated = out / '__pycache__'
+        unrelated.mkdir()
+        (unrelated / 'link').symlink_to(tmp_path, target_is_directory=True)
+    else:
+        earlier = tmp_path / 'earlier'
+        earlier.mkdir()
+        (out / 'other__cell').symlink_to(earlier, target_is_directory=True)
+    cache = tmp_path / 'separate-cache'
+    cache.mkdir()
+    missing = tmp_path / ('missing.gds' if input_option == '--gds' else 'missing.lvsdb.gz')
+    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D',
+                                            input_option, str(missing), '--out-dir', str(out),
+                                            '--cache-dir', str(cache), '--out-result', str(result)])
+    assert code == 1, output
+    failure = json.loads(result.read_text(encoding='utf-8'))
+    assert (failure['exit_code'], failure['stage']) == (1, 'arguments')
+    assert failure['inputs'][input_option[2:]] == str(missing)
+    assert any("Can't read" in message and str(missing) in message for message in failure['errors'])
+    assert run_result(out / 'nfet_li1__nfet_li1')['stage'] == 'done'
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
+@pytest.mark.parametrize('link', ['symlink', 'hardlink', 'parent', 'cache', 'linked-run', 'cycle',
+                                  'hidden', 'leading-underscores', 'linked-engine'])
+def test_early_failure_preserves_earlier_run_links(tmp_path: Path, link: str):
+    out = tmp_path / 'out'
+    cache = tmp_path / 'separate-cache'
+    # A hidden layout has an empty stem. Leading double underscores in a stem are legal too.
+    run = out / {'hidden': '__nfet_li1', 'leading-underscores': '__input__nfet_li1'}.get(link, 'nfet_li1__nfet_li1')
+    generated = run / 'nfet_li1_k25d_pex_netlist.spice'
+    if link == 'cache':
+        generated = cache / 'sky130A' / 'nested' / 'input.lvsdb.gz'
+    if link == 'linked-engine':
+        generated = run / 'magic_CC' / 'nfet_li1.ext'
+    if link in ('linked-run', 'linked-engine'):
+        earlier = tmp_path / 'earlier'
+        earlier.mkdir()
+        generated.parent.parent.mkdir(parents=True)
+        generated.parent.symlink_to(earlier, target_is_directory=True)
+    else:
+        generated.parent.mkdir(parents=True)
+    target = tmp_path / 'external'
+    if link != 'parent':
+        target.write_bytes(b'earlier output')
+    if link == 'hardlink':
+        generated.hardlink_to(target)
+    elif link == 'cycle':
+        generated.symlink_to(generated.name)
+    else:
+        generated.symlink_to(target)
+    result = target / 'subdir' / 'run.json' if link == 'parent' else target
+    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D',
+                                            '--gds', str(tmp_path / 'missing.gds'), '--out-dir', str(out),
+                                            '--cache-dir', str(cache), '--out-result', str(result)])
+    assert code == 1, output
+    assert f'--out-result {result} was not updated' in ' '.join(output.split())
+    if link == 'parent':
+        assert not target.exists()
+    elif link == 'cycle':
+        assert generated.is_symlink() and target.read_bytes() == b'earlier output'
+    else:
+        assert generated.samefile(target) and target.read_bytes() == b'earlier output'
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Result File")
 def test_result_writes_leave_every_reported_spice_netlist_readable(tmp_path: Path):
     # The last metadata write used to rename the requested netlist over run.json (#810).
     result_path = tmp_path / 'run.json'
@@ -1401,6 +1477,27 @@ def test_out_result_below_netlist_outside_output_directory(tmp_path: Path):
 
 
 @allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Netlist")
+@pytest.mark.parametrize('engine', ['--2.5D', '--magic', '--fastercap', '--fastcap'])
+def test_missing_netlist_directory_fails_before_extraction(tmp_path: Path, engine: str):
+    destination = tmp_path / 'missing' / 'nested' / 'net.spice'
+    code, output = run_to_engine_validation(tmp_path, engine, '--out-netlist', str(destination))
+    assert code == ExitCode.USAGE, output
+    assert '--out-netlist' in output and str(destination) in ' '.join(output.split())
+    assert not destination.parent.exists()
+
+
+@allure.parent_suite("Unit Tests")
+@allure.tag("CLI", "Netlist")
+@pytest.mark.parametrize('option', ['--out-netlist', '--out_spice'])
+def test_netlist_can_use_run_directory_created_during_validation(tmp_path: Path, option: str):
+    destination = tmp_path / 'nfet_li1__nfet_li1' / 'copy.spice'
+    code, output = rc_run_from_lvsdb(NFET_GDS_PATH, tmp_path, option, str(destination))
+    assert code == 0, output
+    assert spice_netlist_ports(str(destination)) == ['D', 'G', 'S', 'sky130_gnd']
+
+
+@allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Result File")
 @pytest.mark.parametrize('target_exists', [True, False])
 def test_out_result_directory_in_linked_run_directory(tmp_path: Path, target_exists: bool):
@@ -1764,6 +1861,28 @@ def test_magic_version_check_precedes_extraction(
     assert ('requirements stay unchecked' in output) == (version is None), output
     if accepted:
         assert extract.call_args.args[0].magic_prune == (float(prune) if prune is not None else None)
+
+
+@pytest.mark.parametrize('environment,options,expected', [
+    ('ihp-sg13g2', ['--pdk', 'sky130A'], 'sky130A'),
+    (None, ['--pdk', 'sky130A'], 'sky130A'),
+    ('ihp-sg13g2', [], 'ihp-sg13g2'),
+    ('ihp-sg13g2', ['--pdk', 'sky130A', '--magicrc', 'custom.rc'], None),
+])
+def test_magicrc_follows_selected_pdk(
+        tmp_path: Path, environment: Optional[str], options: List[str], expected: Optional[str]):
+    from kpex.env import Env
+
+    with mock.patch.dict(os.environ, {'PDK_ROOT': str(tmp_path)}):
+        if environment is None:
+            os.environ.pop('PDK', None)
+        else:
+            os.environ['PDK'] = environment
+        args = KpexCLI.parse_args(['extract', '--magic', '--gds', NFET_GDS_PATH, *options], Env.from_os_environ())
+    if expected is None:
+        assert args.magicrc_path == 'custom.rc'
+    else:
+        assert args.magicrc_path == str(tmp_path / expected / 'libs.tech' / 'magic' / f'{expected}.magicrc')
 
 
 @allure.parent_suite("Unit Tests")
