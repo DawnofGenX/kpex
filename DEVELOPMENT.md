@@ -1077,11 +1077,25 @@ and for substrate, wells and implants, control triangulation and via merging, an
 simplify the network. Building the geometry and extracting the network still require KLayout.
 
 By default, `R` and `RC` choose the wire algorithm separately for each net and conductor layer.
-They use tessellation when the metal has sloping edges. Square counting along a coordinate axis
-would give half the resistance of a 45° wire. They also use tessellation for a rectangular sheet
-with point pins at different positions across its width, or a square with distinct point pins.
-Square counting can put those pins on the same cross-section and short them.
-Other wire layers use square counting. An explicit `wire_algorithm` overrides this choice.
+They use tessellation for sloping edges and for a single right-angle bend with a point pin
+on each straight arm beyond the corner. Each arm has constant width. The two widths may
+differ. Separate islands of that net on the layer share the choice. An explicit
+`wire_algorithm` overrides it.
+
+Other rectilinear wires, including branches and coils, retain square counting. It can project
+different contacts onto the same cross-section and short them (#922). That projection alone
+cannot distinguish a transverse current path from a shared electrode, for example a row of
+parallel via cuts.
+
+Automatic tessellation keeps the center contact used for device terminals by square counting.
+If the center falls outside the overlap with metal, each separate overlap retains a contact.
+A shared edge also conducts, but touching at one corner does not. Extraction fails if a terminal
+has no unambiguous contact on the grid. The original terminal still owns all its connections.
+
+Point-contact resistances depend on mesh resolution. With no requested area limit, the default
+mesh for bends uses an estimated wire width of twice the metal area divided by its perimeter.
+The maximum triangle area is the larger of one tenth of the squared width and one 4096th
+of the layer's metal area on that net. The latter limits extra refinement on large nets.
 
 ### Device capacitance comparisons
 

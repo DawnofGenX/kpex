@@ -104,25 +104,6 @@ def test_wire_resistance_follows_length_along_wire(dx: int, dy: int, mode: str, 
     assert actual == pytest.approx(WIRE_OHMS, rel=0.01 if dx and dy else 1e-5)
 
 
-@pytest.mark.parametrize('half_width', [299, 300, 301])
-def test_wire_resistance_across_rectangle_is_rotation_invariant(half_width: int, tmp_path: Path):
-    # Either side of the square, the long axis changes. A transverse point contact must
-    # not be shorted when KLayout projects it onto the same cross-section as its peer.
-    values = []
-    for index, rotation in enumerate((kdb.Trans.R0, kdb.Trans.R90)):
-        directory = tmp_path / str(index)
-        directory.mkdir()
-        wire = kdb.Polygon(kdb.Box(-half_width, -300, half_width, 300))
-        _, scope = extract_wire(directory, rotation * wire, rotation * kdb.Point(0, -300),
-                                rotation * kdb.Point(0, 300))
-        values.append(-1 / port_admittance(scope.network, scope.ports, frequency=0)[0, 1].real)
-    # The point contacts can add spreading resistance to the full-width value.
-    # Allow the same netlist rounding as for a strip along its long axis.
-    assert np.isfinite(values).all()
-    assert min(values) >= 12.8 * 300 / half_width * (1 - 1e-5)
-    assert values[0] == pytest.approx(values[1])
-
-
 @pytest.mark.slow
 @pytest.mark.parametrize('simulator', SIMULATORS)
 def test_diagonal_wire_netlist_simulates_to_sheet_resistance(simulator: Callable, tmp_path: Path):

@@ -22,7 +22,9 @@
 # --------------------------------------------------------------------------------
 #
 
-from typing import Dict, List, Sequence, Tuple
+from dataclasses import dataclass
+from math import gcd
+from typing import Dict, Iterator, List, Tuple
 
 import klayout.db as kdb
 import klayout.pex as klp
@@ -138,45 +140,166 @@ def _via_ports(cuts: kdb.Region, scale: int) -> kdb.Region:
     return ports
 
 
-def _needs_tessellation(metal: kdb.Region, points: Sequence[kdb.Point]) -> bool:
-    # Square counting projects length and width onto the axes, halving
-    # the number of squares in a 45° strip (#889).
-    if not metal.is_box() and not metal.non_rectilinear().is_empty():
-        return True
-    if len(points) < 2:
+def _bent_wire(metal: kdb.Region, pins: List[kdb.Point]) -> bool:
+    """A right-angle bend has two straight, constant-width arms meeting at one corner."""
+    if len(pins) < 2 or metal.is_box():
         return False
-
-    # A rectangle is counted along its long axis. Distinct pins across
-    # its width can collapse onto one cross-section. A square has no
-    # preferred axis, so use the same model for either orientation.
-    pins = kdb.Shapes()
-    for point in points:
-        pins.insert(kdb.Box(point, point))
+    points = kdb.Shapes()
+    for pin in pins:
+        points.insert(kdb.Box(pin, pin))
     for sheet in metal.each_merged():
         if sheet.is_box():
-            box = sheet.bbox()
-            locations = [shape.box.p1 for shape in pins.each_touching(box)]
-            if box.width() >= box.height() and len({p.y for p in locations}) > 1:
-                return True
-            if box.height() >= box.width() and len({p.x for p in locations}) > 1:
+            continue
+        # The missing corner is one rectangle. This excludes branched
+        # conductors, coils and holes, even with pins on different arms.
+        bounds = sheet.bbox()
+        missing = kdb.Region(bounds) - kdb.Region(sheet.downcast())
+        if not missing.is_box():
+            continue
+        corner = missing.bbox()
+        if ((corner.left != bounds.left and corner.right != bounds.right)
+                or (corner.bottom != bounds.bottom and corner.top != bounds.top)):
+            continue
+        # A tap at the turn does not prove a path around it. Require a pin
+        # beyond the corner on each arm of this same conducting sheet.
+        horizontal = vertical = False
+        for shape in points.each_touching(bounds):
+            p = shape.box.p1
+            if not sheet.inside(p):
+                continue
+            horizontal |= p.x < corner.right if corner.left == bounds.left else p.x > corner.left
+            vertical |= p.y < corner.top if corner.bottom == bounds.bottom else p.y > corner.bottom
+            if horizontal and vertical:
                 return True
     return False
+
+
+@dataclass(frozen=True)
+class _TerminalNode:
+    node: klp.RNode
+    index: int
+    bounds: kdb.DBox
+
+    def type(self) -> klp.RNodeType:
+        return klp.RNodeType.PolygonPort
+
+    def object_id(self) -> int:
+        return self.node.object_id()
+
+    def layer(self) -> int:
+        return self.node.layer()
+
+    def port_index(self) -> int:
+        return self.index
+
+    def location(self) -> kdb.DBox:
+        return self.bounds
+
+
+@dataclass(frozen=True)
+class _TerminalElement:
+    element: klp.RElement
+    first: klp.RNode | _TerminalNode
+    second: klp.RNode | _TerminalNode
+
+    def a(self) -> klp.RNode | _TerminalNode:
+        return self.first
+
+    def b(self) -> klp.RNode | _TerminalNode:
+        return self.second
+
+    def resistance(self) -> float:
+        return self.element.resistance()
+
+
+class _TerminalNetwork:
+    """Restore polygon identities and physical bounds on immutable KLayout point nodes."""
+
+    def __init__(self, network: klp.RNetwork, terminals: Dict[Tuple[int, int], Tuple[int, kdb.DBox]]):
+        self.network = network
+        self.contacts: Dict[int, _TerminalNode] = {}
+        by_port: Dict[Tuple[int, int], _TerminalNode] = {}
+        missing = set(terminals)
+        for node in self.network.each_node():
+            key = node.layer(), node.port_index()
+            if node.type() == klp.RNodeType.VertexPort and key in terminals:
+                # The same polygon can join separate islands. Keep a single node for it.
+                index, bounds = terminals[key]
+                missing.discard(key)
+                self.contacts[node.object_id()] = by_port.setdefault(
+                    (node.layer(), index), _TerminalNode(node, index, bounds))
+        if missing:
+            layer, pin = min(missing)
+            index, _ = terminals[layer, pin]
+            raise RuntimeError(f"Missing contact for terminal {index} on layer {layer} after wire tessellation")
+
+    def each_node(self) -> Iterator[klp.RNode | _TerminalNode]:
+        for node in self.network.each_node():
+            contact = self.contacts.get(node.object_id(), node)
+            if contact.object_id() == node.object_id():
+                yield contact
+
+    def each_element(self) -> Iterator[_TerminalElement]:
+        for element in self.network.each_element():
+            a, b = element.a(), element.b()
+            first = self.contacts.get(a.object_id(), a)
+            second = self.contacts.get(b.object_id(), b)
+            if first.object_id() != second.object_id():
+                yield _TerminalElement(element, first, second)
+
+
+def _terminal_centers(port: kdb.Polygon, sheets: kdb.Shapes) -> Iterator[kdb.Point]:
+    def unambiguous(point: kdb.Point) -> bool:
+        # A point port at a corner shared by two islands would join them.
+        box = kdb.Box(point, point)
+        return sum(s.polygon.touches(box) for s in sheets.each_touching(box)) == 1
+
+    def in_overlap(point: kdb.Point, sheet: kdb.Polygon, contact: kdb.Polygon) -> bool:
+        # A rounded intersection on a sloping boundary can protrude past an input.
+        return all(p.inside(point) for p in (port, sheet, contact)) and unambiguous(point)
+
+    center = port.bbox().center()
+    terminal = kdb.Region(port)
+    for shape in sheets.each_touching(port.bbox()):
+        metal = kdb.Region(shape.polygon)
+        overlap = terminal & metal
+        for contact in overlap.each():
+            if in_overlap(center, shape.polygon, contact):
+                yield center
+                continue
+            # A concave terminal can have its box center outside the conductor.
+            # Retain a contact in the overlap, never in the neighboring metal.
+            parts = kdb.Region(contact).decompose_convex_to_region()
+            for piece in sorted(parts.each(), key=lambda p: -p.area2()):
+                point = piece.bbox().center()
+                if in_overlap(point, shape.polygon, contact):
+                    yield point
+                    break
+            else:
+                raise RuntimeError(f"No unambiguous contact on metal for terminal {port.bbox()}")
+        # A common edge also conducts. Keep every separate section, including
+        # on a sloping boundary where a rounded midpoint may miss the metal.
+        shared = (terminal.edges() & metal.edges()) - overlap.edges()
+        for edge in shared.each():
+            steps = gcd(edge.dx(), edge.dy())
+            if steps:
+                direction = kdb.Vector(edge.dx() // steps, edge.dy() // steps)
+                for step in (steps // 2, (steps + 1) // 2):
+                    point = edge.p1 + direction * step
+                    if unambiguous(point):
+                        yield point
+                        break
+                else:
+                    raise RuntimeError(f"No unambiguous contact for terminal {port.bbox()} on edge {edge}")
 
 
 def extract_resistor_network(tech: pb_RExtractorTech,
                              regions: Dict[int, kdb.Region],
                              vertex_ports: Dict[int, List[kdb.Point]],
                              polygon_ports: Dict[int, List[kdb.Polygon]],
-                             dbu: float) -> klp.RNetwork:
+                             dbu: float) -> klp.RNetwork | _TerminalNetwork:
     """Scale conductors, cuts and ports together while retaining physical units."""
     net_tech, net_regions = prepare_via_regions(tech, regions)
-    for conductor in net_tech.conductors:
-        if conductor.algorithm == pb_RExtractorTech.ALGORTTHM_UNSPECIFIED:
-            layer = conductor.layer.id
-            conductor.algorithm = pb_RExtractorTech.ALGORITHM_SQUARE_COUNTING
-            if (conductor.resistance > 0 and layer in net_regions
-                    and _needs_tessellation(net_regions[layer], vertex_ports.get(layer, ()))):
-                conductor.algorithm = pb_RExtractorTech.ALGORITHM_TESSELATION
     cut_layers = {via.layer.id for via in net_tech.vias}.intersection(net_regions)
     scales = {layer: via_grid_scale(net_regions[layer].each_merged()) for layer in cut_layers}
     scale = max(scales.values(), default=1)
@@ -202,5 +325,49 @@ def extract_resistor_network(tech: pb_RExtractorTech,
                     if via.layer.id == layer:
                         via.merge_distance = 0.0
         dbu /= scale
-    return klp.RNetExtractor(dbu).extract(klayout_r_extractor_tech(net_tech), net_regions,
-                                         vertex_ports, polygon_ports)
+    vertex_ports, polygon_ports = dict(vertex_ports), dict(polygon_ports)
+    terminals: Dict[Tuple[int, int], Tuple[int, kdb.DBox]] = {}
+
+    def tessellate(conductor: pb_RExtractorTech.Conductor):
+        layer = conductor.layer.id
+        metal = net_regions[layer]
+        conductor.algorithm = pb_RExtractorTech.ALGORITHM_TESSELATION
+        # A long strip's width approaches twice the area divided by the perimeter.
+        # Resolve bends on that scale, without forcing a fine mesh on large plates.
+        if not conductor.triangulation_max_area and any(not p.is_convex() for p in metal.each_merged()):
+            width = 2 * metal.area() / metal.perimeter()
+            conductor.triangulation_max_area = max(width ** 2 / 10, metal.area() / 4096) * dbu ** 2
+        if not polygon_ports.get(layer):
+            return
+        # Square counting uses the center of the terminal box. Passing
+        # the polygon to KLayout's tessellator would instead remove the
+        # entire area, and can fail where rounded terminal edges cross.
+        projected = list(vertex_ports.get(layer, []))
+        sheets = kdb.Shapes()
+        for sheet in metal.each_merged():
+            sheets.insert(sheet)
+        for index, port in enumerate(polygon_ports.pop(layer)):
+            contacts = dict.fromkeys(_terminal_centers(port, sheets))
+            if not contacts:
+                raise RuntimeError(f"No metal contact for terminal {index} on layer {layer} at {port.bbox()}")
+            for position in contacts:
+                terminals[layer, len(projected)] = index, port.bbox().to_dtype(dbu)
+                projected.append(position)
+        vertex_ports[layer] = projected
+
+    for conductor in net_tech.conductors:
+        if conductor.algorithm != pb_RExtractorTech.ALGORTTHM_UNSPECIFIED:
+            continue
+        conductor.algorithm = pb_RExtractorTech.ALGORITHM_SQUARE_COUNTING
+        layer = conductor.layer.id
+        metal = net_regions.get(layer)
+        if metal is None or conductor.resistance == 0:
+            continue
+        # Axial square counting halves the number of squares in a 45° strip.
+        # It also cannot follow current around a bend between point pins.
+        if not metal.non_rectilinear().is_empty() or _bent_wire(metal, vertex_ports.get(layer, [])):
+            tessellate(conductor)
+
+    network = klp.RNetExtractor(dbu).extract(klayout_r_extractor_tech(net_tech), net_regions,
+                                             vertex_ports, polygon_ports)
+    return _TerminalNetwork(network, terminals) if terminals else network
