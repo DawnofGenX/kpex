@@ -39,7 +39,7 @@ from kpex.tech_info import TechInfo
 from kpex.rcx25.c.device_capacitor_plates import DeviceCapacitorPlates
 from kpex.rcx25.c.device_capacitance_checks import CHECK_DEVICE_PROPERTY
 from kpex.rcx25.c.capacitance_integrals import (
-    EdgeCapacitanceProfile, fringe_alpha, fringe_capacitance, fringe_normalization,
+    EdgeCapacitanceProfile, _unshielded_fringe_intervals, fringe_alpha, fringe_capacitance, fringe_normalization,
     sidewall_capacitance, sidewall_separation
 )
 from kpex.rcx25.c.geometry_restorer import GeometryRestorer
@@ -47,7 +47,6 @@ from kpex.rcx25.extraction_results import *
 from kpex.rcx25.extraction_reporter import ExtractionReporter
 from kpex.rcx25.c.polygon_utils import Trapezoid, find_polygon_with_nearest_edge, nearest_edge, vertical_trapezoids
 from kpex.rcx25.types import EdgeInterval, EdgeNeighborhood
-from kpex_protobuf.kpex.tech.process_parasitics_pb2 import CapacitanceInfo
 
 
 class SidewallAndFringeExtractor:
@@ -394,45 +393,6 @@ class SidewallAndFringeExtractor:
                 outside_edge=geometry_restorer.restore_edge(outside_edge)
             )
 
-        def fringe_cap(self,
-                       edge_interval_length: float,
-                       distance_near: float,
-                       distance_far: float,
-                       overlap_cap_spec: CapacitanceInfo.OverlapCapacitance,
-                       sideoverlap_cap_spec: CapacitanceInfo.SideOverlapCapacitance) -> float:
-            distance_near_um = distance_near * self.dbu
-            distance_far_um = distance_far * self.dbu
-            edge_interval_length_um = edge_interval_length * self.dbu
-
-            alpha_c = fringe_alpha(overlap_cap_spec.capacitance)
-            if alpha_c == 0.0:
-                # NOTE: without an overlap capacitance, none of the fringe is within any distance
-                #       (cnear and cfar are 0, like in MAGIC for an overlap multiplier of 0),
-                #       so there is none to scale to the halo either
-                return 0.0
-
-            # see Magic ExtCouple.c L1164
-            cnear = (2.0 / math.pi) * math.atan(alpha_c * distance_near_um)
-            cfar = (2.0 / math.pi) * math.atan(alpha_c * distance_far_um)
-
-            if self.scale_ratio_to_fit_halo:
-                full_halo_ratio = fringe_normalization(alpha_c, self.side_halo, True)
-                # NOTE: for a large enough halo, full_halo would be 1,
-                #       but it is smaller, so we compensate
-                if full_halo_ratio < 1.0:
-                    cnear /= full_halo_ratio
-                    cfar /= full_halo_ratio
-
-            # "cfrac" is the fractional portion of the fringe cap seen
-            # by tile tp along its length.  This is independent of the
-            # portion of the boundary length that tile tp occupies.
-            cfrac = cfar - cnear
-
-            cap_femto = (cfrac * edge_interval_length_um *
-                         sideoverlap_cap_spec.capacitance / 1000.0)
-
-            return cap_femto
-
         def is_gate_edge(self, edge: kdb.Edge) -> bool:
             """
             Whether the edge runs along the channel of a transistor (its middle is on the channel's boundary)
@@ -491,8 +451,7 @@ class SidewallAndFringeExtractor:
             if not overlap_cap_spec:
                 overlap_cap_spec = self.tech_info.overlap_cap_by_layer_names[outside_layer_name][inside_layer_name]
 
-            sideoverlap_cap_spec = self.tech_info.side_overlap_cap_by_layer_names[inside_layer_name][
-                outside_layer_name]
+            coefficient = self.tech_info.side_overlap_cap_by_layer_names[inside_layer_name][outside_layer_name].capacitance
 
             polygons_by_net: Dict[NetName, List[kdb.PolygonWithProperties]] = defaultdict(list)
             shield_is_empty = shield.is_empty()
@@ -504,21 +463,19 @@ class SidewallAndFringeExtractor:
                 else:
                     box = p.bbox() if shield_intervals is not None and p.is_box() else None
                     if box is not None and edge_interval[0] <= box.left and box.right <= edge_interval[1]:
-                        unshielded_polygons = self._unshielded_boxes(box, shield_intervals)
+                        intervals = _unshielded_fringe_intervals(box.bottom, box.top, shield_intervals)
+                        unshielded_polygons = (kdb.Box(box.left, near, box.right, far) for near, far in intervals)
                     else:
                         unshielded_region = kdb.Region(p)
                         unshielded_region.enable_properties()
                         unshielded_region -= shield
                         unshielded_polygons = unshielded_region.each()
 
-                    for up in unshielded_polygons:
+                    for part in unshielded_polygons:
                         properties = {'net': outside_net}
                         if checks is not None and p.property(CHECK_DEVICE_PROPERTY) is not None:
                             properties[CHECK_DEVICE_PROPERTY] = p.property(CHECK_DEVICE_PROPERTY)
-                        up = kdb.PolygonWithProperties(up, properties)
-                        polygons_by_net[outside_net].append(up)
-                        # if p != up:
-                        #    print(f"Unshieleded polygon {up}, differs from original polygon {p}")
+                        polygons_by_net[outside_net].append(kdb.PolygonWithProperties(part, properties))
 
             alpha = fringe_alpha(overlap_cap_spec.capacitance)
             normalization = fringe_normalization(alpha, self.side_halo, self.scale_ratio_to_fit_halo)
@@ -531,7 +488,9 @@ class SidewallAndFringeExtractor:
                         near, far = max(0, bbox.bottom), min(halo_dbu, bbox.top)
                         if near >= far:
                             continue
-                        cap_femto = self.fringe_cap(bbox.width(), near, far, overlap_cap_spec, sideoverlap_cap_spec)
+                        near_um, far_um = near * self.dbu, far * self.dbu
+                        cap_femto = fringe_capacitance(bbox.width() * self.dbu, near_um, near_um, far_um, far_um,
+                                                       alpha, coefficient, normalization)
                         if cap_femto > 0.0001:
                             if bbox.top > far:
                                 bbox.top = round(far)
@@ -551,7 +510,7 @@ class SidewallAndFringeExtractor:
                                            (trapezoid.right - trapezoid.left) * self.dbu,
                                            trapezoid.near_left * self.dbu, trapezoid.near_right * self.dbu,
                                            trapezoid.far_left * self.dbu, trapezoid.far_right * self.dbu,
-                                           alpha, sideoverlap_cap_spec.capacitance, normalization)
+                                           alpha, coefficient, normalization)
                         parts.append((trapezoid, integral, integral(0.0, 1.0)))
                     if math.fsum(cap for _, _, cap in parts) <= 0.0001:
                         continue
@@ -603,22 +562,6 @@ class SidewallAndFringeExtractor:
                     return None
                 intervals.append((box.bottom, box.top))
             return sorted(intervals)
-
-        @staticmethod
-        def _unshielded_boxes(box: kdb.Box, shield_intervals: List[Tuple[int, int]]) -> Iterator[kdb.Box]:
-            near = box.bottom
-            for bottom, top in shield_intervals:
-                if top <= near:
-                    continue
-                if bottom >= box.top:
-                    break
-                if bottom > near:
-                    yield kdb.Box(box.left, near, box.right, bottom)
-                near = max(near, top)
-                if near >= box.top:
-                    return
-            if near < box.top:
-                yield kdb.Box(box.left, near, box.right, box.top)
 
         def _record_fringe(self, key: SideOverlapKey, edge: kdb.EdgeWithProperties,
                            cap_femto: float, polygon: kdb.PolygonWithProperties,

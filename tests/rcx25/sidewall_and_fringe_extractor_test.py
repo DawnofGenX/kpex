@@ -44,7 +44,6 @@ from kpex.rcx25.extraction_results import CellExtractionResults
 from kpex.rcx25.types import EdgeNeighborhood
 from kpex.tech_info import TechInfo
 from kpex.pdk_config import PDK
-from kpex_protobuf.kpex.tech.process_parasitics_pb2 import CapacitanceInfo
 import kpex_protobuf.kpex.tech.tech_pb2 as tech_pb2
 
 DBU = 0.001  # µm
@@ -100,20 +99,20 @@ def fringe_visitor(overlap_capacitance: float,
         report=ExtractionReporter(cell_name='TOP', dbu=dbu, report_caps=False))
 
 
-def fringe_cap(overlap_capacitance: float,
-               scale_ratio_to_fit_halo: bool,
-               distance_near_um: float = 0.0,
-               distance_far_um: float = SIDE_HALO) -> float:
-    """
-    The fringe (in fF) of a 1 µm edge to the part of a layer from distance_near_um to distance_far_um beside it
-    """
-    visitor = fringe_visitor(overlap_capacitance, scale_ratio_to_fit_halo)
-    return visitor.fringe_cap(edge_interval_length=round(1.0 / DBU),
-                              distance_near=round(distance_near_um / DBU),
-                              distance_far=round(distance_far_um / DBU),
-                              overlap_cap_spec=CapacitanceInfo.OverlapCapacitance(capacitance=overlap_capacitance),
-                              sideoverlap_cap_spec=CapacitanceInfo.SideOverlapCapacitance(
-                                  capacitance=SIDE_OVERLAP_CAPACITANCE))
+def rectangular_reference(length_dbu: float, near_dbu: float, far_dbu: float,
+                          overlap: float = 30.0, scale: bool = True) -> float:
+    """Original rectangular model in fF, independent of the production integral."""
+    if overlap == 0.0:
+        return 0.0
+    alpha = 0.02 * overlap
+
+    def fraction(distance_um: float) -> float:
+        return (2.0 / math.pi) * math.atan(alpha * distance_um)
+
+    normalization = fraction(SIDE_HALO) if scale else 1.0
+    near = fraction(near_dbu * DBU) / normalization
+    far = fraction(far_dbu * DBU) / normalization
+    return (far - near) * (length_dbu * DBU) * SIDE_OVERLAP_CAPACITANCE / 1000.0
 
 
 def integrate_strips(function: Callable[[float], float], start: float, stop: float) -> float:
@@ -247,9 +246,7 @@ class FringeCapTest(unittest.TestCase):
                     visitor = fringe_visitor(30.0, scale)
                     visitor.results.keep_capacitance_geometry = True
                     polygon = kdb.Polygon([kdb.Point(x, y) for x, y in points])
-                    contribution = lambda x: visitor.fringe_cap(
-                        1, near(x), far(x), CapacitanceInfo.OverlapCapacitance(capacitance=30.0),
-                        CapacitanceInfo.SideOverlapCapacitance(capacitance=40.0))
+                    contribution = lambda x: rectangular_reference(1, near(x), far(x), scale=scale)
                     expected = integrate_strips(contribution, 0, 4000)
                     with self.assertNoLogs('__kpex__', level='WARNING'):
                         actual = emitted_fringe(visitor, polygon)
@@ -323,9 +320,7 @@ class FringeCapTest(unittest.TestCase):
         visitor = fringe_visitor(30.0, True)
         shield = kdb.Region(kdb.Polygon([kdb.Point(0, 0), kdb.Point(0, 6000),
                                        kdb.Point(4000, 6000), kdb.Point(4000, 4000)]))
-        contribution = lambda x: visitor.fringe_cap(
-            1, 1000, min(x, 3000), CapacitanceInfo.OverlapCapacitance(capacitance=30.0),
-            CapacitanceInfo.SideOverlapCapacitance(capacitance=40.0))
+        contribution = lambda x: rectangular_reference(1, 1000, min(x, 3000))
         expected = integrate_strips(contribution, 1000, 3000) + integrate_strips(contribution, 3000, 4000)
         actual = emitted_fringe(visitor, kdb.Polygon(kdb.Box(0, 1000, 4000, 3000)), shield)
         self.assertAlmostEqual(actual, expected, delta=expected * 1e-11)
@@ -334,10 +329,8 @@ class FringeCapTest(unittest.TestCase):
         visitor = fringe_visitor(30.0, True)
         shield = kdb.Region(kdb.Polygon([kdb.Point(1000, 1500), kdb.Point(3000, 3500),
                                        kdb.Point(3000, 1500)]))
-        overlap = CapacitanceInfo.OverlapCapacitance(capacitance=30.0)
-        fringe = CapacitanceInfo.SideOverlapCapacitance(capacitance=40.0)
-        outer = visitor.fringe_cap(4000, 500, 6500, overlap, fringe)
-        hole = integrate_strips(lambda x: visitor.fringe_cap(1, 1500, 500 + x, overlap, fringe), 1000, 3000)
+        outer = rectangular_reference(4000, 500, 6500)
+        hole = integrate_strips(lambda x: rectangular_reference(1, 1500, 500 + x), 1000, 3000)
         actual = emitted_fringe(visitor, kdb.Polygon(kdb.Box(0, 500, 4000, 6500)), shield)
         self.assertAlmostEqual(actual, outer - hole, delta=outer * 1e-11)
 
@@ -349,11 +342,7 @@ class FringeCapTest(unittest.TestCase):
             for scale in (False, True):
                 with self.subTest(coefficient=coefficient, scale=scale):
                     visitor = fringe_visitor(coefficient, scale)
-                    expected = integrate_strips(
-                        lambda x: visitor.fringe_cap(1, 0, x,
-                                                     CapacitanceInfo.OverlapCapacitance(capacitance=coefficient),
-                                                     CapacitanceInfo.SideOverlapCapacitance(capacitance=40.0)),
-                        0, 4000)
+                    expected = integrate_strips(lambda x: rectangular_reference(1, 0, x, coefficient, scale), 0, 4000)
                     actual = emitted_fringe(visitor, triangle)
                     # The emitted network retains the existing per-polygon cutoff.
                     expected = expected if expected > 0.0001 else 0.0
@@ -414,6 +403,35 @@ class FringeCapTest(unittest.TestCase):
                             ('A', '(0,2000;2000,4000)'),
                             ('B', '(0,100;2000,500)'), ('B', '(0,1000;2000,2000)')]
 
+    def test_same_net_shield_preserves_rotated_fringe_placement(self):
+        # A shield on the source net still hides the receiver. Its two visible
+        # strips keep the source direction and their own midlines for RC placement.
+        layout = kdb.Layout()
+        cell = layout.create_cell('TOP')
+        for angle, dx, dy, source, receiver in ((0, 0, 0, 'A', 'B'), (1, 500, -250, 'X', 'Y')):
+            with self.subTest(angle=angle, source=source, receiver=receiver):
+                visitor = fringe_visitor(30.0, True)
+                visitor.all_layer_names = ['inside', 'shield', 'outside']
+                visitor.results.keep_capacitance_geometry = True
+                visitor.report = mock.Mock(spec=ExtractionReporter)
+                transform = kdb.Trans(angle, False, dx, dy)
+                edge = kdb.Edge(0, 0, 4000, 0).transformed(transform)
+                neighborhood = [((0, 4000), {
+                    1: [kdb.PolygonWithProperties(kdb.Box(0, 1000, 4000, 3000), {'net': source})],
+                    2: [kdb.PolygonWithProperties(kdb.Box(0, 0, 4000, 8001), {'net': receiver})],
+                })]
+                visitor.on_edge(layout, cell, kdb.EdgeWithProperties(edge, {'net': source}), neighborhood)
+                (key, caps), = visitor.results.sideoverlap_table.items()
+                self.assertEqual((key.net_inside, key.net_outside), (source, receiver))
+                self.assertEqual(len(caps), 2)
+                for cap, (near, far) in zip(caps, [(0, 1000), (3000, 8000)]):
+                    fraction = (math.atan(0.6 * far * DBU) - math.atan(0.6 * near * DBU)) / math.atan(4.8)
+                    expected = 4 * SIDE_OVERLAP_CAPACITANCE / 1000 * fraction
+                    self.assertAlmostEqual(cap.cap_value, expected, delta=expected * 1e-14)
+                    middle = (near + far) // 2
+                    self.assertEqual(cap.inside_edge, edge)
+                    self.assertEqual(cap.outside_edge, kdb.Edge(0, middle, 4000, middle).transformed(transform))
+
     def test_rectangular_shields_preserve_exact_subtraction_and_cutoffs(self):
         # A one-grid-step sliver must survive at both ends. Overlapping, nested,
         # touching and repeated shields must act as their union, in either order.
@@ -431,12 +449,10 @@ class FringeCapTest(unittest.TestCase):
                     reference = kdb.Region(target) - shield
                     visitor = fringe_visitor(30.0, True)
                     visitor.report = mock.Mock(spec=ExtractionReporter)
-                    overlap = visitor.tech_info.overlap_cap_by_layer_names['inside']['outside']
-                    side = visitor.tech_info.side_overlap_cap_by_layer_names['inside']['outside']
                     expected = []
                     for polygon in reference.each():
                         box = polygon.bbox()
-                        value = visitor.fringe_cap(box.width(), box.bottom, box.top, overlap, side)
+                        value = rectangular_reference(box.width(), box.bottom, box.top)
                         if value > 0.0001:
                             expected.append((str(box), value))
                     # A full-width rectangular shield only cuts the vertical
@@ -556,18 +572,27 @@ class FringeCapTest(unittest.TestCase):
         self.assertIs(region, SidewallAndFringeExtractor.bounded_neighbors(region))
 
     def test_scaled_fringe_over_the_halo_is_the_side_overlap_capacitance(self):
-        self.assertAlmostEqual(fringe_cap(overlap_capacitance=30.0, scale_ratio_to_fit_halo=True),
-                               SIDE_OVERLAP_CAPACITANCE / 1000.0)
+        receiver = kdb.Polygon(kdb.Box(0, 0, 1000, 8000))
+        actual = emitted_fringe(fringe_visitor(30.0, True), receiver)
+        self.assertAlmostEqual(actual, SIDE_OVERLAP_CAPACITANCE / 1000.0)
+
+    def test_normalized_fringe_must_exceed_the_cutoff(self):
+        # At 0.5 nm per DBU and 40 aF/µm, five DBU across the full halo
+        # contribute exactly 0.0001 fF. Only the longer edge is retained.
+        for width, expected in ((4, 0.0), (5, 0.0), (6, 0.00012)):
+            with self.subTest(width=width):
+                receiver = kdb.Polygon(kdb.Box(0, 0, width, 16000))
+                actual = emitted_fringe(fringe_visitor(30.0, True, dbu=0.0005), receiver)
+                self.assertAlmostEqual(actual, expected, delta=expected * 1e-14)
 
     def test_no_fringe_without_an_overlap_capacitance(self):
         # The overlap capacitance sets how fast the fringe reaches the layer (MAGIC's overlap multiplier):
         # without one, none of it is within any distance, so there is nothing to scale to the halo either
         for scale_ratio_to_fit_halo in (True, False):
             with self.subTest(scale_ratio_to_fit_halo=scale_ratio_to_fit_halo):
-                assert fringe_cap(overlap_capacitance=0.0,
-                                  scale_ratio_to_fit_halo=scale_ratio_to_fit_halo,
-                                  distance_near_um=1.0,
-                                  distance_far_um=2.0) == 0.0
+                visitor = fringe_visitor(0.0, scale_ratio_to_fit_halo)
+                self.assertEqual(emitted_fringe(visitor, kdb.Polygon(kdb.Box(0, 1000, 1000, 2000))), 0.0)
+                visitor.report.output_sideoverlap.assert_not_called()
 
 
 @allure.parent_suite("Unit Tests")

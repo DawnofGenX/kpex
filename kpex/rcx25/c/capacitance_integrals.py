@@ -24,7 +24,7 @@
 
 from dataclasses import dataclass
 import math
-from typing import Callable
+from typing import Callable, Iterator, Sequence, Tuple
 
 
 @dataclass(frozen=True)
@@ -95,6 +95,28 @@ def sidewall_capacitance(length_um: float, first_um: float, last_um: float,
     return length * coefficient * (integral / (high - low)) / 2.0 / 1000.0
 
 
+def _unshielded_fringe_intervals(near_dbu: int, far_dbu: int,
+                                 shields: Sequence[Tuple[int, int]]) -> Iterator[Tuple[int, int]]:
+    """Yield visible portions of one rectangle, nearest to farthest from the source edge.
+
+    All shields span the entire edge interval. The caller sorts their perpendicular
+    bounds once per interval and receiving layer and reuses them across receivers. Overlapping and
+    touching shields act as their union. Keep integer DBU until clipping to the halo.
+    """
+    for bottom, top in shields:
+        if top <= near_dbu:
+            continue
+        if bottom >= far_dbu:
+            break
+        if bottom > near_dbu:
+            yield near_dbu, bottom
+        near_dbu = top
+        if near_dbu >= far_dbu:
+            return
+    if near_dbu < far_dbu:
+        yield near_dbu, far_dbu
+
+
 def fringe_alpha(overlap_coefficient: float) -> float:
     # The overlap scaling is 1/50, as in MAGIC's overlap multiplier.
     return overlap_coefficient * (0.02 * 0.01 * 0.5 * 200.0)
@@ -125,6 +147,9 @@ def _mean_atan(first: float, last: float) -> float:
 
 
 def _mean_fringe_fraction(first_um: float, last_um: float, alpha: float) -> float:
+    # Rectangles have constant near and far distances along the edge (MAGIC ExtCouple.c, L1164).
+    if first_um == last_um:
+        return (2.0 / math.pi) * math.atan(alpha * first_um) if first_um > 0.0 else 0.0
     low, high = sorted((first_um, last_um))
     if high <= 0.0:
         return 0.0
@@ -138,6 +163,7 @@ def fringe_capacitance(length_um: float, near_first_um: float, near_last_um: flo
                        start: float = 0.0, stop: float = 1.0) -> float:
     """Integrate the existing fringe model over a trapezoid or part of it, in fF."""
     if alpha == 0.0:
+        # With zero overlap coefficient no fringe reaches the receiver, even when normalized.
         return 0.0
     near = _mean_fringe_fraction(near_first_um + (near_last_um - near_first_um) * start,
                                 near_first_um + (near_last_um - near_first_um) * stop, alpha)
