@@ -264,6 +264,24 @@ def test_saving_input_and_continuing_cannot_clobber_another_input(
     assert run.code != 0 and not fresh.exists() and not run.written(), run.output
 
 
+@pytest.mark.parametrize('name', ['l2n_extracted.oas', 'l2n_internal.oas', 'k25d_pex_netlist.spice'])
+def test_saving_input_preserves_targets_of_symbolic_links(tmp_path: Path, name: str):
+    previous = tmp_path / 'previous.pb'
+    first = extract(tmp_path / 'first', NFET, '--prepare-only', '--out-pex-input', str(previous))
+    assert first.code == 0, first.output
+    original = previous.read_bytes()
+    # Hard links survive replacement, but KLayout can follow a symbolic link before replacing the file.
+    output = tmp_path / 'nfet_li1__nfet_li1' / f'nfet_li1_{name}'
+    output.parent.mkdir()
+    output.symlink_to(previous)
+    fresh = tmp_path / 'fresh.pb'
+    run = extract(tmp_path, NFET, '--out-pex-input', str(fresh))
+    assert previous.read_bytes() == original
+    assert run.code == 0, run.output
+    assert output.is_file() and not output.is_symlink()
+    assert read_pex_input(previous).connectivity == read_pex_input(fresh).connectivity
+
+
 def test_prepare_only_rechecks_source_before_publication(tmp_path: Path):
     from kpex.common.pex_input import prepare_pex_input
 
