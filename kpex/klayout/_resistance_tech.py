@@ -26,6 +26,7 @@
 
 from dataclasses import dataclass
 import sys
+from typing import Optional
 
 from kpex.rcx25.r._materials import RExtractionTechError
 from kpex.util.number_range import DELAUNAY_B, NON_NEGATIVE_MICROMETERS, NON_NEGATIVE_SQUARE_MICROMETERS
@@ -36,7 +37,7 @@ from kpex_protobuf.kpex.request.pex_request_pb2 import RExtractionLayers
 @dataclass(frozen=True)
 class KLayoutResistanceOptions:
     substrate_algorithm: RExtractorTech.Algorithm
-    wire_algorithm: RExtractorTech.Algorithm
+    wire_algorithm: Optional[RExtractorTech.Algorithm]
     delaunay_b: float
     delaunay_amax: float  # µm²
     via_merge_distance: float  # µm
@@ -46,6 +47,8 @@ class KLayoutResistanceOptions:
         # Unknown enum numbers would silently select the native default algorithm.
         algorithms = (RExtractorTech.ALGORITHM_SQUARE_COUNTING, RExtractorTech.ALGORITHM_TESSELATION)
         for name, value in (('substrate_algorithm', self.substrate_algorithm), ('wire_algorithm', self.wire_algorithm)):
+            if name == 'wire_algorithm' and value is None:
+                continue
             if type(value) is not int or value not in algorithms:
                 choices = ', '.join(RExtractorTech.Algorithm.Name(option) for option in algorithms)
                 raise RExtractionTechError(f"{name} must be one of {choices}")
@@ -73,7 +76,9 @@ class KLayoutResistanceOptions:
             entry = tech.conductors.add()
             entry.layer.CopyFrom(conductor.layer)
             entry.resistance = conductor.sheet_resistance_ohm_per_square
-            entry.algorithm = algorithm
+            # The default wire algorithm depends on each net's geometry.
+            if algorithm is not None:
+                entry.algorithm = algorithm
             entry.triangulation_min_b = self.delaunay_b
             entry.triangulation_max_area = self.delaunay_amax
         for via in layers.vias:
