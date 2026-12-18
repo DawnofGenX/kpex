@@ -981,10 +981,10 @@ class FasterCapModelGenerator:
         return errors
 
     def _check_dbu(self) -> float:
-        # The double-precision mesh bisects constrained segments. Preserve
-        # those fractional coordinates when matching T-junctions on the rim.
-        # With 32-bit input, 16 fractional bits leave five guard
-        # bits for the floating-point coordinate conversion.
+        # The wall and horizontal meshes subdivide the same rim at
+        # arbitrary fractions. Preserve those coordinates when matching
+        # T-junctions. With 32-bit input, 16 fractional bits leave five
+        # guard bits for the floating-point coordinate conversion.
         return self.dbu / (1 << 16) if self._wall_vertices else self.dbu
 
     def _normed_edges(self, triangles: List[Triangle]) -> List[Edge]:

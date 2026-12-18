@@ -381,7 +381,9 @@ def test_exported_oblique_prism_preserves_its_outline_and_volume(
 
 
 @pytest.mark.parametrize('dielectric', [False, True])
-def test_check_oblique_rim_with_independent_subdivisions(tmp_path: Path, dielectric: bool):
+@pytest.mark.parametrize('shift', [2, 65536, None], ids=['two-check-steps', 'one-dbu', 'rounded-to-dbu'])
+def test_check_oblique_rim_with_independent_subdivisions(
+        tmp_path: Path, dielectric: bool, shift: Optional[int]):
     # The wall divides the longest edge in quarters. The horizontal mesh
     # also inserts non-dyadic points, off the integer line after rounding.
     shape = kdb.Polygon([kdb.Point(7685, 5538), kdb.Point(6426, 8316),
@@ -395,11 +397,15 @@ def test_check_oblique_rim_with_independent_subdivisions(tmp_path: Path, dielect
     assert_closed_panels(generator)
     assert prism_deck(generator, tmp_path) == text
 
-    # Move only the interior subdivisions of the bottom rim by one DBU.
-    # Shared edges within that face still match, but the wall must no longer fit.
+    # Only move interior subdivisions of the bottom rim. Two fine-grid
+    # steps exceed the rounding bound on this slope. Snapping to whole
+    # DBUs reproduces the gap from integer triangulation before #855.
     def displace(p: Point) -> Point:
         if 3.866 < p.x < 17.108 and abs((p.x - 3.866) * 4.919 + (p.y - 10.631) * 13.242) < 1e-10:
-            return Point(p.x, p.y + builder.dbu, p.z)
+            if shift is None:
+                return Point(round(p.x / builder.dbu) * builder.dbu,
+                             round(p.y / builder.dbu) * builder.dbu, p.z)
+            return Point(p.x, p.y + shift * builder.dbu / 65536, p.z)
         return p
 
     panels = generator.diel_data if dielectric else generator.cond_data
