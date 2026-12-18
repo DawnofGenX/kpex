@@ -56,6 +56,13 @@ releases still require `klayout-pex` and belong in a separate environment.
 
 After that, you should be able to run `kpex --help`.
 
+## Layout input
+
+`kpex extract` and `kpex pex25d` read the layout of `--layout PATH`, a file that KLayout reads: GDS2, OASIS,
+CIF, DXF and LStream, LEF/DEF and MAG by suffix. KLayout tells its format by its content, not by its suffix.
+
+`--gds` and `-g` are deprecated names of `--layout`.
+
 ## Capacitance calibration
 
 Start with the [calibration studies](calibration/README.md) and the
@@ -76,7 +83,7 @@ Otherwise, it retains ports from labels in child cells. `--port-labels top` alwa
 Both preserve existing ports named by top-level text labels without pin shapes, and the substrate port.
 Labels in child cells still name internal nets and ports of excluded device models.
 
-The default is `auto`. Supply `--gds` alongside `--lvsdb` to identify top-level labels: the LVS database has
+The default is `auto`. Supply `--layout` alongside `--lvsdb` to identify top-level labels: the LVS database has
 flattened them. With `--lvsdb` alone, `auto` retains hierarchical labels, and `top` reports an error.
 
 ## Devices without simulation mappings
@@ -85,7 +92,7 @@ Netlist export stops by default when a retained LVS device has no model mapping 
 data. To extract parasitics while keeping these devices for later model integration, opt in explicitly:
 
 ```sh
-kpex extract --pdk sky130A --gds design.gds --2.5D --mode CC --unmapped-devices keep
+kpex extract --pdk sky130A --layout design.gds --2.5D --mode CC --unmapped-devices keep
 ```
 
 `keep` uses KLayout's native LVS representation, including the class name as the model name,
@@ -414,7 +421,7 @@ extraction settings in one `PEXInput` file. For example, either prepare a layout
 save the input while extracting from an existing LVS database.
 
 ```bash
-kpex extract --pdk sky130A --2.5D --mode CC --gds inv.gds --prepare-only --out-pex-input inv.pb
+kpex extract --pdk sky130A --2.5D --mode CC --layout inv.gds --prepare-only --out-pex-input inv.pb
 kpex extract --pdk sky130A --2.5D --mode C --lvsdb inv.lvsdb.gz --out-pex-input inv_c.pb
 ```
 
@@ -455,11 +462,11 @@ For a result extracted from a layout or LVS database, give the original inputs a
 For example, to write the netlists again in a different format, run
 
 ```bash
-kpex extract --pdk sky130A --2.5D --mode RC --gds inv.gds --schematic inv.spice \
+kpex extract --pdk sky130A --2.5D --mode RC --layout inv.gds --schematic inv.spice \
     --from-result output/inv__inv/inv_k25d_pex_result.pb --netlist-format dspf
 ```
 
-- Give the inputs, technology and extraction options of the extraction: `--gds`, `--lvsdb`, `--schematic`,
+- Give the inputs, technology and extraction options of the extraction: `--layout`, `--lvsdb`, `--schematic`,
   `--corner`, `--tech-catalog`, `--mode`, `--blackbox`, `--halo`, `--scale`, `--port-labels`, `--diel`
   and the exclusion options. A difference is an error that lists each saved and given value,
   before the layout is read

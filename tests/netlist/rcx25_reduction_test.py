@@ -242,7 +242,7 @@ def test_kpex_reduce_option_errors(mode: PEXMode, reduce_args: List[str], messag
 def test_kpex_reduce_needs_the_2_5d_engine():
     pdk = extraction.pdk
     with mock.patch('kpex.kpex_cli.error') as error_mock, pytest.raises(SystemExit):
-        KpexCLI().main(['main', 'extract', '--pdk', pdk.name, '--gds', pdk.gds_path('test_patterns', 'nfet_li1.gds.gz'),
+        KpexCLI().main(['main', 'extract', '--pdk', pdk.name, '--layout', pdk.gds_path('test_patterns', 'nfet_li1.gds.gz'),
                         '--out-dir', pdk.output_dir, '--reduce', 'floating'])
     assert "--reduce floating reduces the netlist of the 2.5D engine, it needs --2.5D" in \
            [c.args[0] for c in error_mock.call_args_list]
@@ -317,7 +317,7 @@ def test_requested_reduction_check_detects_a_bad_reducer_even_with_check_disable
 def test_invalid_extraction_check_options_fail_before_loading_technology(check_args: List[str], tmp_path: Path):
     with mock.patch('kpex.kpex_cli.TechInfo.from_json') as load_technology:
         code, output = run_cli(KpexCLI().main, ['main', 'extract', '--pdk', extraction.pdk.name,
-                                               '--gds', str(tmp_path / 'missing.gds'), '--2.5D',
+                                               '--layout', str(tmp_path / 'missing.gds'), '--2.5D',
                                                '--mode', 'RC', '--reduce', 'ticer', *check_args])
     assert code == ExitCode.USAGE, output
     assert '--check-' in output

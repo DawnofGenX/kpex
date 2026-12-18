@@ -390,7 +390,7 @@ def test_grounded_input_cannot_request_coupled_output(tmp_path: Path, prepared_i
 
 
 @pytest.mark.parametrize('arguments', [
-    ('--mode', 'RC'), ('--lvsdb', 'other'), ('--gds', 'other'), ('--tech-catalog', 'other'),
+    ('--mode', 'RC'), ('--lvsdb', 'other'), ('--layout', 'other'), ('--tech-catalog', 'other'),
     ('--schematic', 'other'), ('--magic',), ('--fastercap',), ('--check-device-caps',),
     ('--prepare-only',), ('--out-pex-input', 'other.pb'), ('--reduce', 'floating'), ('--cut', 'CELL'),
 ])
@@ -613,7 +613,7 @@ def test_relocated_layout_input_needs_no_source_or_catalog(tmp_path: Path):
     shutil.copyfile(PLATE.gds_path, layout)
     shutil.copyfile(PLATE.lvsdb_path, database)
     saved = tmp_path / 'input.pb'
-    live = extract(work / 'out', PLATE, '--gds', str(layout), '--port-labels', 'top', '--mode', 'CC',
+    live = extract(work / 'out', PLATE, '--layout', str(layout), '--port-labels', 'top', '--mode', 'CC',
                    '--prepare-only', '--out-pex-input', str(saved), lvsdb_path=str(database))
     assert live.code == 0, live.output
     message = read_pex_input(saved)

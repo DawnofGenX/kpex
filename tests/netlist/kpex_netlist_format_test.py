@@ -42,12 +42,12 @@ def run_kpex(*arguments: str) -> Tuple[int, str]:
 @allure.tag("Netlist", "VACASK", "CLI")
 class KpexNetlistFormatTest(unittest.TestCase):
     def test_netlist_format_defaults_to_spice(self):
-        args = KpexCLI.parse_args(['extract', '--pdk', 'ihp-sg13g2', '--gds', 'x.gds', '--2.5D'],
+        args = KpexCLI.parse_args(['extract', '--pdk', 'ihp-sg13g2', '--layout', 'x.gds', '--2.5D'],
                                   env=Env.from_os_environ())
         self.assertEqual(NetlistFormat.SPICE, args.netlist_format)
 
     def test_netlist_format_is_validated(self):
-        code, output = run_kpex('extract', '--pdk', 'ihp-sg13g2', '--gds', 'x.gds', '--2.5D',
+        code, output = run_kpex('extract', '--pdk', 'ihp-sg13g2', '--layout', 'x.gds', '--2.5D',
                                 '--netlist-format', 'spectre')
         self.assertEqual(2, code)
         self.assertIn("invalid choice: 'spectre'", output)
@@ -56,7 +56,7 @@ class KpexNetlistFormatTest(unittest.TestCase):
     def test_vacask_netlists_are_written_by_the_2_5d_engine_only(self):
         # NOTE: an error before the layout is read (here: there is none)
         with tempfile.TemporaryDirectory() as out_dir:
-            code, output = run_kpex('extract', '--pdk', 'ihp-sg13g2', '--gds', os.path.join(out_dir, 'x.gds'),
+            code, output = run_kpex('extract', '--pdk', 'ihp-sg13g2', '--layout', os.path.join(out_dir, 'x.gds'),
                                     '--2.5D', '--fastercap', '--magic', '--netlist-format', 'vacask',
                                     '--out-dir', out_dir)
         self.assertEqual(1, code)
@@ -84,7 +84,7 @@ class KpexNetlistFormatTest(unittest.TestCase):
         ]
         for options, message in cases:
             with self.subTest(options=options), tempfile.TemporaryDirectory() as out_dir:
-                code, output = run_kpex('extract', '--pdk', 'ihp-sg13g2', '--gds', os.path.join(out_dir, 'x.gds'),
+                code, output = run_kpex('extract', '--pdk', 'ihp-sg13g2', '--layout', os.path.join(out_dir, 'x.gds'),
                                         '--2.5D', '--netlist-format', 'dspf', '--out-dir', out_dir, *options)
                 self.assertEqual(1, code)
                 output = ' '.join(output.split())  # NOTE: as the console wraps it
@@ -97,7 +97,7 @@ class KpexNetlistFormatTest(unittest.TestCase):
     def test_deprecated_out_spice_writes_spice_only(self):
         # NOTE: errors before the layout is read (here: there is none)
         with tempfile.TemporaryDirectory() as out_dir:
-            arguments = ['extract', '--pdk', 'ihp-sg13g2', '--gds', os.path.join(out_dir, 'x.gds'), '--2.5D',
+            arguments = ['extract', '--pdk', 'ihp-sg13g2', '--layout', os.path.join(out_dir, 'x.gds'), '--2.5D',
                          '--out-dir', out_dir]
             code, output = run_kpex(*arguments, '--netlist-format', 'vacask', '--out_spice', 'x.inc')
             self.assertEqual(1, code)
@@ -111,7 +111,7 @@ class KpexNetlistFormatTest(unittest.TestCase):
         # NOTE: each engine wrote its netlist there, the last one overwrote the others (#449)
         message = '--out-netlist takes the netlist of one engine'
         with tempfile.TemporaryDirectory() as out_dir:
-            arguments = ['extract', '--pdk', 'ihp-sg13g2', '--gds', os.path.join(out_dir, 'x.gds'),
+            arguments = ['extract', '--pdk', 'ihp-sg13g2', '--layout', os.path.join(out_dir, 'x.gds'),
                          '--out-netlist', os.path.join(out_dir, 'x.spice'), '--out-dir', out_dir]
             code, output = run_kpex(*arguments, '--fastercap', '--2.5D')
             self.assertEqual(1, code)

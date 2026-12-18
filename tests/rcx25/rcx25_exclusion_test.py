@@ -77,7 +77,7 @@ class Extraction:
 
     def run(self, marker_mode: ExclusionMarkerMode = ExclusionMarkerMode.TIE, *extra_args: str) -> KpexCLI:
         return self.pex.run_kpex(*self.path_components,
-                                 extra_args=['--gds', self.pex.pdk.gds_path(*self.path_components),
+                                 extra_args=['--layout', self.pex.pdk.gds_path(*self.path_components),
                                              '--exclusion-markers', marker_mode, *extra_args])
 
 
@@ -600,7 +600,7 @@ def test_pdk_without_markers_takes_markers_of_the_user(pdk_name: PDKName, metal:
 def test_marker_layer_needs_the_option_of_the_markers(tmp_path):
     pdk = PDKTestConfig(PDKName.IHP_SG13G2)
     gds_path = pdk.gds_path('test_patterns', 'exclusion_wire_end.gds.gz')
-    code, output = run_cli(KpexCLI().main, cli_args(tmp_path, '--2.5D', '--gds', gds_path,
+    code, output = run_cli(KpexCLI().main, cli_args(tmp_path, '--2.5D', '--layout', gds_path,
                                                     '--lvsdb', lvsdb_fixture_path(pdk.name, gds_path),
                                                     '--exclusion-marker-layer', 'Metal3.noqrc'))
     assert code != 0, output
@@ -612,7 +612,7 @@ def test_marker_layer_needs_the_option_of_the_markers(tmp_path):
 def test_invalid_marker_layer_is_an_error_listing_the_valid_ones(tmp_path):
     pdk = PDKTestConfig(PDKName.IHP_SG13G2)
     gds_path = pdk.gds_path('test_patterns', 'exclusion_wire_end.gds.gz')
-    code, output = run_cli(KpexCLI().main, cli_args(tmp_path, '--2.5D', '--gds', gds_path,
+    code, output = run_cli(KpexCLI().main, cli_args(tmp_path, '--2.5D', '--layout', gds_path,
                                                     '--lvsdb', lvsdb_fixture_path(pdk.name, gds_path),
                                                     '--exclusion-markers', 'tie',
                                                     '--exclusion-marker-layer', 'nope'))
@@ -1261,7 +1261,7 @@ def test_any_angle_wire_is_cut_at_a_marker(marker_mode: ExclusionMarkerMode):
 def test_cell_at_any_angle_is_an_error(cell_name: str, cut: str, tmp_path):
     pdk = PDKTestConfig(PDKName.IHP_SG13G2)
     gds_path = pdk.gds_path('test_patterns', f"{cell_name}.gds.gz")
-    code, output = run_cli(KpexCLI().main, cli_args(tmp_path, '--2.5D', '--gds', gds_path,
+    code, output = run_cli(KpexCLI().main, cli_args(tmp_path, '--2.5D', '--layout', gds_path,
                                                     '--lvsdb', lvsdb_fixture_path(pdk.name, gds_path),
                                                     '--cut', cut))
     assert code == ExitCode.DIAGNOSTIC_ERRORS, output
@@ -1423,7 +1423,7 @@ def test_fill_of_a_cut_cell_is_left_out_with_it():
 def test_instances_of_cut_cells_are_checked_before_lvs(tmp_path):
     gds_path = PDKTestConfig(PDKName.IHP_SG13G2).gds_path('test_patterns', 'cut_rotated_cell.gds.gz')
     with mock.patch.object(KpexCLI, 'create_lvsdb', side_effect=AssertionError('LVS runs')):
-        code, output = run_cli(KpexCLI().main, cli_args(tmp_path, '--2.5D', '--gds', gds_path, '--cut', 'seg'))
+        code, output = run_cli(KpexCLI().main, cli_args(tmp_path, '--2.5D', '--layout', gds_path, '--cut', 'seg'))
     assert code != 0, output
     assert 'has an angle of 30' in ' '.join(output.split()), output
     assert 'LVS runs' not in output
@@ -1503,7 +1503,7 @@ def test_failure_of_the_resistance_extraction_names_the_net(tmp_path):
     gds_path = pdk.gds_path('test_patterns', 'exclusion_wire_end.gds.gz')
     with mock.patch('kpex.rcx25.r.r_extractor.klp.RNetExtractor') as extractor_mock:
         extractor_mock.return_value.extract.side_effect = RuntimeError('Internal error')
-        code, output = run_cli(KpexCLI().main, cli_args(tmp_path, '--2.5D', '--mode', 'R', '--gds', gds_path,
+        code, output = run_cli(KpexCLI().main, cli_args(tmp_path, '--2.5D', '--mode', 'R', '--layout', gds_path,
                                                         '--lvsdb', lvsdb_fixture_path(pdk.name, gds_path)))
     assert code == ExitCode.DIAGNOSTIC_ERRORS, output
     assert 'extraction fails for net W: Internal error' in ' '.join(output.split()), output
@@ -1667,7 +1667,7 @@ def test_metal_of_a_tap_within_a_marker_without_ports_is_on_its_net():
 def test_invalid_cut_is_an_error_listing_the_valid_values(tmp_path, arguments: Tuple[str, ...], message: str):
     pdk = PDKTestConfig(PDKName.IHP_SG13G2)
     gds_path = pdk.gds_path('test_patterns', 'cut_coil.gds.gz')
-    code, output = run_cli(KpexCLI().main, cli_args(tmp_path, '--2.5D', '--gds', gds_path,
+    code, output = run_cli(KpexCLI().main, cli_args(tmp_path, '--2.5D', '--layout', gds_path,
                                                     '--lvsdb', lvsdb_fixture_path(pdk.name, gds_path), *arguments))
     assert code != 0, output
     assert message in ' '.join(output.split()), output
@@ -1682,7 +1682,7 @@ def test_cut_needs_the_layout(tmp_path):
                                                     '--lvsdb', lvsdb_fixture_path(pdk.name, gds_path),
                                                     '--cut', 'coil'))
     assert code != 0, output
-    assert 'needs --gds' in ' '.join(output.split()), output
+    assert 'needs --layout' in ' '.join(output.split()), output
 
 
 @allure.parent_suite(parent_suite)
@@ -1690,7 +1690,7 @@ def test_cut_needs_the_layout(tmp_path):
 def test_unknown_kept_net_is_an_error_listing_the_nets(tmp_path):
     pdk = PDKTestConfig(PDKName.IHP_SG13G2)
     gds_path = pdk.gds_path('test_patterns', 'cut_coil.gds.gz')
-    code, output = run_cli(KpexCLI().main, cli_args(tmp_path, '--2.5D', '--gds', gds_path,
+    code, output = run_cli(KpexCLI().main, cli_args(tmp_path, '--2.5D', '--layout', gds_path,
                                                     '--lvsdb', lvsdb_fixture_path(pdk.name, gds_path),
                                                     '--cut', 'coil', '--cut-keep-net', 'nope'))
     assert code == ExitCode.DIAGNOSTIC_ERRORS, output
@@ -1794,7 +1794,7 @@ def test_warns_of_whiteboxed_devices_within_markers():
     with mock.patch('kpex.rcx25.extractor.warning') as warning_mock, \
          mock.patch('kpex.kpex_cli.Exclusions.from_layout', side_effect=_marker_over_layout):
         RCX25Extraction(pdk=pdk, pex_mode=PEXMode.CC, blackbox=False) \
-            .run_kpex(*path_components, extra_args=['--gds', layout_path, '--exclusion-markers', 'tie'])
+            .run_kpex(*path_components, extra_args=['--layout', layout_path, '--exclusion-markers', 'tie'])
     assert any('loses these devices' in c.args[0] for c in warning_mock.call_args_list)
 
 
@@ -1815,7 +1815,7 @@ def test_needs_the_layout_with_the_markers(tmp_path):
     code, output = run_cli(KpexCLI().main, cli_args(tmp_path, '--2.5D', '--lvsdb', lvsdb_path,
                                                     '--exclusion-markers', 'tie'))
     assert code != 0, output
-    assert 'needs --gds' in ' '.join(output.split()), output
+    assert 'needs --layout' in ' '.join(output.split()), output
 
 
 @allure.parent_suite(parent_suite)
@@ -1824,7 +1824,7 @@ def test_does_not_apply_to_magic(tmp_path):
     cell_name = 'exclusion_wire_end'
     pdk = PDKTestConfig(PDKName.IHP_SG13G2)
     gds_path = pdk.gds_path('test_patterns', f"{cell_name}.gds.gz")
-    code, output = run_cli(KpexCLI().main, cli_args(tmp_path, '--2.5D', '--magic', '--gds', gds_path,
+    code, output = run_cli(KpexCLI().main, cli_args(tmp_path, '--2.5D', '--magic', '--layout', gds_path,
                                                     '--lvsdb', lvsdb_fixture_path(pdk.name, gds_path),
                                                     '--exclusion-markers', 'tie'))
     assert code != 0, output
@@ -1846,7 +1846,7 @@ def test_pdk_without_markers_is_an_error(tmp_path):
     pdk = PDKTestConfig(PDKName.SKY130A)
     gds_path = pdk.gds_path('test_patterns', 'r_wire_voltage_divider_li1.gds.gz')
     code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--out-dir', str(tmp_path),
-                                            '--2.5D', '--gds', gds_path,
+                                            '--2.5D', '--layout', gds_path,
                                             '--lvsdb', lvsdb_fixture_path(pdk.name, gds_path),
                                             '--exclusion-markers', 'tie'])
     assert code == ExitCode.DIAGNOSTIC_ERRORS, output
@@ -1859,7 +1859,7 @@ def test_lvsdb_of_another_cell_than_the_gds_is_an_error(tmp_path):
     pdk = PDKTestConfig(PDKName.IHP_SG13G2)
     code, output = run_cli(KpexCLI().main, cli_args(
         tmp_path, '--2.5D',
-        '--gds', pdk.gds_path('test_patterns', 'exclusion_wire_end.gds.gz'),
+        '--layout', pdk.gds_path('test_patterns', 'exclusion_wire_end.gds.gz'),
         '--lvsdb', lvsdb_fixture_path(pdk.name, pdk.gds_path('test_patterns', 'exclusion_wire_through.gds.gz'))))
     assert code != 0, output
     assert 'exclusion_wire_through' in output and 'exclusion_wire_end' in output, output
@@ -1871,7 +1871,7 @@ def test_lvsdb_bypasses_lvs_also_with_gds(tmp_path):
     pdk = PDKTestConfig(PDKName.IHP_SG13G2)
     gds_path = pdk.gds_path('test_patterns', 'exclusion_wire_end.gds.gz')
     with mock.patch('kpex.kpex_cli.LVSRunner.run_klayout_lvs') as lvs_mock:
-        code, output = run_cli(KpexCLI().main, cli_args(tmp_path, '--2.5D', '--gds', gds_path,
+        code, output = run_cli(KpexCLI().main, cli_args(tmp_path, '--2.5D', '--layout', gds_path,
                                                         '--lvsdb', lvsdb_fixture_path(pdk.name, gds_path)))
     assert code == 0, output
     lvs_mock.assert_not_called()
@@ -1894,7 +1894,7 @@ def test_marker_in_ring_via_hole_keeps_resistor_network_and_capacitances(
     layout.write(str(marked_layout))
     # Keep the committed connectivity database: a NORCX marker changes only
     # extraction policy, so this end-to-end CLI case needs no fresh LVS run.
-    marked = extraction.run(marker_mode, '--gds', str(marked_layout), '--out-dir', str(tmp_path / 'marked'))
+    marked = extraction.run(marker_mode, '--layout', str(marked_layout), '--out-dir', str(tmp_path / 'marked'))
     assert any('Metal3' in node for pair in expected[0] for node in pair)
     assert (resistances(marked), capacitances(marked)) == expected
     assert marked.rcx25_netlist_problems == []

@@ -85,7 +85,7 @@ PEAK_MEMORY_LINE = re.compile(r"Peak memory \(resident set size\) after (.+): \d
 @pytest.mark.parametrize('command', ['extract', 'pex25d'])
 @pytest.mark.parametrize('policy, message', [
     ('unknown', r"invalid choice: 'unknown' \(choose from '?auto'?, '?top'?\)"),
-    ('top', '--port-labels top needs --gds'),
+    ('top', '--port-labels top needs --layout'),
 ])
 def test_port_policy_is_validated_before_loading_inputs(command: str, policy: str, message: str, tmp_path: Path):
     with mock.patch.object(kdb.LayoutVsSchematic, 'read', side_effect=AssertionError('must not load LVSDB')):
@@ -107,7 +107,7 @@ def test_pex25d_terminals_follow_the_port_label_policy(pattern: str, policy: str
     gds = PDKTestConfig(PDKName.IHP_SG13G2).gds_path('test_patterns', f'{pattern}.gds.gz')
     path = tmp_path / 'ports.pex25d'
     code, output = run_cli(KpexCLI().main, ['kpex', 'pex25d', '--pdk', 'ihp-sg13g2',
-                                            '--lvsdb', lvsdb_fixture_path('ihp-sg13g2', gds), '--gds', gds,
+                                            '--lvsdb', lvsdb_fixture_path('ihp-sg13g2', gds), '--layout', gds,
                                             '--port-labels', policy, '--out-file', str(path),
                                             '--out-dir', str(tmp_path)])
     assert code == 0, output
@@ -134,13 +134,13 @@ def test_log_files_hold_their_own_run_only(gds_path: Optional[str], log_dir: str
     for run in ('first', 'second'):
         out_dir = str(tmp_path / run)
         code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D',
-                                                '--gds', gds_path or os.path.join(out_dir, 'missing.gds'),
+                                                '--layout', gds_path or os.path.join(out_dir, 'missing.gds'),
                                                 '--out-dir', out_dir])
         assert code == 1, output
     for log_name in ('kpex.log', 'kpex_plain.log'):
         with open(tmp_path / 'first' / log_dir / log_name, encoding='utf-8') as f:
             log = f.read()
-        assert log.count('GDS input file passed, running in LVS mode') == 1, log
+        assert log.count('Layout input file passed, running in LVS mode') == 1, log
 
 
 @allure.parent_suite("Unit Tests")
@@ -475,7 +475,7 @@ def test_fastercap_failure_is_an_error_not_a_traceback(tmp_path):
 @allure.tag("CLI", "PEX25D")
 def test_pex25d_outputs_are_named_as_their_kind(tmp_path):
     # NOTE: the readers take the kind from the name, binary protobuf doesn't record it (#328)
-    code, output = run_cli(KpexCLI().main, ['kpex', 'pex25d', '--pdk', 'sky130A', '--gds', str(tmp_path / 'missing.gds'),
+    code, output = run_cli(KpexCLI().main, ['kpex', 'pex25d', '--pdk', 'sky130A', '--layout', str(tmp_path / 'missing.gds'),
                                             '--out-dir', str(tmp_path),
                                             '--out-file', 'x.pex25d.scene.pb', '--out-scene', 'x.scene.pex25d.pb'])
     assert code == 1, output
@@ -505,7 +505,7 @@ def test_schematic_is_no_input_of_the_pex_lvs(tmp_path, monkeypatch: pytest.Monk
     schematic_path = tmp_path / 'nfet_li1.spice'
     schematic_path.write_text('.subckt nfet_li1 D G S\n.ends\n', encoding='utf-8')
     code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D',
-                                            '--gds', NFET_GDS_PATH, '--schematic', str(schematic_path),
+                                            '--layout', NFET_GDS_PATH, '--schematic', str(schematic_path),
                                             '--out-dir', str(tmp_path)])
     assert code == 1, output  # NOTE: no KLayout
     assert SCHEMATIC_WARNING in output
@@ -520,7 +520,7 @@ def test_pex_lvs_flattens_the_cells_a_schematic_has_as_subcircuits(tmp_path):
     #       called SUBNFET without defining it, its nfet cut off from the nets (#330)
     gds_path = NFET_IN_SUBCELL_GDS_PATH
     code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--mode', 'RC',
-                                            '--gds', gds_path,
+                                            '--layout', gds_path,
                                             '--schematic', gds_path.replace('.gds.gz', '.spice'),
                                             '--out-dir', str(tmp_path)])
     assert code == 0, output
@@ -626,7 +626,7 @@ def rc_run_from_lvsdb(gds_path: str, tmp_path: Path, *args: str) -> Tuple[int, s
 @allure.parent_suite('Unit Tests')
 @allure.tag('CLI', 'Device Models')
 def test_unmapped_device_policy_is_validated_before_loading_input(tmp_path: Path):
-    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--2.5D', '--gds', 'missing.gds',
+    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--2.5D', '--layout', 'missing.gds',
                                             '--unmapped-devices', 'ignore', '--out-dir', str(tmp_path)])
     assert code == 2, output
     assert '--unmapped-devices' in output and 'error' in output and 'keep' in output
@@ -712,7 +712,7 @@ def test_schematic_names_reach_the_extracted_netlist(mode: str, hierarchical: bo
 
 @allure.parent_suite("Unit Tests")
 @allure.tag("CLI", "Schematic")
-@pytest.mark.parametrize('gds_args', [[], ['--gds', NFET_IN_SUBCELL_GDS_PATH]], ids=['lvsdb', 'lvsdb and gds'])
+@pytest.mark.parametrize('gds_args', [[], ['--layout', NFET_IN_SUBCELL_GDS_PATH]], ids=['lvsdb', 'lvsdb and gds'])
 def test_device_class_of_the_schematic_missing_in_the_layout_fails_the_rc_run(gds_args: List[str], tmp_path):
     # NOTE: e.g. a device the PEX-LVS doesn't recognize, which the extraction then misses (#345),
     #       also from an LVSDB, which has the LVS netlist the checks compare with (#418)
@@ -801,9 +801,9 @@ def test_result_file_names_the_outputs_and_ports_of_the_run(mode: str, tmp_path)
     assert {key: result[key] for key in ('format_version', 'kpex_version', 'command', 'pdk', 'cell', 'engines',
                                          'mode', 'inputs', 'run_dir', 'stage', 'exit_code', 'halo_um', 'devices',
                                          'check_problems', 'errors')} == {
-        'format_version': 1, 'kpex_version': __version__, 'command': 'extract', 'pdk': 'sky130A', 'cell': 'nfet_li1',
+        'format_version': 2, 'kpex_version': __version__, 'command': 'extract', 'pdk': 'sky130A', 'cell': 'nfet_li1',
         'engines': ['KPEX/2.5D'], 'mode': mode,
-        'inputs': {'gds': None, 'lvsdb': os.path.abspath(lvsdb_fixture_path('sky130A', NFET_GDS_PATH)),
+        'inputs': {'layout': None, 'lvsdb': os.path.abspath(lvsdb_fixture_path('sky130A', NFET_GDS_PATH)),
                    'schematic': None},
         'run_dir': str(run_dir), 'stage': 'done', 'exit_code': 0, 'halo_um': 8.0,
         'devices': {'black_boxed': 0, 'white_boxed': 0, 'excluded': 0}, 'check_problems': [], 'errors': []}
@@ -940,7 +940,7 @@ def test_out_result_of_arguments_that_name_no_run_directory(tmp_path, out_dir: s
     #       a missing layout, of which the run doesn't know the cell (#804)
     out_result_path = tmp_path / 'run.json'
     gds_path = tmp_path / 'missing.gds'
-    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--gds', str(gds_path),
+    code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--2.5D', '--layout', str(gds_path),
                                             '--out-dir', str(tmp_path / out_dir),
                                             '--out-result', str(out_result_path)])
     assert code == 1, output
@@ -948,7 +948,7 @@ def test_out_result_of_arguments_that_name_no_run_directory(tmp_path, out_dir: s
         with open(out_result_path, encoding='utf-8') as f:
             result = json.load(f)
         assert result['exit_code'] == 1
-        assert f"Can't read GDS file (LVS input) at path {gds_path}" in result['errors']
+        assert f"Can't read layout file (LVS input) at path {gds_path}" in result['errors']
     else:
         assert not out_result_path.exists()
 
@@ -1101,7 +1101,7 @@ def run_to_engine_validation(out_dir: Path, engine: str, *options: str) -> Tuple
     if engine == '--magic':
         magicrc = out_dir / 'magicrc'
         magicrc.touch()
-        args += ['--gds', NFET_GDS_PATH, '--magicrc', str(magicrc), '--magic-mode', 'CC']
+        args += ['--layout', NFET_GDS_PATH, '--magicrc', str(magicrc), '--magic-mode', 'CC']
     else:
         args += ['--lvsdb', lvsdb_fixture_path('sky130A', NFET_GDS_PATH)]
     with mock.patch.dict(os.environ, {'KPEX_MAGIC_EXE': sys.executable, 'KPEX_FASTCAP_EXE': sys.executable,
@@ -1623,7 +1623,7 @@ def test_magic_version_check_precedes_extraction(
     executable.touch()
     magicrc = tmp_path / 'magicrc'
     magicrc.write_text('# test configuration\n', encoding='utf-8')
-    argv = ['kpex', 'extract', '--pdk', 'sky130A', '--magic', '--gds', NFET_GDS_PATH,
+    argv = ['kpex', 'extract', '--pdk', 'sky130A', '--magic', '--layout', NFET_GDS_PATH,
             '--magicrc', str(magicrc), '--out-dir', str(tmp_path / 'output')]
     if prune is not None:
         argv.extend(['--magic-prune', prune])

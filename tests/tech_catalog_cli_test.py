@@ -105,7 +105,7 @@ def test_unknown_corner_fails_before_loading_layout(command: str, corner: str, t
     (['pex25d'], 'no matching physical stack'),
     (['extract', '--fastcap'], 'no matching physical stack'),
     (['extract', '--fastercap'], 'no matching physical stack'),
-    (['extract', '--2.5D', '--blackbox', 'y', '--check-device-caps', '--gds', '/nonexistent/input.gds'],
+    (['extract', '--2.5D', '--blackbox', 'y', '--check-device-caps', '--layout', '/nonexistent/input.gds'],
      'no device-capacitance reference dataset'),
 ])
 def test_unavailable_corner_capabilities_fail_before_layout_loading(options: List[str], message: str,
@@ -120,7 +120,7 @@ def test_unavailable_corner_capabilities_fail_before_layout_loading(options: Lis
 
 def test_magic_never_silently_uses_a_different_corner(tmp_path: Path):
     code, output = run_cli(KpexCLI().main, ['kpex', 'extract', '--pdk', 'sky130A', '--magic', '--corner', 'nominal',
-                                           '--gds', '/nonexistent/input.gds', '--out-dir', str(tmp_path)])
+                                           '--layout', '/nonexistent/input.gds', '--out-dir', str(tmp_path)])
     assert code == 1, output
     assert 'MAGIC uses its own technology' in output
 

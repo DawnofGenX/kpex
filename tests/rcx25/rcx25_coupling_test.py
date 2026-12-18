@@ -191,7 +191,7 @@ def test_device_capacitance_check_keeps_coupled_geometry_in_c_mode(tmp_path: Pat
     from tests.common.device_capacitance import DESIGN, PDK_CONFIG
     extraction = RCX25Extraction(PDK_CONFIG, PEXMode.C, blackbox=True)
     cli = extraction.run_kpex('test_patterns', DESIGN, extra_args=[
-        '--gds', PDK_CONFIG.gds_path('test_patterns', DESIGN), '--check-device-caps',
+        '--layout', PDK_CONFIG.gds_path('test_patterns', DESIGN), '--check-device-caps',
         '--out-dir', str(tmp_path)])
     record, = cli.run_result.device_capacitance_checks
     assert record['extracted_capacitance_f'] == pytest.approx(235.9900152180e-15, rel=1e-12, abs=0)
@@ -255,7 +255,7 @@ def test_multi_engine_run_changes_only_analytical_capacitance(
             mock.patch('kpex.kpex_cli.run_magic') as run_magic, \
             mock.patch('kpex.kpex_cli.parse_magic_pex_run'):
         code, output = run_cli(cli.main, [
-            'kpex', 'extract', '--pdk', PDK.name, '--gds', PDK.gds_path('test_patterns', PLATES),
+            'kpex', 'extract', '--pdk', PDK.name, '--layout', PDK.gds_path('test_patterns', PLATES),
             '--2.5D', '--mode', mode.value, *arguments, '--blackbox', 'y', '--halo', '10000', '--scale', 'n',
             '--magic', '--magicrc', str(magicrc), '--magic-analyze', 'n',
             '--tool-version-checks', 'off', '--cache-lvs', 'n', '--out-dir', str(tmp_path / 'output')])

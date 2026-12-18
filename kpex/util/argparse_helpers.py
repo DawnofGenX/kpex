@@ -276,6 +276,7 @@ def add_argument_with_former_name(container: argparse._ActionsContainer,
                                   name: str,
                                   former_name: str,
                                   *short_names: str,
+                                  former_short_names: Sequence[str] = (),
                                   **kwargs) -> argparse.Action:
     """
     Adds the option, and its former name, hidden from the help, for the scripts that still use it.
@@ -283,6 +284,7 @@ def add_argument_with_former_name(container: argparse._ActionsContainer,
 
     :param container: a parser or an argument group
     :param short_names: e.g. '-o'
+    :param former_short_names: the short names of the former option, which the option doesn't take over
     :param kwargs: those of add_argument, for an option that stores a value or a constant (e.g. store_true)
     :return: the action of the option
     """
@@ -292,8 +294,8 @@ def add_argument_with_former_name(container: argparse._ActionsContainer,
         value_kwargs = dict(nargs=0, const=action.const)
     else:
         value_kwargs = dict(nargs=action.nargs, type=action.type, choices=action.choices, metavar=action.metavar)
-    names.add_argument(former_name, dest=action.dest, action=_DeprecatedOption, advice=f"use {name}",
-                       default=argparse.SUPPRESS, help=argparse.SUPPRESS, **value_kwargs)
+    names.add_argument(former_name, *former_short_names, dest=action.dest, action=_DeprecatedOption,
+                       advice=f"use {name}", default=argparse.SUPPRESS, help=argparse.SUPPRESS, **value_kwargs)
     return action
 
 
