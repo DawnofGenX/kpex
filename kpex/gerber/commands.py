@@ -62,7 +62,7 @@ class Command:
     def attribute(self) -> Optional[Attribute]:
         value = self.body
         if not self.extended:
-            comment = re.fullmatch(r'G0?4\s+#@!\s*(.*)', value, re.DOTALL)
+            comment = re.fullmatch(r'G0?4\s*#@!\s*(.*)', value, re.DOTALL)
             if not comment:
                 return None
             value = comment[1].strip()
@@ -76,6 +76,7 @@ class Command:
 def commands(text: str, filename: str) -> Iterator[Command]:
     """Keep aperture macros intact. Each macro primitive has its own internal '*'."""
     index, line = 0, 1
+    ended = False
     while index < len(text):
         start = index
         while index < len(text) and text[index].isspace():
@@ -83,17 +84,24 @@ def commands(text: str, filename: str) -> Iterator[Command]:
         line += text.count('\n', start, index)
         if index == len(text):
             return
+        # Reject trailing metadata at the lexical boundary, before it
+        # can change which members the inventory elects to render.
+        if ended:
+            raise GerberError(f'{filename}:{line}: command after M02')
         extended = text[index] == '%'
         end = text.find('%' if extended else '*', index + 1)
         if end < 0:
             raise GerberError(f'{filename}:{line}: unterminated Gerber command')
-        body = text[index + int(extended):end].strip()
+        # Embedded CR/LF are insignificant even inside attributes. Use
+        # the unmodified text below for positions and source diagnostics.
+        body = text[index + int(extended):end].replace('\r', '').replace('\n', '').strip()
         if extended:
             if not body.endswith('*'):
                 raise GerberError(f'{filename}:{line}: extended command needs a terminating *')
             body = body[:-1]
             if '*' in body and not body.startswith('AM'):
                 raise GerberError(f'{filename}:{line}: multiple extended commands in one block are unsupported')
+        ended = not extended and ''.join(body.split()) in ('M2', 'M02')
         yield Command(body, extended, index, line)
         line += text.count('\n', index, end + 1)
         index = end + 1
@@ -111,13 +119,25 @@ def nc_attributes(text: str) -> Iterator[Attribute]:
         offset += len(value)
 
 
+def decode_attribute(value: str, where: str) -> str:
+    """Decode after splitting the fields so an escaped comma stays in its field."""
+    def decode(match: re.Match) -> str:
+        code = int(match[1] or match[2], 16)
+        if code > 0x10ffff or 0xd800 <= code <= 0xdfff:
+            raise GerberError(f'{where}: invalid Unicode escape in attribute')
+        return chr(code)
+
+    return re.sub(r'\\u([0-9a-fA-F]{4})|\\U([0-9a-fA-F]{8})', decode, value)
+
+
 def file_attributes(attributes: Tuple[Attribute, ...], filename: str) -> Dict[str, Tuple[str, ...]]:
     result: Dict[str, Tuple[str, ...]] = {}
     for item in attributes:
         if item.command == 'TF':
-            if item.name in result and result[item.name] != item.values:
+            values = tuple(decode_attribute(v, f'{filename}:{item.line}') for v in item.values)
+            if item.name in result and result[item.name] != values:
                 raise GerberError(f'{filename}:{item.line}: conflicting TF{item.name}')
-            result[item.name] = item.values
+            result[item.name] = values
     return result
 
 
@@ -188,23 +208,34 @@ class _PlotState:
         return [*self.settings.values(), f'X{self.x}Y{self.y}D02*']
 
 
-def ordered_repeats(stream: List[str]) -> List[str]:
+def ordered_repeats(stream: List[str], source_lines: Optional[List[int]] = None) -> List[str]:
     """KLayout repeats each primitive. Mixed polarity needs block-major order (§4.12)."""
     state = _PlotState()
     result: List[str] = []
+    expanded: List[int] = []
+
+    def emit(records: List[str], start: int, *, generated: bool = False):
+        result.extend(records)
+        if source_lines is not None:
+            if generated:
+                expanded.extend([source_lines[start]] * len(records))
+            else:
+                expanded.extend(source_lines[start:start + len(records)])
+
     position = 0
     while position < len(stream):
         record = stream[position]
         position += 1
         if not record.startswith('%SRX'):
             state.observe(record)
-            result.append(record)
+            emit([record], position - 1)
             continue
         end = stream.index('%SR*%', position)
-        block = stream[position:end]
+        first = position
+        block = stream[first:end]
         position = end + 1
         if not any(item.startswith('%LP') for item in block):
-            result.extend((record, *block, '%SR*%'))
+            emit(stream[first - 1:end + 1], first - 1)
         else:
             repeat = re.fullmatch(r'%SRX(\d+)Y(\d+)I([\d.]+)J([\d.]+)\*%', record)
             nx, ny = int(repeat[1]), int(repeat[2])
@@ -214,29 +245,97 @@ def ordered_repeats(stream: List[str]) -> List[str]:
                 for iy in range(ny):
                     # OF is generated only for KLayout. It translates all coordinates
                     # together without moving arc centers relative to their start.
-                    result.append(f'%OFA{ix * dx:f}B{iy * dy:f}*%')
-                    result.extend(entry)
-                    result.extend(block)
-            result.append('%OFA0B0*%')
+                    emit([f'%OFA{ix * dx:f}B{iy * dy:f}*%', *entry], first - 1, generated=True)
+                    emit(block, first)
+            emit(['%OFA0B0*%'], end)
         for item in block:
             state.observe(item)
+    if source_lines is not None:
+        source_lines[:] = expanded
     return result
 
 
-def normalized_artwork(text: str, filename: str, profile: bool) -> str:
+@dataclass
+class _Contours:
+    """A region consists of closed contours, each starting with a move."""
+
+    start_line: Optional[int] = None
+    start: Optional[Tuple[int, int]] = None
+    point: Tuple[int, int] = (0, 0)
+    operation: int = 2
+    drawn: bool = False
+
+    def close(self, where: str):
+        if not self.drawn or self.point != self.start:
+            raise GerberError(f'{where}: empty or open region contour')
+        self.start = None
+        self.drawn = False
+
+    def observe(self, text: str, line: int, filename: str, coordinates: GerberCoordinates):
+        where = f'{filename}:{line}'
+        if text == 'G36':
+            if self.start_line is not None:
+                raise GerberError(f'{where}: nested region')
+            self.start_line = line
+            return
+        if text == 'G37':
+            if self.start_line is None:
+                raise GerberError(f'{where}: unmatched region end')
+            self.close(where)
+            self.start_line = None
+            return
+        if re.search(r'G0*3[67](?!\d)', text):
+            raise GerberError(f'{where}: combined region delimiters are unsupported')
+
+        x, y = self.point
+        moved = False
+        for axis, raw in re.findall(r'([DXY])([+-]?\d+)', text):
+            if axis == 'D':
+                if int(raw) in (1, 2, 3):
+                    self.operation = int(raw)
+                    moved = True
+            else:
+                value = coordinates.decode(axis, raw, where)
+                x, y = (value, y) if axis == 'X' else (x, value)
+                moved = True
+        if moved and self.start_line is not None:
+            if self.operation == 2:
+                if self.start is not None:
+                    self.close(where)
+                self.start = (x, y)
+            elif self.operation == 1 and self.start is not None:
+                self.drawn = True
+            else:
+                raise GerberError(f'{where}: expected a move followed by region contour draws')
+        self.point = (x, y)
+
+
+def normalized_artwork(text: str, filename: str, profile: bool, *,
+                       source_lines: Optional[List[int]] = None) -> str:
     """Render geometry without name-dependent flushes or guessed first-clear polarity."""
     output: List[str] = ['%LPD*%']
     coordinates = GerberCoordinates()
+    contours = _Contours()
+    apertures = set()
+    if source_lines is not None:
+        source_lines[:] = [1]
     ended = False
     repeat_line: Optional[int] = None
     seen_repeat = False
     repeated_commands = 0
     for cmd in commands(text, filename):
         body = cmd.body
-        if cmd.attribute() or (not cmd.extended and re.match(r'^G0?4(?:\s|$)', body)):
+        attribute = cmd.attribute()
+        if attribute:
+            if attribute.command == 'TA' and attribute.name == '.AperFunction' and attribute.values:
+                purpose = decode_attribute(attribute.values[0], f'{filename}:{cmd.line}')
+                if purpose == 'NonMaterial' or (purpose == 'Profile' and not profile):
+                    raise GerberError(f'{filename}:{cmd.line}: unsupported drawing aperture {purpose} in material image')
             continue
-        if ended:
-            raise GerberError(f'{filename}:{cmd.line}: command after M02')
+        if not cmd.extended and re.match(r'^G0?4', body):
+            continue
+        if source_lines is not None:
+            source_lines.append(cmd.line)
         if cmd.extended:
             kind = body[:2]
             if kind not in ('FS', 'MO', 'AD', 'AM', 'LP', 'LM', 'LR', 'LS', 'AB', 'SR'):
@@ -273,6 +372,19 @@ def normalized_artwork(text: str, filename: str, profile: bool) -> str:
                     if (feature and not feature.startswith(('$', '0')) and
                             feature.partition(',')[0] not in ('1', '2', '4', '5', '6', '7', '20', '21', '22')):
                         raise GerberError(f'{filename}:{cmd.line}: unsupported macro primitive {feature[:22]}')
+            # The renderer fills the holes of R/P flashes and flattens
+            # aperture blocks before compositing. A separate clear would
+            # erase underlying copper, so fail before either polarity is drawn.
+            if kind == 'AB':
+                raise GerberError(f'{filename}:{cmd.line}: unsupported aperture block')
+            if kind == 'AD':
+                definition = re.fullmatch(r'ADD?(\d+)([^,]+)(?:,(.*))?', body)
+                if not definition:
+                    raise GerberError(f'{filename}:{cmd.line}: invalid aperture definition')
+                apertures.add(int(definition[1]))
+                count = len((definition[3] or '').split('X'))
+                if (definition[2] == 'R' and count > 2) or (definition[2] == 'P' and count > 3):
+                    raise GerberError(f'{filename}:{cmd.line}: unsupported {definition[2]} aperture hole')
             if kind == 'AD' and profile:
                 aperture = re.fullmatch(r'ADD?(\d+)C(?:,[^*]+)?', body)
                 if not aperture:
@@ -286,17 +398,20 @@ def normalized_artwork(text: str, filename: str, profile: bool) -> str:
                 if int(code) not in (1, 2, 3, 36, 37, 54, 74, 75):
                     raise GerberError(f'{filename}:{cmd.line}: unsupported command G{code}')
             for code in re.findall(r'D(\d+)', compact):
+                if int(code) >= 10 and int(code) not in apertures:
+                    raise GerberError(f'{filename}:{cmd.line}: undefined aperture D{code}')
                 if int(code) == 0 or 4 <= int(code) <= 9:
                     raise GerberError(f'{filename}:{cmd.line}: unsupported command D{code}')
             if compact in ('M02', 'M2'):
                 ended = True
             elif not re.fullmatch(r'(?:G\d+|D\d+|[XYIJ][+-]?\d+)+', compact):
                 raise GerberError(f'{filename}:{cmd.line}: unsupported Gerber command {body[:40]}')
-            for axis, raw in re.findall(r'([XY])([+-]?\d+)', compact):
-                coordinates.decode(axis, raw, f'{filename}:{cmd.line}')
+            contours.observe(compact, cmd.line, filename, coordinates)
             output.append(compact + '*')
+    if contours.start_line is not None:
+        raise GerberError(f'{filename}:{contours.start_line}: unclosed region, expected G37')
     if repeat_line is not None:
         raise GerberError(f'{filename}:{repeat_line}: unclosed SR block')
     if not (coordinates.digits and coordinates.scale and ended):
         raise GerberError(f'{filename}: expected coordinate format (FS), units (MO) and end (M02)')
-    return '\n'.join(ordered_repeats(output) if seen_repeat else output) + '\n'
+    return '\n'.join(ordered_repeats(output, source_lines) if seen_repeat else output) + '\n'

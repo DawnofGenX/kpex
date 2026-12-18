@@ -1140,7 +1140,10 @@ board. Copper, mask and profile regions share a top-view coordinate system.
 The import limit is 4,096 members and 128 MiB of uncompressed data. The
 step-and-repeat limit is 1,000,000 expanded block commands per image.
 Directory links, edge plating, blind and buried holes, and backdrilling are
-unsupported. Native geometry uses a 1 nm grid. Where an oblique mask edge
+unsupported. KPEX rejects aperture blocks, rectangular or polygonal apertures
+with holes, and drawing marks (`NonMaterial` or `Profile`) mixed into material
+images. Each filled region must end with `G37` and contain only closed contours.
+Native geometry uses a 1 nm grid. Where an oblique mask edge
 crosses copper between grid points, both clipped sections use the rounded
 intersection. Their union can differ slightly from the original projection.
 

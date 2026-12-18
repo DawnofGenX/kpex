@@ -316,3 +316,114 @@ def test_inch_coordinate_exceeds_grid_even_when_it_fits_the_format(tmp_path: Pat
     top = image('Copper,L1,Top', 'D10*\nX85000000Y1D03*', units='IN')
     with pytest.raises(GerberError, match=r'top.gbr:\d+: X85000000 outside the supported artwork grid'):
         read_artwork(write_job(tmp_path, board(top)))
+
+
+@pytest.mark.parametrize('definition', ['R,2X2X1', 'P,2X6X0X1'])
+@pytest.mark.parametrize('clear', [True, False])
+def test_unrenderable_aperture_hole_diagnosed_before_deposit_or_clear(
+        tmp_path: Path, definition: str, clear: bool):
+    # The transparent centre must leave whatever was under it intact.
+    pad = 'X4000000Y4000000D03*'
+    background = f'D11*\n{pad}\n%LPC*%\n' if clear else ''
+    data = image('Copper,L1,Top', background + 'D10*\n' + pad,
+                 definitions=f'%ADD10{definition}*%\n%ADD11R,4X4*%')
+    with pytest.raises(GerberError, match=r'top.gbr:5: .*hole'):
+        read_artwork(write_job(tmp_path, board(data)))
+
+
+def test_block_with_clear_over_existing_pad_is_not_flattened(tmp_path: Path):
+    # Flattening the block would leave a solid pad under the cleared centre.
+    block = ('%ABD12*%\nD10*\nX0Y0D03*\n%LPC*%\nD11*\nX0Y0D03*\n%AB*%\n%LPD*%\n'
+             'D10*\nX5000000Y3000000D03*\nD12*\nX5000000Y3000000D03*')
+    data = image('Copper,L1,Top', block, definitions='%ADD10R,2X2*%\n%ADD11R,1X1*%')
+    with pytest.raises(GerberError, match=r'top.gbr:7: .*aperture block'):
+        read_artwork(write_job(tmp_path, board(data)))
+
+
+@pytest.mark.parametrize('purpose', ['NonMaterial', 'Profile'])
+def test_nonmaterial_marks_cannot_create_extra_conductors(tmp_path: Path, purpose: str):
+    tools = f'%ADD10R,2X2*%\n%TA.AperFunction,{purpose}*%\n%ADD11C,0.2*%\n%TD*%'
+    data = image('Copper,L1,Top', 'D10*\nX4000000Y4000000D03*\nD11*\n' + rectangle(0, 0, 12000000, 8000000),
+                 definitions=tools)
+    with pytest.raises(GerberError, match=f'top.gbr:6: .*{purpose}'):
+        read_artwork(write_job(tmp_path, board(data)))
+
+
+def test_wrapped_attributes_keep_members_source_offsets_and_mask(tmp_path: Path):
+    data = board(image('Copper,L1,Top'))
+    data['mask.gbr'] = image('Soldermask,Top', 'D10*\nX4000000Y4000000D03*',
+                             polarity='Negative').replace('Soldermask', '\r\nSolder\nmask')
+    data['drill.gbr'] = image('Plated,1,2,PTH', definitions='%ADD10C,0.5*%').replace('Plated,', '\nPlated,')
+    art = read_artwork(write_job(tmp_path, data))
+    assert (art.masks['Top'] ^ (art.profile - box(3, 3, 5, 5))).is_empty()
+    assert any(item.function == 'Plated,1,2,PTH' for item in art.files)
+    mask = next(item for item in art.files if item.path == 'mask.gbr')
+    event = next(a for a in mask.attributes if a.name == '.FilePolarity')
+    assert event.line == 6 and mask.text[event.offset:].startswith('%TF.FilePolarity')
+
+
+def test_leading_nc_comments_do_not_hide_drill_inventory(tmp_path: Path):
+    data = board(image('Copper,L1,Top'))
+    data['holes.nc'] = ('; CAM\n; lot 3\nM48\n; #@! TF.FileFunction,Plated,1,2,PTH\nMETRIC\n'
+                        'T01C0.4\n%\nT01\nX2.0Y4.0\nM30\n')
+    result = read_artwork(write_job(tmp_path, data))
+    assert ('holes.nc', 'Plated,1,2,PTH') in [(f.path, f.function) for f in result.files]
+
+
+@pytest.mark.parametrize('boundary', ['next-contour', 'end-region', 'end-file'])
+def test_region_requires_closed_contours_and_end_marker(tmp_path: Path, boundary: str):
+    data = board(image('Copper,L1,Top'))
+    contour = rectangle(0, 0, 12000000, 8000000)
+    if boundary != 'end-file':
+        contour = contour.rsplit('\n', 1)[0]
+        if boundary == 'next-contour':
+            contour += '\n' + rectangle(2000000, 2000000, 3000000, 3000000)
+        contour += '\nG37*'
+    data['edge.gbr'] = image('Profile,NP', 'G01*\nG36*\n' + contour, definitions='')
+    with pytest.raises(GerberError, match=r'edge.gbr:\d+: .*(contour|region)'):
+        read_artwork(write_job(tmp_path, data))
+
+
+@pytest.mark.parametrize('member', ['top.gbr', 'holes.gbr'])
+def test_metadata_after_end_cannot_reverse_material(tmp_path: Path, member: str):
+    source = image('Copper,L1,Top', 'D10*\nX4000000Y4000000D03*').replace('%TF.FilePolarity,Positive*%', '')
+    data = board(source)
+    if member == 'holes.gbr':
+        data[member] = image('Plated,1,2,PTH', definitions='%ADD10C,0.5*%').replace('%TF.FilePolarity,Positive*%', '')
+    data[member] += '\n%TF.FilePolarity,Negative*%'
+    with pytest.raises(GerberError, match=member + r':\d+: .*after M02'):
+        read_artwork(write_job(tmp_path, data))
+
+
+@pytest.mark.parametrize('role,polarity', [('Plated,1,4,PTH', 'Positive'), ('NonPlated,1,2,NPTH', 'Negative')])
+def test_drill_inventory_matches_board_and_positive_polarity(tmp_path: Path, role: str, polarity: str):
+    data = board(image('Copper,L1,Top'))
+    data['holes.gbr'] = image(role, 'D10*\nX4000000Y4000000D03*', definitions='%ADD10C,0.5*%', polarity=polarity)
+    with pytest.raises(GerberError, match=r'holes.gbr: .*(through span|positive)'):
+        read_artwork(write_job(tmp_path, data))
+
+
+def test_unicode_project_comparison_preserves_field_boundaries(tmp_path: Path):
+    data = board(image('Copper,L1,Top'))
+    for path, name in [('top.gbr', r'Board A\u002C2'), ('bottom.gbr', r'Board\U00000020A\u002C2')]:
+        data[path] = f'%TF.ProjectId,{name},f81d4fae-7dec-11d0-a765-00a0c91e6bf6,1*%\n' + data[path]
+    data['job.gbrjob'] = json.dumps({'GeneralSpecs': {'ProjectId': {'Name': 'Board A,2'}}})
+    assert len(read_artwork(write_job(tmp_path, data)).copper) == 2
+
+
+def test_comment_without_space_preserves_following_flash(tmp_path: Path):
+    source = image('Copper,L1,Top', 'G04text D99*\nD10*\nX4000000Y4000000D03*')
+    assert (read_artwork(write_job(tmp_path, board(source))).copper[1] ^ box(3, 3, 5, 5)).is_empty()
+
+
+@pytest.mark.parametrize('repeat', [False, True])
+def test_render_diagnostic_points_to_original_command(tmp_path: Path, repeat: bool):
+    draw = 'D99*\nX4000000Y4000000D03*'
+    if repeat:
+        draw = '%SRX2Y1I2J0*%\n%LPD*%\n' + draw + '\n%SR*%'
+    source = image('Copper,L1,Top', 'G04 first*\nG04 second*\n' + draw)
+    line = source[:source.index('D99')].count('\n') + 1
+    with pytest.raises(GerberError) as err:
+        read_artwork(write_job(tmp_path, board(source), archive=True))
+    assert f'batch/top.gbr:{line}:' in str(err.value)
+    assert 'layer3.gbr' not in str(err.value)

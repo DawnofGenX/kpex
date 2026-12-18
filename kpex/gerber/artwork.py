@@ -29,8 +29,9 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
-from typing import TYPE_CHECKING, Dict, Mapping, Optional, Sequence, Set, Tuple
+from typing import TYPE_CHECKING, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 import xml.etree.ElementTree as ET
 
 from kpex.klayout.native_coordinates import is_supported_native_coordinate
@@ -117,7 +118,8 @@ def _profile(shapes: kdb.Shapes, path: str) -> kdb.Region:
     return result
 
 
-def render_images(streams: Sequence[Tuple[str, str]], dbu: float) -> kdb.Layout:
+def render_images(streams: Sequence[Tuple[str, str]], dbu: float, *,
+                  source_lines: Optional[Sequence[List[int]]] = None) -> kdb.Layout:
     """Render normalized, attribute-neutral images at numbered layers 1..n on a common grid."""
     import klayout.db as kdb
 
@@ -135,7 +137,7 @@ def render_images(streams: Sequence[Tuple[str, str]], dbu: float) -> kdb.Layout:
         for index, (source, normalized) in enumerate(streams):
             name = f'layer{index + 1}.gbr'
             (root / name).write_text(normalized, encoding='utf-8')
-            filenames[str(root / name)] = source
+            filenames[name] = (source, source_lines[index] if source_lines else [])
             ET.SubElement(layout_layers, 'layout-layer').text = f'{index + 1}/0'
             entry = ET.SubElement(free_files, 'free-file')
             ET.SubElement(entry, 'filename').text = name
@@ -147,7 +149,15 @@ def render_images(streams: Sequence[Tuple[str, str]], dbu: float) -> kdb.Layout:
             layout.read(str(recipe))
         except RuntimeError as exc:
             detail = str(exc)
-            for filename, original in filenames.items():
+            for filename, (original, lines) in filenames.items():
+                if filename not in detail:
+                    continue
+                detail = detail.replace(str(root / filename), filename)
+                position = re.search(r'\bline\s+(\d+)\b', detail, re.I)
+                if position and 1 <= int(position[1]) <= len(lines):
+                    line = lines[int(position[1]) - 1]
+                    detail = detail[:position.start(1)] + str(line) + detail[position.end(1):]
+                    detail = f'{original}:{line}: {detail}'
                 detail = detail.replace(filename, original)
             raise GerberError(f'Cannot render fabrication artwork: {detail}') from exc
 
@@ -172,9 +182,12 @@ def read_artwork(path: Path, *, mappings: Optional[Mapping[str, FileMapping]] = 
     """
     files, ignored, job = inventory(Path(path), mappings or {})
     layers = [item for item in files if item.function.split(',')[0] in ('Copper', 'Profile', 'Soldermask')]
-    streams = [(item.path, normalized_artwork(item.text, item.path, item.function.startswith('Profile'))) for item in layers]
+    source_lines: List[List[int]] = [[] for _ in layers]
+    streams = [(item.path, normalized_artwork(item.text, item.path, item.function.startswith('Profile'),
+                                             source_lines=source_lines[index]))
+               for index, item in enumerate(layers)]
     import klayout.db as kdb
-    layout = render_images(streams, GRID_UM)
+    layout = render_images(streams, GRID_UM, source_lines=source_lines)
     top = layout.top_cell()
     if top is None:
         raise GerberError(f'{path}: KLayout returned no board geometry')

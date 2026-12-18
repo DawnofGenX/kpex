@@ -239,6 +239,8 @@ def inventory(path: Path, mappings: Mapping[str, FileMapping]) -> Tuple[
         role_by_name = _mapping_for_name(name)
         suffix = PurePosixPath(name.lower()).suffix
         looks_like_cam = raw.lstrip().startswith((b'%FS', b'%MO', b'%TF', b'%LP', b'%AD', b'G04', b'M48', b'; #@!'))
+        if not looks_like_cam and raw.lstrip().startswith(b';'):
+            looks_like_cam = is_nc_program(raw.decode('utf-8-sig', errors='replace'))
         if suffix == '.gbrjob':
             continue
         if name in job and not looks_like_cam and name not in mappings and not role_by_name:
@@ -327,6 +329,10 @@ def inventory(path: Path, mappings: Mapping[str, FileMapping]) -> Tuple[
                 raise GerberError(f'{item.path}: invalid Profile declaration {item.function!r}')
             key = kind
         else:
+            if item.polarity != 'Positive':
+                raise GerberError(f'{item.path}: drill plot needs positive finished bores')
+            if len(fields) > 1 and fields[1:3] != ['1', str(copper_count)]:
+                raise GerberError(f'{item.path}: expected through span 1,{copper_count}, got {item.function!r}')
             checked.append(item)
             continue
         if key in roles:
