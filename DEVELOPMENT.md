@@ -1068,6 +1068,37 @@ The terminal-polygon correction is included in
 [KLayout `0.30.14`](https://www.klayout.de/development.html#0.30.14), through
 [KLayout #2545](https://github.com/KLayout/klayout/pull/2545).
 
+## Board stack selection
+
+Select a packaged stack or pass a `Path` to a standalone `TechnologyDataset`
+in protobuf JSON. A board stack supplies material and geometry inputs
+independently of IC device models and RC tables.
+
+```python
+from pathlib import Path
+from google.protobuf.json_format import MessageToJson
+from kpex.pcb_stackup import StackConflictPolicy, load_board_stackup
+
+selection = load_board_stackup("JLC04161H-7628", "fabrication",
+                               job=Path("board-job.gbrjob"),
+                               conflicts=StackConflictPolicy.PREFER_JOB)
+Path("selected.pb.json").write_text(MessageToJson(selection), encoding="utf-8")
+```
+
+Save the selected dataset with the scene for its value sources, assumptions
+and job conflicts. `board_stack_sha256` identifies that dataset. For a rectangular maskless coupon,
+`bare_board_file(selection, units, domain, reference)` builds the physical
+profiles before the caller adds conductor shapes and terminals.
+
+The [Gerber Job format, section 2.5](https://www.ucamco.com/files/downloads/file_en/435/gerber-job-format-specification-revision-2020-08_en.pdf#page=11)
+orders plies top to bottom. Missing permittivities retain the chosen
+scenario's values. Job foil thickness excludes added plating. Preferring
+a different job value uses this base thickness for the modeled conductor
+and records the assumption. A single mask thickness remains separate from
+the over-copper and over-laminate dimensions. When nominal and requested
+finished thicknesses differ, preferring the job requires a full set of
+ply thicknesses. The selected values determine each successive elevation.
+
 ## Finite electrostatic references in `PEX25D`
 
 A PCB coupon can use drawn copper at reference potential. Declare

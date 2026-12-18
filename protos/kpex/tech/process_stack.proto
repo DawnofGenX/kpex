@@ -137,5 +137,56 @@ message ProcessStackInfo {
 
     }
     
-    repeated LayerInfo layers = 100;
+    repeated LayerInfo layers = 100;  // IC stack.
+    BoardStackup board_stackup = 110;  // Standalone laminate stack, mutually exclusive with layers.
+}
+
+// Each numerical value names its evidence in TechnologyDataset.provenance.
+// Units are fixed by the containing field, including for job measurements.
+message BoardStackValue {
+    optional double value = 1;
+    repeated string source_ids = 2;
+}
+
+message BoardFoil {
+    // At an etched inner foil, resin from the adjoining prepreg fills the
+    // copper clearance. The named dielectric layer supplies its permittivity.
+    // On an outside face an empty value leaves background in the clearance.
+    string clearance_dielectric_layer = 1;
+}
+
+message BoardLayer {
+    string name = 1;
+    BoardStackValue z_um = 2;  // Absolute bottom face; the list is bottom-to-top.
+    BoardStackValue thickness_um = 3;
+    repeated string material_source_ids = 6;
+    oneof material {
+        BoardFoil copper = 4;
+        string dielectric_material = 5;
+    }
+}
+
+message BoardSolderMask {
+    BoardStackValue relative_permittivity = 1;
+    BoardStackValue over_copper_um = 2;
+    BoardStackValue over_laminate_um = 3;
+    BoardStackValue base_thickness_um = 4;  // Optional unqualified Gerber Job coating thickness.
+}
+
+message BoardMaterialScenario {
+    string id = 1;
+    // Keys are dielectric layer names, allowing two plies of the same
+    // material to have different values in the fabrication job.
+    map<string, BoardStackValue> relative_permittivity = 2;
+    BoardSolderMask top_mask = 3;
+    BoardSolderMask bottom_mask = 4;
+}
+
+message BoardStackup {
+    repeated BoardLayer layers = 1;
+    repeated BoardMaterialScenario material_scenarios = 2;
+    // The manufacturer's nominal finished-board thickness and the order's
+    // requested finished thickness are independent of individual ply values.
+    BoardStackValue nominal_finished_thickness_um = 3;
+    BoardStackValue job_finished_thickness_um = 4;
 }

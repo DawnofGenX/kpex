@@ -111,6 +111,8 @@ class TechInfo:
 
     @staticmethod
     def validate_tech_def(tech: tech_pb2.Technology, source: str):
+        if tech.process_stack.HasField('board_stackup'):
+            raise TechDefError(f'Board laminate in {source} requires standalone physical-stack selection')
         jsonpb_path = source
         # Checked here rather than where a name is used: by then the collision
         # has already happened, and what it cost is no longer visible.
