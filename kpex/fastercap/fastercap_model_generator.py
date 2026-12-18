@@ -824,7 +824,7 @@ class FasterCapModelGenerator:
         """
         return list(self._conductor_panels())
 
-    def write_fastcap(self, output_dir_path: str, prefix: str) -> List[str]:
+    def write_fastcap(self, output_dir_path: str, prefix: str, *, comments: Sequence[str] = ()) -> List[str]:
         """Return the paths written, with the primary list file first."""
         max_filename_length: Optional[int] = None
         try:
@@ -836,6 +836,7 @@ class FasterCapModelGenerator:
         written: List[str] = []
         file_num = 0
         lst_file: List[str] = [f"* k_void={'%.12g' % self.k_void}"]
+        lst_file.extend(f'* {line}' for line in comments)
 
         for k, data in self.diel_data.items():
             if len(data) == 0:

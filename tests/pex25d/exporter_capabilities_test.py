@@ -67,9 +67,11 @@ def test_class_query_does_not_require_construction_and_subclasses_can_extend():
 def test_builtin_classes_declare_only_implemented_contracts():
     ground = frozenset({SceneCapability.GROUND_CUTOUTS, SceneCapability.ELECTRICAL_IDENTITY})
     assert STLSceneExporter.supported_capabilities() == ground
-    assert FasterCapSceneExporter.supported_capabilities() == ground | frozenset({
-        SceneCapability.CAPACITANCE_ACCOUNTING})
-    assert FastCap2SceneExporter.supported_capabilities() == FasterCapSceneExporter.supported_capabilities()
+    common = ground | {SceneCapability.CAPACITANCE_ACCOUNTING}
+    assert FastCap2SceneExporter.supported_capabilities() == common
+    assert FasterCapSceneExporter.supported_capabilities() == common | {
+        SceneCapability.FINITE_REFERENCE, SceneCapability.DIELECTRIC_SLABS,
+        SceneCapability.DIELECTRIC_SLAB_FOOTPRINTS}
 
 
 # Two capabilities the ground fixture needs and one independent capability.
@@ -217,3 +219,10 @@ def test_builtin_exporter_rejects_pcb_before_writing(exporter: Any, finite_refer
     with pytest.raises(pex25d.ExportError, match='finite-reference'):
         exporter().export(finite_reference_scene, output_dir_path=str(output))
     assert not output.exists()
+
+
+def test_direct_fastercap_builder_accepts_finite_copper(finite_reference_scene: Any):
+    from kpex.fastercap.pex25d_exporter import FasterCapModelOptions, build_fastercap_model
+
+    model = build_fastercap_model(finite_reference_scene, FasterCapModelOptions(), 'fastercap')
+    assert set(model.conductor_names()) == {'SIG', 'GND'}

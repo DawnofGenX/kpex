@@ -40,8 +40,11 @@ from fractions import Fraction
 from typing import *
 
 from ..log import debug, info, warning
-from ..plugin_api.v1 import ExportError, GroundGeometryError, SceneSolid, SolidKind, scene_solids
+from ..plugin_api.v1 import (ExportError, GroundGeometryError, SceneSolid, SolidKind,
+                             require_scene_capabilities, scene_solids)
 from .fastercap_model_generator import FasterCapModelBuilder, FasterCapModelGenerator
+from .pcb_reference import FasterCapPCBReference, material_names
+from ..klayout.native_coordinates import is_supported_native_coordinate
 
 if TYPE_CHECKING:
     from .pex25d_exporter import FasterCapModelOptions
@@ -53,11 +56,17 @@ class PEX25DFasterCapModelBuilder:
     """Convert one scene and its export settings into solver geometry."""
 
     def __init__(self, scene: PEX25DScene, options: FasterCapModelOptions):
+        from .pex25d_exporter import FasterCapSceneExporter
+
+        # This builder also serves callers that never go through exporter dispatch.
+        require_scene_capabilities(FasterCapSceneExporter, scene, FasterCapSceneExporter.name)
         self.scene = scene
         self.options = options
         from ..pex25d.accounting import SceneCapacitanceMap
         self.accounting = SceneCapacitanceMap(scene)
-        self.body_names = self.accounting.body_names
+        self.pcb = FasterCapPCBReference.from_scene(scene)
+        self.material_names = material_names(scene)
+        self.body_names = self.pcb.body_names if self.pcb else self.accounting.body_names
 
     def build(self) -> FasterCapModelGenerator:
         from ..pex25d.exporters import validate_export_scene
@@ -71,7 +80,7 @@ class PEX25DFasterCapModelBuilder:
         background = self.scene.background
         if not self.scene.HasField('background'):
             raise ExportError("The scene declares no background dielectric")
-        if not self.scene.HasField('ground_plane'):
+        if not self.scene.HasField('ground_plane') and not self.pcb:
             warning("The scene declares no ground plane")
 
         solids = scene_solids(self.scene, field_margin_um=self.options.field_margin_um)
@@ -85,13 +94,19 @@ class PEX25DFasterCapModelBuilder:
         # Ascending wrap depth, which the resolver already established, so that
         # the generator's own precedence matches the occupancy rule.
         for dielectric in self.scene.dielectrics:
-            builder.add_material(name=dielectric.name, k=dielectric.permittivity)
+            name = self.material_names[dielectric.name]
+            if name is not None:
+                builder.add_material(name=name, k=dielectric.permittivity)
         for solid in solids.solids:
             self.add_solid(builder, solid, solids.grid_um)
 
+        if self.pcb and self.pcb.enclosure_conductor:
+            self.pcb.add_enclosure(self.scene, builder, solids.grid_um)
         generator = builder.generate()
         if generator is None:
             raise ExportError("The scene produced no geometry")
+        if self.pcb and not generator.conductor_names():
+            raise ExportError("A finite-reference deck requires conductor panels")
         return generator
 
     def add_solid(self, builder: FasterCapModelBuilder, solid: SceneSolid, grid_um: Fraction):
@@ -99,7 +114,13 @@ class PEX25DFasterCapModelBuilder:
             return float(grid_units * grid_um)
 
         for prism in solid.prisms:
-            z, height = um(prism.zlow), um(prism.zhigh - prism.zlow)
+            # Check integer coordinates before conversion can round two faces
+            # to the same elevation. Vertical panels also need a native span.
+            height_units = prism.zhigh - prism.zlow
+            if not all(is_supported_native_coordinate(v) for v in (prism.zlow, prism.zhigh, height_units)):
+                raise ExportError(f"FasterCap solid '{solid.name}' exceeds the meshing grid: "
+                                  f"Z from {prism.zlow} to {prism.zhigh}")
+            z, height = um(prism.zlow), um(height_units)
             match solid.kind:
                 case SolidKind.GROUND_PLANE:
                     info(f"Ground plane {solid.name}: z={z}, height={height}")
@@ -109,15 +130,17 @@ class PEX25DFasterCapModelBuilder:
                 case SolidKind.CONDUCTOR:
                     # A FLOATING conductor belongs to no net and is solved under its own
                     # shortname; everything else is reported per net.
-                    name = self.accounting.conductor_name(solid.conductor, solid.conductor_region)
+                    name = (self.body_names[solid.body] if self.pcb else
+                            self.accounting.conductor_name(solid.conductor, solid.conductor_region))
                     debug(f"Conductor {name}, layer {solid.conductor_region.layer}: "
                           f"z={z}, height={height}")
                     builder.add_conductor(net_name=name, layer=prism.region, z=z, height=height,
                                           group_name=self.body_names[solid.body])
                 case SolidKind.DIELECTRIC:
                     info(f"Dielectric {solid.name}: z={z}, height={height}")
-                    builder.add_dielectric(material_name=solid.name, layer=prism.region,
-                                           z=z, height=height)
+                    material = self.material_names[solid.name]
+                    if material is not None:
+                        builder.add_dielectric(material_name=material, layer=prism.region, z=z, height=height)
                 case _:
                     raise NotImplementedError(f"FasterCap export of {solid.kind!r} solids "
                                               f"is not implemented")
