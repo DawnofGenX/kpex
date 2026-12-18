@@ -31,11 +31,7 @@ import pytest
 
 from kpex.gerber import GerberError, read_artwork
 from kpex.gerber.connectivity import BoardConnectivity, TerminalSeed, reconstruct_nets
-from tests.gerber.fixtures import board, box, image, rectangle, write_job
-
-
-def nc(function: str, moves: str, *, units: str = 'METRIC', header: str = '', diameter: str = '0.5') -> str:
-    return f'M48\n; #@! TF.FileFunction,{function}\n{header}{units}\nT01C{diameter}\n%\nG90\nG05\nT01\n{moves}\nM30\n'
+from tests.gerber.fixtures import board, box, image, nc, rectangle, write_job
 
 
 def flash(x: int, y: int, name: Optional[str] = None) -> str:
@@ -403,25 +399,79 @@ def test_gerber_tool_must_survive_the_grid(tmp_path: Path):
 
 
 @pytest.mark.parametrize('role', ['Plated,1,2,PTH', 'NonPlated,1,2,NPTH'])
-def test_closed_xnc_rout_cannot_leave_a_copper_island(tmp_path: Path, role: str):
+@pytest.mark.parametrize('end,closed', [
+    ('G01X1.5Y2.5', True),                          # exact return
+    ('M16\nG00X1.5Y3.5\nM15\nG01X1.5Y2.5', True),  # separate rout
+    ('G01X1.5Y2.4', True),                          # crosses the first side
+    ('G01X1.5Y2.55', True),                         # tool overlaps across the gap
+    ('G01X1.5Y2.8', False),                         # material still connects through the gap
+    ('M16\nG00X1.5Y2.5\nM15\nG01X1.5Y2', False),   # reposition with the tool lifted
+])
+def test_xnc_rout_removes_only_enclosed_material(tmp_path: Path, role: str, end: str, closed: bool):
     outline = 'G00X1.5Y2.5\nM15\nG01X2.5Y2.5\nG01X2.5Y3.5\nG01X1.5Y3.5'
-    # Lifting and repositioning does not cut the fourth side of the square.
-    opened = nc(role, outline + '\nM16\nG00X1.5Y2.5\nM15\nG01X1.5Y2.5\nG01X1.5Y2\nM16', diameter='0.2')
-    result = drill_job(tmp_path, opened, 'xnc')
-    assert (box(1.45, 2.8, 1.55, 3.2) & result.bores).is_empty()
+    result = drill_job(tmp_path, nc(role, f'{outline}\n{end}\nM16', diameter='0.2'), 'xnc')
+    # The 0.2 mm tool sweeps a 1 mm square on 2 mm pads on both foils.
+    centre = box(1.7, 2.7, 2.3, 3.3)
+    if not closed:
+        assert (centre & result.bores).is_empty()
+    else:
+        assert (centre - result.bores).is_empty()
     assert (box(2.45, 2.8, 2.55, 3.2) - result.bores).is_empty()
-    assert len(result.components) == (1 if role.startswith('Plated,') else 2)
+    assert (box(2.66, 2.8, 2.8, 3.2) & result.bores).is_empty()
+    if role.startswith('Plated,'):
+        wall = result.components[0].barrel
+        assert len(result.components) == 1
+        assert (box(2.605, 2.8, 2.62, 3.2) - wall).is_empty()
+        if closed:
+            assert (box(1.55, 2.55, 2.45, 3.45) & wall).is_empty()
+    else:
+        assert len(result.components) == 2 and all(c.barrel.is_empty() for c in result.components)
 
-    closed = nc(role, outline + '\nG01X1.5Y2.5\nM16', diameter='0.2')
-    with pytest.raises(GerberError, match=r'holes\.xnc:14: closed drill rout'):
-        drill_job(tmp_path, closed, 'xnc')
+
+@pytest.mark.parametrize('suffix', ['xnc', 'gbr'])
+def test_separate_slots_can_enclose_a_cutout(tmp_path: Path, suffix: str):
+    files = board(image('Copper,L1,Top', flash(2, 3)), bottom=image('Copper,L2,Bot', flash(2, 3)))
+    role = 'Plated,1,2,PTH'
+    if suffix == 'xnc':
+        path = 'G00X1.5Y2.5\nM15\nG01X2.5Y2.5\nG01X2.5Y3.5\nG01X1.5Y3.5\nM16'
+        files['first.xnc'] = nc(role, path, diameter='0.2')
+        files['second.xnc'] = nc(role, 'X1.5Y3.5G85X1.5Y2.5', diameter='0.2')
+    else:
+        sides = rectangle(1500000, 2500000, 2500000, 3500000).splitlines()
+        sides.insert(-1, 'X1500000Y3500000D02*')
+        files['slots.gbr'] = image(role, 'D10*\n' + '\n'.join(sides), definitions='%ADD10C,0.2*%')
+    result = reconstruct_nets(read_artwork(write_job(tmp_path, files)), plating_um=25)
+    assert (box(1.7, 2.7, 2.3, 3.3) - result.bores).is_empty()
+    assert len(result.components) == 1
+
+
+def test_xnc_closed_rout_with_quarter_circles_and_drills(tmp_path: Path):
+    # XNC 2021.11 §2.8: a 1 mm cutter, two 1 mm radius corners and a
+    # straight slot and drill hits in the material that falls out.
+    path = ('X8.01Y4.8\nG00X8.01Y3.825\nM15\nG01X6.54Y3.825\nM16\n'
+            'G00X5.0Y2.6\nM15\nG03X6.0Y1.6A1.0\nG01X11.0Y1.6\nG01X11.0Y5.0\n'
+            'G03X10.0Y6.0A1.0\nG01X5.0Y6.0\nG01X5.0Y2.6\nM16')
+    result = drill_job(tmp_path, nc('NonPlated,1,2,NPTH', path, diameter='1.0'), 'xnc')
+    # The lower-left corner is centred at (6, 2.6) with outer radius 1.5 mm.
+    assert (box(5.1, 1.7, 10.9, 5.9) - result.bores).is_empty()
+    assert (box(4.6, 1.2, 4.8, 1.4) & result.bores).is_empty()
+    assert (box(7, 1.15, 8, 1.25) - result.bores).is_empty()
+    assert (box(7, 0.9, 8, 1.05) & result.bores).is_empty()
 
 
 def test_xnc_arcs_returning_to_an_intermediate_vertex_close_a_rout(tmp_path: Path):
-    # The final point rounds to the first arc's start on the 1 nm artwork grid.
     path = 'G00X1Y3\nM15\nG01X1.5Y3\nG03X2.5Y3A0.5\nG01X2.5Y3\nG03X1.5000001Y3A0.5\nM16'
-    with pytest.raises(GerberError, match=r'holes\.xnc:14: closed drill rout'):
-        drill_job(tmp_path, nc('Plated,1,2,PTH', path, diameter='0.2'), 'xnc')
+    result = drill_job(tmp_path, nc('Plated,1,2,PTH', path, diameter='0.2'), 'xnc')
+    assert (box(1.75, 2.75, 2.25, 3.25) - result.bores).is_empty()
+    assert len(result.components) == 1
+
+
+def test_cut_splitting_board_needs_an_unambiguous_profile(tmp_path: Path):
+    # The finished cut reaches opposite edges. Neither half is an
+    # enclosed island, and there is no way to choose the retained board.
+    path = 'G00X0.001Y4\nM15\nG01X11.999Y4\nM16'
+    with pytest.raises(GerberError, match='connected board'):
+        drill_job(tmp_path, nc('NonPlated,1,2,NPTH', path, diameter='0.002'), 'xnc')
 
 
 def plated_rout(tmp_path: Path, path: str) -> BoardConnectivity:

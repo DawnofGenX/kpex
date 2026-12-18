@@ -35,6 +35,10 @@ def image(function: str, drawing: str = '', *, definitions: str = '%ADD10R,2X2*%
                       f'%TF.FilePolarity,{polarity}*%', definitions, drawing, 'M02*'))
 
 
+def nc(function: str, moves: str, *, units: str = 'METRIC', header: str = '', diameter: str = '0.5') -> str:
+    return f'M48\n; #@! TF.FileFunction,{function}\n{header}{units}\nT01C{diameter}\n%\nG90\nG05\nT01\n{moves}\nM30\n'
+
+
 def rectangle(left: int, bottom: int, right: int, top: int) -> str:
     return (f'X{left}Y{bottom}D02*\nX{right}Y{bottom}D01*\nX{right}Y{top}D01*\n'
             f'X{left}Y{top}D01*\nX{left}Y{bottom}D01*')

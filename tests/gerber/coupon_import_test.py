@@ -38,7 +38,7 @@ from kpex_protobuf.kpex.gerber.coupon_import_pb2 import GerberCouponSettings
 from kpex_protobuf.kpex.pex25d.pex25d_scene_pb2 import PEX25DScene
 from tests.common.cli_runner import run_cli, run_cli_process
 from tests.common.exported_surfaces import exported_surface_summary
-from tests.gerber.fixtures import board, box, image, rectangle, write_job
+from tests.gerber.fixtures import board, box, image, nc, rectangle, write_job
 
 
 def four_layer_job() -> Dict[str, str]:
@@ -253,6 +253,30 @@ def test_internal_profile_cutout_removes_laminate_without_drill_artwork(tmp_path
     core, = [s for s in scene_solids(scene, field_margin_um=0).solids if s.name == 'Core']
     section, = core.prisms
     assert (section.region ^ (box(0, 0, 12, 8) - box(9, 6, 9.4, 6.4))).is_empty()
+
+
+def test_closed_xnc_rout_removes_copper_laminate_and_masks(tmp_path: Path):
+    inputs = four_layer_job()
+    inputs['top-mask.gbr'] = image('Soldermask,Top', polarity='Negative')
+    inputs['bottom-mask.gbr'] = image('Soldermask,Bot', polarity='Negative')
+    # The routed opening surrounds an existing cutout at the centre of a pad.
+    inside = rectangle(7900000, 3900000, 8100000, 4100000)
+    inputs['edge.gbr'] = inputs['edge.gbr'].replace('M02*', inside + '\nM02*')
+    path = 'G00X7.5Y3.5\nM15\nG01X8.5Y3.5\nG01X8.5Y4.5\nG01X7.5Y4.5\nG01X7.5Y3.5\nM16'
+    inputs['holes.xnc'] = nc('Plated,1,4,PTH', path, diameter='0.2')
+    settings = coupon_settings()
+    settings.hole_free = settings.bare_board = False
+    settings.plating_um = 25
+    scene = import_coupon(tmp_path, inputs, settings)
+    solids = scene_solids(scene, field_margin_um=0).solids
+    # All modeled material must clear the opening, including the island
+    # between the profile cutout and the tool's inner edge.
+    assert all((prism.region & box(7.5, 3.5, 8.5, 4.5)).is_empty()
+               for solid in solids for prism in solid.prisms)
+    core, = [s for s in solids if s.name == 'Core']
+    section, = core.prisms
+    assert (box(8.65, 3.8, 8.7, 4.2) - section.region).is_empty()
+    assert (box(8.605, 3.8, 8.62, 4.2) & section.region).is_empty()
 
 
 def test_two_layer_mask_opening_and_copper_interfaces_in_fastercap_deck(tmp_path: Path):
