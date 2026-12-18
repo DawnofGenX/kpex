@@ -78,7 +78,7 @@ class Resolver:
         self.profiles: Dict[str, Profile] = {}
         self.dielectrics_by_name: Dict[str, Any] = {}
         self.chains: Dict[str, ChainInfo] = {}
-        self.resolved_dielectric_z: Dict[str, Tuple[int, int]] = {}
+        self.dielectric_profiles: Dict[str, Tuple[int, int]] = {}
 
     # ---------------------------------------------------------- diagnostics
 
@@ -333,12 +333,12 @@ class Resolver:
         self.chains[name] = info
         return info
 
-    def wrapped_extent(self, name: str) -> Optional[Tuple[int, int]]:
-        """The z extent of whatever a dielectric is built on."""
+    def wrapped_profile(self, name: str) -> Optional[Tuple[int, int]]:
+        """Bottom and top over the root, excluding the height on the field."""
         profile = self.profiles.get(name)
         if profile is not None:
             return profile.zlow, profile.zhigh
-        return self.resolved_dielectric_z.get(name)
+        return self.dielectric_profiles.get(name)
 
     def declare_dielectric_names(self) -> None:
         """
@@ -393,14 +393,16 @@ class Resolver:
         ordered.sort(key=lambda entry: entry[0])
 
         for _, dielectric, info in ordered:
-            extent = self.resolve_dielectric_extent(dielectric, kinds)
-            if extent is None:
+            profile = self.resolve_dielectric_profile(dielectric, kinds)
+            if profile is None:
                 continue
+            extent = (_conformal_extent(profile, dielectric.conformal)
+                      if dielectric.kind == kinds.DIELECTRIC_KIND_CONFORMAL else profile)
             if not _fits_grid(extent):
                 self.diagnose('PEX25D-E0251', f"Dielectric '{dielectric.name}' extends beyond signed 64-bit "
                               "grid coordinates", source=dielectric)
                 continue
-            self.resolved_dielectric_z[dielectric.name] = extent
+            self.dielectric_profiles[dielectric.name] = profile
 
             resolved = scene.dielectrics.add()
             resolved.name = dielectric.name
@@ -434,15 +436,15 @@ class Resolver:
             self.diagnose('PEX25D-E0213',
                           "No DIELECTRIC_BACKGROUND: PEX25D requires exactly one")
 
-    def resolve_dielectric_extent(self,
-                                  dielectric: Any,
-                                  kinds: Any) -> Optional[Tuple[int, int]]:
+    def resolve_dielectric_profile(self,
+                                   dielectric: Any,
+                                   kinds: Any) -> Optional[Tuple[int, int]]:
         if dielectric.kind == kinds.DIELECTRIC_KIND_SLAB:
             return dielectric.slab.zlow, dielectric.slab.zhigh
         if dielectric.kind == kinds.DIELECTRIC_KIND_SIMPLE:
             simple = dielectric.simple
-            below = self.wrapped_extent(simple.between_below)
-            above = self.wrapped_extent(simple.between_above)
+            below = self.wrapped_profile(simple.between_below)
+            above = self.wrapped_profile(simple.between_above)
             for name, extent in ((simple.between_below, below),
                                  (simple.between_above, above)):
                 if extent is None:
@@ -464,10 +466,10 @@ class Resolver:
             if problem is not None:
                 self.diagnose('PEX25D-E0218', problem, source=dielectric)
                 return None
-            wrapped = self.wrapped_extent(dielectric.wraps)
+            wrapped = self.wrapped_profile(dielectric.wraps)
             if wrapped is None:
                 return None
-            return _conformal_extent(wrapped, dielectric.conformal)
+            return _conformal_profile(wrapped, dielectric.conformal)
 
         self.diagnose('PEX25D-E0214',
                       f"Dielectric '{dielectric.name}' has no kind",
@@ -672,7 +674,7 @@ class Resolver:
 
         return tuple(bounds) if bounds else None
 
-    def resolve_domain(self, scene: Any) -> None:
+    def resolve_domain(self, scene: Any):
         origins = pex25d_scene_pb2().ResolvedDomain
         bounds = self.geometry_bounds(scene)
         which = self.file.WhichOneof('domain')
@@ -682,7 +684,8 @@ class Resolver:
         if bounds is not None:
             if not _fits_grid(bounds):
                 self.diagnose('PEX25D-E0251', 'Finite geometry extends beyond signed 64-bit grid coordinates')
-                return
+                # No representable domain exists for the scene checks below.
+                raise ResolveError('Finite geometry exceeds the coordinate range')
             fill_box3d(scene.domain.geometry_bounds, *bounds)
 
         if which is None:
@@ -743,11 +746,16 @@ def _fits_grid(values: Iterable[int]) -> bool:
     return all(-(2 ** 63) <= value < 2 ** 63 for value in values)
 
 
-def _conformal_extent(wrapped: Tuple[int, int], film: Any) -> Tuple[int, int]:
-    # The field thickness starts at the wrapped bottom face. Above the
-    # wrapped object the same film starts at its top face.
+def _conformal_profile(wrapped: Tuple[int, int], film: Any) -> Tuple[int, int]:
+    # Only the thicknesses above the root accumulate up the wrap chain.
     low, high = wrapped
-    return low, max(high + film.thickness_over_wrapped, low + film.thickness_on_field)
+    return low, high + film.thickness_over_wrapped
+
+
+def _conformal_extent(profile: Tuple[int, int], film: Any) -> Tuple[int, int]:
+    # Each film specifies its own field top relative to the root bottom.
+    low, high = profile
+    return low, max(high, low + film.thickness_on_field)
 
 
 def _finite_film_problems(scene: Any) -> Iterator[str]:
@@ -762,8 +770,9 @@ def _finite_film_problems(scene: Any) -> Iterator[str]:
             yield f"Film '{film.name}' must WRAP a layer or a preceding conformal film"
             continue
         root, depth, extent = wrapped
-        expected = _conformal_extent(extent, film)
-        profiles[film.name] = root, depth + 1, expected
+        profile = _conformal_profile(extent, film)
+        profiles[film.name] = root, depth + 1, profile
+        expected = _conformal_extent(profile, film)
         if (film.root, film.wrap_depth) != (root, depth + 1):
             yield f"Film '{film.name}' has inconsistent root or depth for WRAPS '{film.wraps}'"
         if (film.zlow, film.zhigh) != expected:

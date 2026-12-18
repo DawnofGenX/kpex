@@ -38,7 +38,7 @@ from kpex.pex25d.resolver import resolve
 from kpex.pex25d.validator import validate
 from kpex.pex25d.writer import write_pex25d_text
 from kpex.plugin_api.v1 import PEX25DSceneExporter, SceneCapability, SolidKind, scene_solids
-from .pex25d_fixtures import MINIMAL, codes, read, replacing
+from .pex25d_fixtures import MINIMAL, codes, film, read, replacing
 
 
 COPLANAR = """PEX25D 1.0-rc2 REQUIRES CAPABILITIES FINITE_REFERENCE
@@ -454,3 +454,46 @@ def test_coating_top_overflow_is_reported_before_scene_assignment():
     assert validate(file).num_errors
     with pytest.raises(pex25d.ResolveError):
         resolve(file)
+
+
+def nested_films(inner_field: float, ceiling: float) -> Any:
+    source = replacing('DOMAIN_MARGIN X 5 Y 7 Z 3', f'DOMAIN_BOX LL -45 -7 -1.5 UR 55 107 {ceiling}', COPLANAR)
+    return read(source + film('inner', 'F.Cu', 0.1, 0.1, inner_field) + film('outer', 'inner', 0.2, 0.1, 2.6))
+
+
+@pytest.mark.parametrize('inner_field', [2.3, 2.4, 2.5])
+def test_outer_film_uses_separate_copper_and_field_tops(inner_field: float):
+    # At 2.4 the spurious inner-field-plus-over value would just fit.
+    # A further grid step still leaves the real outer surface unchanged.
+    scene = resolve(nested_films(inner_field, 1.6), strict=True)
+    outer = next(s for s in scene_solids(scene, field_margin_um=0).solids if s.name == 'outer')
+    # Above copper the top is 10 + 1 + 2. On the field it is -10 + 26.
+    assert sorted(p.zhigh for p in outer.prisms) == [13, 16, 16]
+    assert scene.dielectrics[1].zhigh == max(p.zhigh for p in outer.prisms)
+    with pytest.raises(pex25d.ResolveError):
+        resolve(nested_films(inner_field, 1.5))
+
+
+def test_binary_outer_film_accepts_actual_top_and_rejects_stale_top():
+    scene = resolve(nested_films(2.5, 2.0))
+    scene.dielectrics[1].zhigh = 16
+    restored = type(scene).FromString(scene.SerializeToString())
+    assert not validate(restored, strict=True).num_errors
+    validate_export_scene(restored)
+    scene.dielectrics[1].zhigh = 17
+    rejected_binary_scene(scene)
+
+
+def test_lateral_overflow_is_reported_once_for_each_input_form():
+    file = coated_coplanar(grounded=False)
+    minimum = -(2 ** 63)
+    # A ten-step coating can touch the lower coordinate limit exactly.
+    file.shapes[1].box.lower_left.x = minimum + 10
+    scene = resolve(file)
+    assert scene.domain.geometry_bounds.lower_left.x == minimum
+    file.shapes[1].box.lower_left.x -= 1
+    scene.conductors[1].regions[0].boxes[0].lower_left.x -= 1
+    for message in (file, type(scene).FromString(scene.SerializeToString())):
+        report = validate(message)
+        assert [d.message for d in report.diagnostics if 'signed 64-bit' in d.message] == [
+            'Finite geometry extends beyond signed 64-bit grid coordinates']
