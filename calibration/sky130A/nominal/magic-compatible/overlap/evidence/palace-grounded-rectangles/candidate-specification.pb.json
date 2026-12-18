@@ -1,0 +1,10 @@
+{
+  "fits": [
+    {
+      "overlap_fit_path": "fit-overlap.pb.json",
+      "qualification_path": "qualification.pb.json",
+      "study_path": "study.pb.json"
+    }
+  ],
+  "schema_version": 1
+}

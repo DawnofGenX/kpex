@@ -56,10 +56,18 @@ releases still require `klayout-pex` and belong in a separate environment.
 
 After that, you should be able to run `kpex --help`.
 
-New calibration runs require `FasterCap 6.4.0` or later for its numerical corrections.
-Ordinary extraction warns when an older version is used. Existing `6.3` numerical reports
-remain collectable with their recorded solver version and original precision. Recompute
-calibration measurements with the corrected solver before using them to fit coefficients.
+## Capacitance calibration
+
+Start with the [calibration studies](calibration/README.md) and the
+[nominal `sky130A` findings](calibration/sky130A/nominal/magic-compatible/README.md).
+The [nominal `sky130A` walkthrough](calibration/sky130A/nominal/magic-compatible/replay.md) replays saved
+3D results and fits the `met1` sidewall row offline. The optional end-to-end
+catalog export requires the original solver inputs.
+
+New calibration solves with `FasterCap` require version `6.4.0` or later for its
+numerical corrections. Ordinary extraction warns when an older version is used.
+Existing `6.3` numerical reports remain collectable at their recorded precision.
+Recompute those measurements with the corrected solver before fitting coefficients.
 
 ## Port labels
 
@@ -266,6 +274,10 @@ inside the corresponding pads. Layers are numbered from the top.
 - The air clearances start at the outermost material on each face. `OPEN` sets zero potential at infinity. For a finite grounded enclosure select `GROUNDED` and provide `electrical_reference.box` in integer nanometres. Its walls must contain the physical window, clear all copper and leave air above and below the board
 - For a custom stack replace `stack_preset` with `--supporting stack=stack.pb.json`. Conflicting job and preset data require an explicit `stack_conflicts` choice of `PREFER_JOB` or `PREFER_PRESET`
 - Use archive-relative paths in `file_mappings` for missing roles, for example `{"file_mappings":{"board/front.gbr":{"file_function":"Copper,L1,Top"}}}`
+
+The [line comparison](examples/pcb/microstrip/README.md) covers the open
+coplanar limit and two- and four-layer coupons. Export prepares inputs.
+Numerical results require separate solver runs and refinement checks.
 
 ## Technology and corner terminology
 

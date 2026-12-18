@@ -36,11 +36,12 @@ from kpex.rcx25.extraction_results import ExtractionResults, NetCoupleKey
 from kpex.rcx25.extractor import RCX25Extractor, prepare_exclusions
 from kpex.rcx25.pex_mode import PEXMode
 from kpex.tech_info import TechInfo
+from tests.common.calibration_study_evidence import STUDY_ROOT
 
 
 ROOT = Path(__file__).resolve().parents[2]
 EVIDENCE = ROOT / 'testdata/rcx25/sky130A/plate_displacement'
-ALIGNED_3X9 = (ROOT / 'examples/calibration/sky130-overlap/evidence/palace-eight-rectangles'
+ALIGNED_3X9 = (STUDY_ROOT / 'overlap/evidence/palace-eight-rectangles'
                / 'cases/plate_3x9/reference/terminal-C.csv')
 # Lower plate A stays at [0, width]. Multipliers for the motion of the left
 # and right boundaries of upper plate B, in units of the test displacement.

@@ -1,0 +1,995 @@
+{
+  "cases": [
+    {
+      "case_id": "plate_2x4",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "plate_2x4--m603-reference",
+      "refinements": [
+        {
+          "axis": "INITIAL_MESH_SIZE",
+          "collection_ids": [
+            "plate_2x4--edge-675",
+            "plate_2x4--edge-6375",
+            "plate_2x4--m603-reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "plate_2x4--m603-domain-21",
+            "plate_2x4--m603-domain-25",
+            "plate_2x4--m603-reference"
+          ]
+        },
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "plate_2x4--m603-solver-coarse",
+            "plate_2x4--m603-solver-medium",
+            "plate_2x4--m603-reference"
+          ]
+        },
+        {
+          "axis": "EXTERIOR_PADDING",
+          "collection_ids": [
+            "plate_2x4--m603-exterior-6",
+            "plate_2x4--m603-exterior-10",
+            "plate_2x4--m603-exterior-13",
+            "plate_2x4--m603-reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "plate_2x10",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "plate_2x10--m603-reference",
+      "refinements": [
+        {
+          "axis": "INITIAL_MESH_SIZE",
+          "collection_ids": [
+            "plate_2x10--edge-675",
+            "plate_2x10--edge-6375",
+            "plate_2x10--m603-reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "plate_2x10--m603-domain-21",
+            "plate_2x10--m603-domain-25",
+            "plate_2x10--m603-reference"
+          ]
+        },
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "plate_2x10--m603-solver-coarse",
+            "plate_2x10--m603-solver-medium",
+            "plate_2x10--m603-reference"
+          ]
+        },
+        {
+          "axis": "EXTERIOR_PADDING",
+          "collection_ids": [
+            "plate_2x10--m603-exterior-6",
+            "plate_2x10--m603-exterior-10",
+            "plate_2x10--m603-exterior-13",
+            "plate_2x10--m603-reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "plate_4x4",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "plate_4x4--m603-reference",
+      "refinements": [
+        {
+          "axis": "INITIAL_MESH_SIZE",
+          "collection_ids": [
+            "plate_4x4--edge-675",
+            "plate_4x4--edge-6375",
+            "plate_4x4--m603-reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "plate_4x4--m603-domain-21",
+            "plate_4x4--m603-domain-25",
+            "plate_4x4--m603-reference"
+          ]
+        },
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "plate_4x4--m603-solver-coarse",
+            "plate_4x4--m603-solver-medium",
+            "plate_4x4--m603-reference"
+          ]
+        },
+        {
+          "axis": "EXTERIOR_PADDING",
+          "collection_ids": [
+            "plate_4x4--m603-exterior-6",
+            "plate_4x4--m603-exterior-10",
+            "plate_4x4--m603-exterior-13",
+            "plate_4x4--m603-reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "plate_4x10",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "plate_4x10--m603-reference",
+      "refinements": [
+        {
+          "axis": "INITIAL_MESH_SIZE",
+          "collection_ids": [
+            "plate_4x10--edge-675",
+            "plate_4x10--edge-6375",
+            "plate_4x10--m603-reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "plate_4x10--m603-domain-21",
+            "plate_4x10--m603-domain-25",
+            "plate_4x10--m603-reference"
+          ]
+        },
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "plate_4x10--m603-solver-coarse",
+            "plate_4x10--m603-solver-medium",
+            "plate_4x10--m603-reference"
+          ]
+        },
+        {
+          "axis": "EXTERIOR_PADDING",
+          "collection_ids": [
+            "plate_4x10--m603-exterior-6",
+            "plate_4x10--m603-exterior-10",
+            "plate_4x10--m603-exterior-13",
+            "plate_4x10--m603-reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "plate_6x8",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "plate_6x8--m603-reference",
+      "refinements": [
+        {
+          "axis": "INITIAL_MESH_SIZE",
+          "collection_ids": [
+            "midpoint-28",
+            "plate_6x8--edge-6375",
+            "plate_6x8--m603-reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "plate_6x8--m603-domain-21",
+            "plate_6x8--m603-domain-25",
+            "plate_6x8--m603-reference"
+          ]
+        },
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "plate_6x8--m603-solver-coarse",
+            "plate_6x8--m603-solver-medium",
+            "plate_6x8--m603-reference"
+          ]
+        },
+        {
+          "axis": "EXTERIOR_PADDING",
+          "collection_ids": [
+            "plate_6x8--m603-exterior-6",
+            "plate_6x8--m603-exterior-10",
+            "plate_6x8--m603-exterior-13",
+            "plate_6x8--m603-reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "plate_6x12",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "plate_6x12--m603-reference",
+      "refinements": [
+        {
+          "axis": "INITIAL_MESH_SIZE",
+          "collection_ids": [
+            "plate_6x12--edge-675",
+            "plate_6x12--edge-6375",
+            "plate_6x12--m603-reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "plate_6x12--m603-domain-21",
+            "plate_6x12--m603-domain-25",
+            "plate_6x12--m603-reference"
+          ]
+        },
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "plate_6x12--m603-solver-coarse",
+            "plate_6x12--m603-solver-medium",
+            "plate_6x12--m603-reference"
+          ]
+        },
+        {
+          "axis": "EXTERIOR_PADDING",
+          "collection_ids": [
+            "plate_6x12--m603-exterior-6",
+            "plate_6x12--m603-exterior-10",
+            "plate_6x12--m603-exterior-13",
+            "plate_6x12--m603-reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "plate_3x9",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "plate_3x9--m603-reference",
+      "refinements": [
+        {
+          "axis": "INITIAL_MESH_SIZE",
+          "collection_ids": [
+            "plate_3x9--edge-675",
+            "plate_3x9--edge-6375",
+            "plate_3x9--m603-reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "plate_3x9--m603-domain-21",
+            "plate_3x9--m603-domain-25",
+            "plate_3x9--m603-reference"
+          ]
+        },
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "plate_3x9--m603-solver-coarse",
+            "plate_3x9--m603-solver-medium",
+            "plate_3x9--m603-reference"
+          ]
+        },
+        {
+          "axis": "EXTERIOR_PADDING",
+          "collection_ids": [
+            "plate_3x9--m603-exterior-6",
+            "plate_3x9--m603-exterior-10",
+            "plate_3x9--m603-exterior-13",
+            "plate_3x9--m603-reference"
+          ]
+        }
+      ]
+    },
+    {
+      "case_id": "plate_5x6",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "plate_5x6--m603-reference",
+      "refinements": [
+        {
+          "axis": "INITIAL_MESH_SIZE",
+          "collection_ids": [
+            "plate_5x6--edge-675",
+            "plate_5x6--edge-6375",
+            "plate_5x6--m603-reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "plate_5x6--m603-domain-21",
+            "plate_5x6--m603-domain-25",
+            "plate_5x6--m603-reference"
+          ]
+        },
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "plate_5x6--m603-solver-coarse",
+            "plate_5x6--m603-solver-medium",
+            "plate_5x6--m603-reference"
+          ]
+        },
+        {
+          "axis": "EXTERIOR_PADDING",
+          "collection_ids": [
+            "plate_5x6--m603-exterior-6",
+            "plate_5x6--m603-exterior-10",
+            "plate_5x6--m603-exterior-13",
+            "plate_5x6--m603-reference"
+          ]
+        }
+      ]
+    }
+  ],
+  "collections": [
+    {
+      "collection": {
+        "path": "collected/plate_2x4--edge-675/collection.pb.json",
+        "sha256": "7759a0053c2a6ab4d9621e1cd78b2fbf0880dba3c758c966d289d4e12f94ce0e"
+      },
+      "id": "plate_2x4--edge-675"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x4--edge-6375/collection.pb.json",
+        "sha256": "9e91499a6b6be213ba16c2b5fc404675394ee12a25b2b116e2fb14f4a424e100"
+      },
+      "id": "plate_2x4--edge-6375"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x4--m603-reference/collection.pb.json",
+        "sha256": "658fa8db70838a139200a6fadb1150d62aed1a50bade60c3f11df0b655b5e84d"
+      },
+      "id": "plate_2x4--m603-reference"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x4--m603-domain-21/collection.pb.json",
+        "sha256": "5aad97222a656dd89dd8d2c09a05d47675da1cbaf374a2c397845bead57c5f57"
+      },
+      "id": "plate_2x4--m603-domain-21"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x4--m603-domain-25/collection.pb.json",
+        "sha256": "46b6396236049d766baf951a7fa08ff685a063582b98ac38ccf1051bd6822fc8"
+      },
+      "id": "plate_2x4--m603-domain-25"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x4--m603-solver-coarse/collection.pb.json",
+        "sha256": "560b37116a1bae4fcbe5df823b40e1b6c4d1f1c08ba15659d1a8708ae2dbb541"
+      },
+      "id": "plate_2x4--m603-solver-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x4--m603-solver-medium/collection.pb.json",
+        "sha256": "180b34fff6d8fb09366e995bce9bf3740ada114146bcecc22d66361121d91921"
+      },
+      "id": "plate_2x4--m603-solver-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x4--m603-exterior-6/collection.pb.json",
+        "sha256": "7d356e5c43049b0c2746ea7061bd0fa9ee4570d317d2354bf27aa4037ff9100d"
+      },
+      "id": "plate_2x4--m603-exterior-6"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x4--m603-exterior-10/collection.pb.json",
+        "sha256": "2882062af7781d1fd1f34dc93d354cbd7f171979a2059533d607924be494a877"
+      },
+      "id": "plate_2x4--m603-exterior-10"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x4--m603-exterior-13/collection.pb.json",
+        "sha256": "4b762983df12717aa08daae9272943accbe607f934228f549c6722ec2213ac65"
+      },
+      "id": "plate_2x4--m603-exterior-13"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x10--edge-675/collection.pb.json",
+        "sha256": "930be2322440d63d81da5c2932b996e768543970face8fae4476b740242dbbd0"
+      },
+      "id": "plate_2x10--edge-675"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x10--edge-6375/collection.pb.json",
+        "sha256": "73abc0775decd8caea6383b2bc6e73d527508b3a83616427bd547203d41b50be"
+      },
+      "id": "plate_2x10--edge-6375"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x10--m603-reference/collection.pb.json",
+        "sha256": "f0206ce5b6c74b3c42020945d1eaa82a6a3da65582d4ce9b83fb08303a9867a0"
+      },
+      "id": "plate_2x10--m603-reference"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x10--m603-domain-21/collection.pb.json",
+        "sha256": "db203ad9203f578445fb7508b1c211e79ae246c77b107525e01b4aaabae63db3"
+      },
+      "id": "plate_2x10--m603-domain-21"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x10--m603-domain-25/collection.pb.json",
+        "sha256": "011d5a5b0dd357d9f729ffa03b49831e543a7c747de88a6b6f90bb6e0890fb3d"
+      },
+      "id": "plate_2x10--m603-domain-25"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x10--m603-solver-coarse/collection.pb.json",
+        "sha256": "62c07a26c14b59104590bb91ccdcaa927e399f7d9a113cd74ea3594f9cd02097"
+      },
+      "id": "plate_2x10--m603-solver-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x10--m603-solver-medium/collection.pb.json",
+        "sha256": "730c49b3fe2c916cadc912760d7320386faf25eaea1171b880ff45e6b4d01dd1"
+      },
+      "id": "plate_2x10--m603-solver-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x10--m603-exterior-6/collection.pb.json",
+        "sha256": "bec8a9a6db6b8e054778f1e1d4e36d182613ddcfda1509f4416ec6cf44a14f02"
+      },
+      "id": "plate_2x10--m603-exterior-6"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x10--m603-exterior-10/collection.pb.json",
+        "sha256": "fc3af75cfe7326c4dd9db237221cec60b8abce4b72c06ca6b5c9bce7fe885387"
+      },
+      "id": "plate_2x10--m603-exterior-10"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_2x10--m603-exterior-13/collection.pb.json",
+        "sha256": "e0922fe21d9db7b4abc410f3c1086e806684d488a25bc33e84d71aa244a61f26"
+      },
+      "id": "plate_2x10--m603-exterior-13"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_4x4--edge-675/collection.pb.json",
+        "sha256": "9794151feffc49dca9502236a0b309d8b6f5953538133a5d66219505abeb6843"
+      },
+      "id": "plate_4x4--edge-675"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_4x4--edge-6375/collection.pb.json",
+        "sha256": "b6bba32e1bdcaa70306a155a11d05999da52a4ec997f1036339bf8805bcec4d7"
+      },
+      "id": "plate_4x4--edge-6375"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_4x4--m603-reference/collection.pb.json",
+        "sha256": "d91c75667b86ee03830929e82b05a5bff24469cb398d66c2aabf654eddae22fd"
+      },
+      "id": "plate_4x4--m603-reference"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_4x4--m603-domain-21/collection.pb.json",
+        "sha256": "cb8c5e104d87227619120eb950c28f37101b5346a882ed658f16459afc9ac1a6"
+      },
+      "id": "plate_4x4--m603-domain-21"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_4x4--m603-domain-25/collection.pb.json",
+        "sha256": "0344182c0428908bec791995d52c0f18e1a81f99b03dd49be851b70c0e0b3ee7"
+      },
+      "id": "plate_4x4--m603-domain-25"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_4x4--m603-solver-coarse/collection.pb.json",
+        "sha256": "87c5a5991ab8d0ae3fd37de18914d9cfe11957910cb6d51aa2a180be941092c3"
+      },
+      "id": "plate_4x4--m603-solver-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_4x4--m603-solver-medium/collection.pb.json",
+        "sha256": "69c222f510860585aaa8ee5cd277d35cda74e1228824e58f2ce0437572b95630"
+      },
+      "id": "plate_4x4--m603-solver-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_4x4--m603-exterior-6/collection.pb.json",
+        "sha256": "198ee792255102a94f31b716ace6966f2d701c282ed08a514c89cf43f16dd904"
+      },
+      "id": "plate_4x4--m603-exterior-6"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_4x4--m603-exterior-10/collection.pb.json",
+        "sha256": "e7934d5968d8b84478802ac5418f06cad4f78e2b781fe6324513506311db0516"
+      },
+      "id": "plate_4x4--m603-exterior-10"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_4x4--m603-exterior-13/collection.pb.json",
+        "sha256": "aaf49d94b5e481e8b68bde1c8bad8a2aa5dd8dd193318f69ee82e32706582578"
+      },
+      "id": "plate_4x4--m603-exterior-13"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_4x10--edge-675/collection.pb.json",
+        "sha256": "7048f257258d05640ea306441946024eb10a8e975057cca6a19ca1635cc8f25d"
+      },
+      "id": "plate_4x10--edge-675"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_4x10--edge-6375/collection.pb.json",
+        "sha256": "b9783550a14c79c5a17bea2bc9a7d54f4ebe63c08e86e9f3959734458c926732"
+      },
+      "id": "plate_4x10--edge-6375"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_4x10--m603-reference/collection.pb.json",
+        "sha256": "9535c28f61d639d77fac8b105e34eef20ec3fba699913353c3c98bd6d1422c35"
+      },
+      "id": "plate_4x10--m603-reference"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_4x10--m603-domain-21/collection.pb.json",
+        "sha256": "a647073e6a1c5c4af71462b8b03826ba4f356eff8dc8a44951ef79d11e4c200d"
+      },
+      "id": "plate_4x10--m603-domain-21"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_4x10--m603-domain-25/collection.pb.json",
+        "sha256": "168200176ed49c9b93974f23776129ad6747bb23f1d69f072bc772347cb2a147"
+      },
+      "id": "plate_4x10--m603-domain-25"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_4x10--m603-solver-coarse/collection.pb.json",
+        "sha256": "4c5aa9771087563f221e96dd4e05287baea3601c09253b73fca4c35dfd97b580"
+      },
+      "id": "plate_4x10--m603-solver-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_4x10--m603-solver-medium/collection.pb.json",
+        "sha256": "fc2319cff4c23baf14c93db4cfebe02885c4871f974f6e12c0779c792079ced0"
+      },
+      "id": "plate_4x10--m603-solver-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_4x10--m603-exterior-6/collection.pb.json",
+        "sha256": "bb130c9716dc970ed8de605319453f2bddbd881f73caeebe1c09b0f2d828e629"
+      },
+      "id": "plate_4x10--m603-exterior-6"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_4x10--m603-exterior-10/collection.pb.json",
+        "sha256": "21ed560f3bea6348faf2af74756fc51b76c08bf64a63c6e7b91e7d61f512a29b"
+      },
+      "id": "plate_4x10--m603-exterior-10"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_4x10--m603-exterior-13/collection.pb.json",
+        "sha256": "d5105f5ea4661fad1f15a8d683bc277d11d29321e6ab2e016a03066725dd0fda"
+      },
+      "id": "plate_4x10--m603-exterior-13"
+    },
+    {
+      "collection": {
+        "path": "collected/midpoint-28/collection.pb.json",
+        "sha256": "52801e0da271f73bb076ec82942117e4f734155280d9fdd6666b57db7b0bdf32"
+      },
+      "id": "midpoint-28"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x8--edge-6375/collection.pb.json",
+        "sha256": "b5afb6372944173daf9c9ee596f43a3dfe9a35d41e15db63ab0de8007ca5f1f4"
+      },
+      "id": "plate_6x8--edge-6375"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x8--m603-reference/collection.pb.json",
+        "sha256": "4c73642165c8483fad8a2c22814c99259e43fbe721450d748c3994561f20e964"
+      },
+      "id": "plate_6x8--m603-reference"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x8--m603-domain-21/collection.pb.json",
+        "sha256": "c93dc7810f19f2c58a8f4e35b84210ae8b0454f093538daab72d722914201c91"
+      },
+      "id": "plate_6x8--m603-domain-21"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x8--m603-domain-25/collection.pb.json",
+        "sha256": "e72b2de4f6a9e8c7ac981e2c1f81d28d32f60841fa016d627a0ac6524b27d293"
+      },
+      "id": "plate_6x8--m603-domain-25"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x8--m603-solver-coarse/collection.pb.json",
+        "sha256": "11de7669697b4e059d875f0d6002f2727741a7f557485940ce7352d86bb786f8"
+      },
+      "id": "plate_6x8--m603-solver-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x8--m603-solver-medium/collection.pb.json",
+        "sha256": "e83b1f87e5545627e67bdd2104c9e9c18e51940ff447a1373766099408f5bc67"
+      },
+      "id": "plate_6x8--m603-solver-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x8--m603-exterior-6/collection.pb.json",
+        "sha256": "b422e4f7883312befa727262a2a18a502f398cfafb5b620376640df0c39aefeb"
+      },
+      "id": "plate_6x8--m603-exterior-6"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x8--m603-exterior-10/collection.pb.json",
+        "sha256": "045201997227878cb0f938cb1708c2c51ba555f3f27833800df624810579ce71"
+      },
+      "id": "plate_6x8--m603-exterior-10"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x8--m603-exterior-13/collection.pb.json",
+        "sha256": "0532cf4ed661027de8a5fc91abd79322b6c42d152cf60a76ff5968044562cd45"
+      },
+      "id": "plate_6x8--m603-exterior-13"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--edge-675/collection.pb.json",
+        "sha256": "ee2c2e5eb0a7ba290a8f1aa51c8f88ee350940b725f46b8174c9443a848bd0a4"
+      },
+      "id": "plate_6x12--edge-675"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--edge-6375/collection.pb.json",
+        "sha256": "58e5d23ff8b99c8c332063b66c9e6ce0ccbc247a47e29883da847757aab42a6d"
+      },
+      "id": "plate_6x12--edge-6375"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--m603-reference/collection.pb.json",
+        "sha256": "3ed907f83ac2108a1edcb7218a48cc78ff9c72728059e29f12be52943a6bcb50"
+      },
+      "id": "plate_6x12--m603-reference"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--m603-domain-21/collection.pb.json",
+        "sha256": "21bb141d2c7d8da7e4fe467f32e4c1c551988b81c8c10c8d06e06ead82606476"
+      },
+      "id": "plate_6x12--m603-domain-21"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--m603-domain-25/collection.pb.json",
+        "sha256": "8cb2f21d85a1379e2000f90b249b9c5999a9d309a6288cf5362fca01d09d3a7a"
+      },
+      "id": "plate_6x12--m603-domain-25"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--m603-solver-coarse/collection.pb.json",
+        "sha256": "b65a86565cba425bd1dce51ef58baff3e384b127b9b33a893f292a796bee1dca"
+      },
+      "id": "plate_6x12--m603-solver-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--m603-solver-medium/collection.pb.json",
+        "sha256": "ee5f3964c96208d488fd984381cfe58e74dcd7c6997326189ed19a8e6cb8ec0f"
+      },
+      "id": "plate_6x12--m603-solver-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--m603-exterior-6/collection.pb.json",
+        "sha256": "ed43df13899a208eb9fe717bb29a12efc04a9d837d89a4d1cb86e4ac5567048e"
+      },
+      "id": "plate_6x12--m603-exterior-6"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--m603-exterior-10/collection.pb.json",
+        "sha256": "b3032962958f8aabb6db2b8926829c9dbc9cae9b998b00fef6d5ffb6cd820887"
+      },
+      "id": "plate_6x12--m603-exterior-10"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_6x12--m603-exterior-13/collection.pb.json",
+        "sha256": "37cd3d1283d521e97669c79303bd024004c59eecd4b1b6c4999675bc0bd10d62"
+      },
+      "id": "plate_6x12--m603-exterior-13"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_3x9--edge-675/collection.pb.json",
+        "sha256": "fad6705147786bfc78a0cb97eef56041520d976c0fb82fe5cd8954c8d2ef9e9c"
+      },
+      "id": "plate_3x9--edge-675"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_3x9--edge-6375/collection.pb.json",
+        "sha256": "74ce517006f1d5b76bb68607ff3a00150e9578ee10b5a794a85ae4a029d95a12"
+      },
+      "id": "plate_3x9--edge-6375"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_3x9--m603-reference/collection.pb.json",
+        "sha256": "5c5941cea9a56a670160eafe0aa87f0aa1ca34bc6f3f8ab90c2dee83c0fca9ec"
+      },
+      "id": "plate_3x9--m603-reference"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_3x9--m603-domain-21/collection.pb.json",
+        "sha256": "20a884b6146b00970bc0c597fce5d99cab17f6efe8693ef92c33c8d3e6f0aac0"
+      },
+      "id": "plate_3x9--m603-domain-21"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_3x9--m603-domain-25/collection.pb.json",
+        "sha256": "9d70faf225b63cbc70cab70deaa1c5dd366a858065c68031f06451832f52952a"
+      },
+      "id": "plate_3x9--m603-domain-25"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_3x9--m603-solver-coarse/collection.pb.json",
+        "sha256": "1024963c52eb82732358ed5fb61372a4699acbd430e5b91ab0e96fb2dc0450f4"
+      },
+      "id": "plate_3x9--m603-solver-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_3x9--m603-solver-medium/collection.pb.json",
+        "sha256": "c9f59b07a3f183d5c362eeb992f51792f12eb93664fc71bb466741f2b5d078c8"
+      },
+      "id": "plate_3x9--m603-solver-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_3x9--m603-exterior-6/collection.pb.json",
+        "sha256": "f60eb61cccf458b47933b684e27cfa2d4d10a89997f844a364e71707077085b7"
+      },
+      "id": "plate_3x9--m603-exterior-6"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_3x9--m603-exterior-10/collection.pb.json",
+        "sha256": "85b9e3d3c42e2d46f699963f04a2a0e0df162845a9c544f061f486058f7fd7a0"
+      },
+      "id": "plate_3x9--m603-exterior-10"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_3x9--m603-exterior-13/collection.pb.json",
+        "sha256": "e440ab0f960900aa76b16cbf9c7e6fc2dfd50ed015c34cd416fb1317cd4ca5c7"
+      },
+      "id": "plate_3x9--m603-exterior-13"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_5x6--edge-675/collection.pb.json",
+        "sha256": "3e71f30f1c873184d81125aca36fe489b311dee90193cf878f384a8d7f3e3461"
+      },
+      "id": "plate_5x6--edge-675"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_5x6--edge-6375/collection.pb.json",
+        "sha256": "3d5e14bc35975a10443031f92b00e45b43348dd054b8066a4fb9c60008cc5e8f"
+      },
+      "id": "plate_5x6--edge-6375"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_5x6--m603-reference/collection.pb.json",
+        "sha256": "4964c5627f78272c07e4482a18afac69007f68b68ba55dfe89729ed36472e197"
+      },
+      "id": "plate_5x6--m603-reference"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_5x6--m603-domain-21/collection.pb.json",
+        "sha256": "642689d8460830511b7310fe228c2f6c523301de92e2505a003f967375eaeb51"
+      },
+      "id": "plate_5x6--m603-domain-21"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_5x6--m603-domain-25/collection.pb.json",
+        "sha256": "6a70d2e00de700144d649294334c40582a36cca8fb02f3cf4fb07c30086f251f"
+      },
+      "id": "plate_5x6--m603-domain-25"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_5x6--m603-solver-coarse/collection.pb.json",
+        "sha256": "cdcda836fcac7ded814bcd6ce4702856129cf6a0f5ed4016401b04ee09d4372e"
+      },
+      "id": "plate_5x6--m603-solver-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_5x6--m603-solver-medium/collection.pb.json",
+        "sha256": "ffee7b3b21251828d7f559953482e2b31545c9bb4b3fa81a3f0ad8eab642f638"
+      },
+      "id": "plate_5x6--m603-solver-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_5x6--m603-exterior-6/collection.pb.json",
+        "sha256": "5b5d53b52658db0d4deb1c5f05cdf9c153950f709ca681a1f2355dc4d5fcec80"
+      },
+      "id": "plate_5x6--m603-exterior-6"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_5x6--m603-exterior-10/collection.pb.json",
+        "sha256": "dbcf86023da3bc80dd1c8a456b5a6a175c592898443df0d7977b10eebd2d1fec"
+      },
+      "id": "plate_5x6--m603-exterior-10"
+    },
+    {
+      "collection": {
+        "path": "collected/plate_5x6--m603-exterior-13/collection.pb.json",
+        "sha256": "7db4780da2d07b79cdcfbd090cf4883997730aa87a125d9abace13063bdf2369"
+      },
+      "id": "plate_5x6--m603-exterior-13"
+    }
+  ],
+  "schema_version": 1,
+  "tolerance": {
+    "absolute_floor_f": 2e-18,
+    "relative_tolerance": 0.02
+  }
+}

@@ -32,7 +32,8 @@ regression, e.g. `poetry build` bypassing our build backend.
 Checks all symlinks within the `packages` of pyproject.toml, including those checked out
 as plain text files (Windows), see kpex_symlinks.py. Only uses the standard library (python >= 3.11).
 
-At least one wheel is required; any accompanying sdists are checked too.
+At least one wheel is required. Any accompanying sdists are checked too.
+Neither distribution may contain native calibration archives.
 
 Usage:
     python scripts/build/verify_dist.py [DIST_DIR]   (default: dist)
@@ -61,12 +62,18 @@ def is_regular_zip_member(member: zipfile.ZipInfo) -> bool:
     return file_type in (0, stat.S_IFREG)
 
 
+def is_calibration_archive(path: PurePosixPath) -> bool:
+    return path.name.endswith(('.tar.xz', '.tar.gz')) and 'calibration' in path.parts[:-1]
+
+
 def verify_wheel(wheel_path: Path, links: List[Link], package_dirs: PackageDirs) -> List[str]:
     errors = []
     with zipfile.ZipFile(wheel_path) as wheel:
         generated_names = []
         for member in wheel.infolist():
             path = PurePosixPath(member.filename)
+            if is_calibration_archive(path):
+                errors.append(f"{wheel_path.name}: unexpected calibration archive: {path}")
             if 'kpex_protobuf' in path.parts[:-1] and is_regular_zip_member(member):
                 generated_names.append(path.name)
         for suffix in ('.pb.json', '_pb2.py'):
@@ -91,7 +98,11 @@ def verify_wheel(wheel_path: Path, links: List[Link], package_dirs: PackageDirs)
 def verify_sdist(sdist_path: Path, links: List[Link]) -> List[str]:
     errors = []
     with tarfile.open(sdist_path) as sdist:
-        root = sdist.getnames()[0].split('/')[0]  # e.g. kpex-0.12.0
+        names = sdist.getnames()
+        root = names[0].split('/')[0]  # e.g. kpex-0.12.0
+        for name in names:
+            if is_calibration_archive(PurePosixPath(name)):
+                errors.append(f"{sdist_path.name}: unexpected calibration archive: {name}")
         for link, target in links:
             name = f"{root}/{link}"
             try:

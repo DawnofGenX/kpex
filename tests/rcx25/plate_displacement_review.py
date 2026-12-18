@@ -73,7 +73,7 @@ def displacement_review(bundle: Path) -> str:
         'Conductor `A` is the fixed `met1` plate. Conductor `B` is the moving `met2` plate. '
         'Both plates are 9 µm long. The common substrate is `subs`.',
         '',
-        f'All values in aF, with `--scale y` and a {NOMINAL_HALO_UM:g} µm halo. '
+        f'Values are in aF. The extractor uses `--scale y` and a side halo of `{NOMINAL_HALO_UM:g} µm`. '
         f'The budget extends the two-solver interval by {BUDGET_AF:g} aF on each side. '
         'Changes from alignment must also match any sign shared by both references. '
         'Residuals are prediction minus reference, in `Palace` / Cartesian order.',

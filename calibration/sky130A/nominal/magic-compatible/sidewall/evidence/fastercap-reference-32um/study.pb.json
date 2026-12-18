@@ -1,0 +1,104 @@
+{
+  "cases": [
+    {
+      "case_id": "met1_g280nm_l4um",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "domain-32",
+      "refinements": [
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-24",
+            "domain-28",
+            "domain-32"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "domain-32"
+          ]
+        },
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "domain-32"
+          ]
+        }
+      ]
+    }
+  ],
+  "collections": [
+    {
+      "collection": {
+        "path": "collections/domain-24/collection.pb.json",
+        "sha256": "ef0715424b84a9c52ec4101aa6edc51d8e938a6b33ef3b285feff4eeafa3247b"
+      },
+      "id": "domain-24"
+    },
+    {
+      "collection": {
+        "path": "collections/domain-28/collection.pb.json",
+        "sha256": "edaff207a06ca3ae903bc61c405c1b632b50b61ac976c0d21e24e2bc825f9c87"
+      },
+      "id": "domain-28"
+    },
+    {
+      "collection": {
+        "path": "collections/domain-32/collection.pb.json",
+        "sha256": "ce9fb8c961fb88addf6558997164ec43164a18ea2d5b28535bb6aeff827d8b06"
+      },
+      "id": "domain-32"
+    },
+    {
+      "collection": {
+        "path": "collections/mesh-coarse/collection.pb.json",
+        "sha256": "b4a09e7bcfb737b695c4c3325831b5f48c9744359cb9a2d54f8e1b30f5dc53da"
+      },
+      "id": "mesh-coarse"
+    },
+    {
+      "collection": {
+        "path": "collections/mesh-medium/collection.pb.json",
+        "sha256": "51d610b69f304bb0dc37b6fe534d21c6da0d3774deb60cf01ba15483991d8975"
+      },
+      "id": "mesh-medium"
+    },
+    {
+      "collection": {
+        "path": "collections/solver-coarse/collection.pb.json",
+        "sha256": "bff0ef8c3ab05c8f86dede5229e18f49de0ea5eab09634fed569680701209baa"
+      },
+      "id": "solver-coarse"
+    },
+    {
+      "collection": {
+        "path": "collections/solver-medium/collection.pb.json",
+        "sha256": "d1760a193bef0490465f4541a6fb5e315a933a9e2da60f37cb49b02399645e54"
+      },
+      "id": "solver-medium"
+    }
+  ],
+  "schema_version": 1,
+  "tolerance": {
+    "absolute_floor_f": 2e-18,
+    "relative_tolerance": 0.02
+  }
+}

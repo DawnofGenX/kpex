@@ -1,0 +1,134 @@
+{
+  "cases": [
+    {
+      "case_id": "plate_16x16",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "p2-size-1p25",
+      "refinements": [
+        {
+          "axis": "INITIAL_MESH_SIZE",
+          "collection_ids": [
+            "p2-mesh-coarse",
+            "p2-mesh-medium",
+            "p2-size-1p25"
+          ]
+        },
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "p2-125-solver-coarse",
+            "p2-125-solver-medium",
+            "p2-size-1p25"
+          ]
+        },
+        {
+          "axis": "EXTERIOR_PADDING",
+          "collection_ids": [
+            "p2-125-exterior-4",
+            "p2-125-exterior-8",
+            "p2-125-exterior-12",
+            "p2-size-1p25"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "p2-125-domain-small",
+            "p2-125-domain-medium",
+            "p2-125-domain-16",
+            "p2-size-1p25"
+          ]
+        }
+      ]
+    }
+  ],
+  "collections": [
+    {
+      "collection": {
+        "path": "collected/p2-mesh-coarse/collection.pb.json",
+        "sha256": "77bc1344bd1b946cafe831d19d694cc9aa28064f5d3104bbf482905d0ff570d3"
+      },
+      "id": "p2-mesh-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/p2-mesh-medium/collection.pb.json",
+        "sha256": "b6222ff205037ea5cf5ea4d6c6482fe131daad0e544bb83bf8181d855aa58db8"
+      },
+      "id": "p2-mesh-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/p2-size-1p25/collection.pb.json",
+        "sha256": "92f10cb87440f5605d5fbfab51aac8e3f2ec271d76fb66e2bf555cb922199e8a"
+      },
+      "id": "p2-size-1p25"
+    },
+    {
+      "collection": {
+        "path": "collected/p2-125-solver-coarse/collection.pb.json",
+        "sha256": "3ed51b1754fe2a6921d5a0569d506efbf562e1ec0f054dbc94d48aec4e3ee70e"
+      },
+      "id": "p2-125-solver-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/p2-125-solver-medium/collection.pb.json",
+        "sha256": "09a963fe027c60d91a2188fb5750b9e5caf5f7f3eecdb789629f41fac6c96428"
+      },
+      "id": "p2-125-solver-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/p2-125-exterior-4/collection.pb.json",
+        "sha256": "59c399dbf3df73f4589bcfc8a29f36f024033839832a75fe97b8542b214e74df"
+      },
+      "id": "p2-125-exterior-4"
+    },
+    {
+      "collection": {
+        "path": "collected/p2-125-exterior-8/collection.pb.json",
+        "sha256": "ac74496b4832d0ea6eed4153d7c49a4f0497b994de0379a93a63636f2bd519a2"
+      },
+      "id": "p2-125-exterior-8"
+    },
+    {
+      "collection": {
+        "path": "collected/p2-125-exterior-12/collection.pb.json",
+        "sha256": "92afa22e78ad2ca24b8d1b9e4b470e0912b40883e6f69bfd48e456ce2fe916be"
+      },
+      "id": "p2-125-exterior-12"
+    },
+    {
+      "collection": {
+        "path": "collected/p2-125-domain-small/collection.pb.json",
+        "sha256": "e2cc79515bd9c7f14ca4241112bf444f1a262c8711e8bfe6c740237ef1174486"
+      },
+      "id": "p2-125-domain-small"
+    },
+    {
+      "collection": {
+        "path": "collected/p2-125-domain-medium/collection.pb.json",
+        "sha256": "d658fef7d333c39f2daaacce1323dc87d3e221ceb5e9b478f6597e6a6b718a4a"
+      },
+      "id": "p2-125-domain-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/p2-125-domain-16/collection.pb.json",
+        "sha256": "d06a8883c0da87f54657deb863c0210b73059c7e5dfa5f98c5550476e4b76bbe"
+      },
+      "id": "p2-125-domain-16"
+    }
+  ],
+  "schema_version": 1,
+  "tolerance": {
+    "absolute_floor_f": 2e-18,
+    "relative_tolerance": 0.02
+  }
+}

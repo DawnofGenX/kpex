@@ -1,0 +1,29 @@
+UTC 2026-12-14T21:28:23.748922+00:00
+Command /tmp/kpex-substrate-study-source/.venv/bin/python -m kpex calibrate solve --manifest /tmp/kpex-overnight.tCpv1zDM/stack28/overlap/plate_2x10/prepared-28/manifest.json --solver palace --solver-exe /foss/tools/palace/bin/palace-arm64.bin --solver-options /tmp/kpex-overnight.tCpv1zDM/stack28/overlap/m603-solver-medium.pb.json --jobs 1 --threads-per-job 1 --solver-timeout-seconds 900 --out-dir /tmp/kpex-overnight.tCpv1zDM/stack28/overlap/plate_2x10/runs/m603-solver-medium
+Hard cgroup memory.max=5368709120; memory.swap.max=0
+Exit 0
+Elapsed 126.461s
+Peak sampled process-tree RSS 3407.7 MiB
+Peak sampled cgroup memory 4815.6 MiB
+Peak sampled cgroup working set 3758.2 MiB
+CPU affinity: all sampled process-tree threads confined to CPU 0
+Palace MPI ranks 1; observed helper threads 4
+Whole-tree cgroup membership 0::/
+Native samples 585, peak native processes 1, peak native threads 3
+Guard none
+Before:
+low 0
+high 0
+max 5613451
+oom 2
+oom_kill 2
+oom_group_kill 0
+sock_throttled 10
+After:
+low 0
+high 0
+max 5613451
+oom 2
+oom_kill 2
+oom_group_kill 0
+sock_throttled 10

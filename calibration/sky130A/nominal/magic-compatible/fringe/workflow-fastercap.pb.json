@@ -1,0 +1,1199 @@
+{
+  "schema_version": 1,
+  "pdk": "sky130A",
+  "patterns": {
+    "schema_version": 1,
+    "grid_um": "0.0001",
+    "domain_margin_um": "16",
+    "patterns": [
+      {
+        "id": "w138_r046_oN023_l004",
+        "role": "TRAINING",
+        "width_um": "1.38",
+        "length_um": "4",
+        "target_ids": [
+          "met1_to_met2",
+          "met2_to_met1"
+        ],
+        "fixed_input_ids": [
+          "met2_met1_overlap"
+        ],
+        "directional_fringe": {
+          "edge_layer": "met1",
+          "receiver_layer": "met2",
+          "receiver_width_um": "0.46",
+          "lateral_offset_um": "-0.23"
+        }
+      },
+      {
+        "id": "w138_r046_oN023_l008",
+        "role": "TRAINING",
+        "width_um": "1.38",
+        "length_um": "8",
+        "target_ids": [
+          "met1_to_met2",
+          "met2_to_met1"
+        ],
+        "fixed_input_ids": [
+          "met2_met1_overlap"
+        ],
+        "directional_fringe": {
+          "edge_layer": "met1",
+          "receiver_layer": "met2",
+          "receiver_width_um": "0.46",
+          "lateral_offset_um": "-0.23"
+        }
+      },
+      {
+        "id": "w138_r046_oN023_l016",
+        "role": "TRAINING",
+        "width_um": "1.38",
+        "length_um": "16",
+        "target_ids": [
+          "met1_to_met2",
+          "met2_to_met1"
+        ],
+        "fixed_input_ids": [
+          "met2_met1_overlap"
+        ],
+        "directional_fringe": {
+          "edge_layer": "met1",
+          "receiver_layer": "met2",
+          "receiver_width_um": "0.46",
+          "lateral_offset_um": "-0.23"
+        }
+      },
+      {
+        "id": "w138_r046_oN023_l012",
+        "role": "VALIDATION",
+        "width_um": "1.38",
+        "length_um": "12",
+        "target_ids": [
+          "met1_to_met2",
+          "met2_to_met1"
+        ],
+        "fixed_input_ids": [
+          "met2_met1_overlap"
+        ],
+        "directional_fringe": {
+          "edge_layer": "met1",
+          "receiver_layer": "met2",
+          "receiver_width_um": "0.46",
+          "lateral_offset_um": "-0.23"
+        }
+      },
+      {
+        "id": "w046_r138_o115_l004",
+        "role": "TRAINING",
+        "width_um": "0.46",
+        "length_um": "4",
+        "target_ids": [
+          "met1_to_met2",
+          "met2_to_met1"
+        ],
+        "fixed_input_ids": [
+          "met2_met1_overlap"
+        ],
+        "directional_fringe": {
+          "edge_layer": "met1",
+          "receiver_layer": "met2",
+          "receiver_width_um": "1.38",
+          "lateral_offset_um": "1.15"
+        }
+      },
+      {
+        "id": "w046_r138_o115_l008",
+        "role": "TRAINING",
+        "width_um": "0.46",
+        "length_um": "8",
+        "target_ids": [
+          "met1_to_met2",
+          "met2_to_met1"
+        ],
+        "fixed_input_ids": [
+          "met2_met1_overlap"
+        ],
+        "directional_fringe": {
+          "edge_layer": "met1",
+          "receiver_layer": "met2",
+          "receiver_width_um": "1.38",
+          "lateral_offset_um": "1.15"
+        }
+      },
+      {
+        "id": "w046_r138_o115_l016",
+        "role": "TRAINING",
+        "width_um": "0.46",
+        "length_um": "16",
+        "target_ids": [
+          "met1_to_met2",
+          "met2_to_met1"
+        ],
+        "fixed_input_ids": [
+          "met2_met1_overlap"
+        ],
+        "directional_fringe": {
+          "edge_layer": "met1",
+          "receiver_layer": "met2",
+          "receiver_width_um": "1.38",
+          "lateral_offset_um": "1.15"
+        }
+      },
+      {
+        "id": "w046_r138_o115_l012",
+        "role": "VALIDATION",
+        "width_um": "0.46",
+        "length_um": "12",
+        "target_ids": [
+          "met1_to_met2",
+          "met2_to_met1"
+        ],
+        "fixed_input_ids": [
+          "met2_met1_overlap"
+        ],
+        "directional_fringe": {
+          "edge_layer": "met1",
+          "receiver_layer": "met2",
+          "receiver_width_um": "1.38",
+          "lateral_offset_um": "1.15"
+        }
+      },
+      {
+        "id": "w069_r138_oN046_l004",
+        "role": "TRAINING",
+        "width_um": "0.69",
+        "length_um": "4",
+        "target_ids": [
+          "met1_to_met2",
+          "met2_to_met1"
+        ],
+        "fixed_input_ids": [
+          "met2_met1_overlap"
+        ],
+        "directional_fringe": {
+          "edge_layer": "met1",
+          "receiver_layer": "met2",
+          "receiver_width_um": "1.38",
+          "lateral_offset_um": "-0.46"
+        }
+      },
+      {
+        "id": "w069_r138_oN046_l008",
+        "role": "TRAINING",
+        "width_um": "0.69",
+        "length_um": "8",
+        "target_ids": [
+          "met1_to_met2",
+          "met2_to_met1"
+        ],
+        "fixed_input_ids": [
+          "met2_met1_overlap"
+        ],
+        "directional_fringe": {
+          "edge_layer": "met1",
+          "receiver_layer": "met2",
+          "receiver_width_um": "1.38",
+          "lateral_offset_um": "-0.46"
+        }
+      },
+      {
+        "id": "w069_r138_oN046_l016",
+        "role": "TRAINING",
+        "width_um": "0.69",
+        "length_um": "16",
+        "target_ids": [
+          "met1_to_met2",
+          "met2_to_met1"
+        ],
+        "fixed_input_ids": [
+          "met2_met1_overlap"
+        ],
+        "directional_fringe": {
+          "edge_layer": "met1",
+          "receiver_layer": "met2",
+          "receiver_width_um": "1.38",
+          "lateral_offset_um": "-0.46"
+        }
+      },
+      {
+        "id": "w069_r138_oN046_l012",
+        "role": "VALIDATION",
+        "width_um": "0.69",
+        "length_um": "12",
+        "target_ids": [
+          "met1_to_met2",
+          "met2_to_met1"
+        ],
+        "fixed_input_ids": [
+          "met2_met1_overlap"
+        ],
+        "directional_fringe": {
+          "edge_layer": "met1",
+          "receiver_layer": "met2",
+          "receiver_width_um": "1.38",
+          "lateral_offset_um": "-0.46"
+        }
+      },
+      {
+        "id": "w046_r069_oN092_l004",
+        "role": "TRAINING",
+        "width_um": "0.46",
+        "length_um": "4",
+        "target_ids": [
+          "met1_to_met2",
+          "met2_to_met1"
+        ],
+        "fixed_input_ids": [
+          "met2_met1_overlap"
+        ],
+        "directional_fringe": {
+          "edge_layer": "met1",
+          "receiver_layer": "met2",
+          "receiver_width_um": "0.69",
+          "lateral_offset_um": "-0.92"
+        }
+      },
+      {
+        "id": "w046_r069_oN092_l008",
+        "role": "TRAINING",
+        "width_um": "0.46",
+        "length_um": "8",
+        "target_ids": [
+          "met1_to_met2",
+          "met2_to_met1"
+        ],
+        "fixed_input_ids": [
+          "met2_met1_overlap"
+        ],
+        "directional_fringe": {
+          "edge_layer": "met1",
+          "receiver_layer": "met2",
+          "receiver_width_um": "0.69",
+          "lateral_offset_um": "-0.92"
+        }
+      },
+      {
+        "id": "w046_r069_oN092_l016",
+        "role": "TRAINING",
+        "width_um": "0.46",
+        "length_um": "16",
+        "target_ids": [
+          "met1_to_met2",
+          "met2_to_met1"
+        ],
+        "fixed_input_ids": [
+          "met2_met1_overlap"
+        ],
+        "directional_fringe": {
+          "edge_layer": "met1",
+          "receiver_layer": "met2",
+          "receiver_width_um": "0.69",
+          "lateral_offset_um": "-0.92"
+        }
+      },
+      {
+        "id": "w046_r069_oN092_l012",
+        "role": "VALIDATION",
+        "width_um": "0.46",
+        "length_um": "12",
+        "target_ids": [
+          "met1_to_met2",
+          "met2_to_met1"
+        ],
+        "fixed_input_ids": [
+          "met2_met1_overlap"
+        ],
+        "directional_fringe": {
+          "edge_layer": "met1",
+          "receiver_layer": "met2",
+          "receiver_width_um": "0.69",
+          "lateral_offset_um": "-0.92"
+        }
+      }
+    ],
+    "targets": [
+      {
+        "id": "met1_to_met2",
+        "sideoverlap": {
+          "edge": {
+            "canonical_layer": "met1",
+            "process_profile": "met1"
+          },
+          "receiver": {
+            "canonical_layer": "met2",
+            "process_profile": "met2"
+          }
+        }
+      },
+      {
+        "id": "met2_to_met1",
+        "sideoverlap": {
+          "edge": {
+            "canonical_layer": "met2",
+            "process_profile": "met2"
+          },
+          "receiver": {
+            "canonical_layer": "met1",
+            "process_profile": "met1"
+          }
+        }
+      }
+    ],
+    "fringe_scale_mode": "HALO_NORMALIZED",
+    "fixed_inputs": [
+      {
+        "id": "met2_met1_overlap",
+        "overlap": {
+          "top": {
+            "canonical_layer": "met2",
+            "process_profile": "met2"
+          },
+          "bottom": {
+            "canonical_layer": "met1",
+            "process_profile": "met1"
+          }
+        }
+      }
+    ]
+  },
+  "solver": "fastercap",
+  "runs": [
+    {
+      "id": "mesh-coarse",
+      "domain_margin_um": "16",
+      "options": {
+        "jobs": 1,
+        "threads_per_job": 1,
+        "solver_timeout_seconds": 900.0,
+        "solver_controls": {
+          "@type": "type.googleapis.com/kpex.fastercap.CalibrationControls",
+          "mesh_refinement": 0.0001953125,
+          "gmres_tolerance": 1e-08,
+          "interaction_ratio": 0.5,
+          "mesh_max_area_um2": 16.0,
+          "mesh_min_angle_deg": 30.0
+        }
+      }
+    },
+    {
+      "id": "mesh-medium",
+      "domain_margin_um": "16",
+      "options": {
+        "jobs": 1,
+        "threads_per_job": 1,
+        "solver_timeout_seconds": 900.0,
+        "solver_controls": {
+          "@type": "type.googleapis.com/kpex.fastercap.CalibrationControls",
+          "mesh_refinement": 0.0001953125,
+          "gmres_tolerance": 1e-08,
+          "interaction_ratio": 0.5,
+          "mesh_max_area_um2": 8.0,
+          "mesh_min_angle_deg": 30.0
+        }
+      }
+    },
+    {
+      "id": "reference",
+      "domain_margin_um": "16",
+      "options": {
+        "jobs": 1,
+        "threads_per_job": 1,
+        "solver_timeout_seconds": 900.0,
+        "solver_controls": {
+          "@type": "type.googleapis.com/kpex.fastercap.CalibrationControls",
+          "mesh_refinement": 0.0001953125,
+          "gmres_tolerance": 1e-08,
+          "interaction_ratio": 0.5,
+          "mesh_max_area_um2": 4.0,
+          "mesh_min_angle_deg": 30.0
+        }
+      }
+    },
+    {
+      "id": "solver-coarse",
+      "domain_margin_um": "16",
+      "options": {
+        "jobs": 1,
+        "threads_per_job": 1,
+        "solver_timeout_seconds": 900.0,
+        "solver_controls": {
+          "@type": "type.googleapis.com/kpex.fastercap.CalibrationControls",
+          "mesh_refinement": 0.0001953125,
+          "gmres_tolerance": 0.0001,
+          "interaction_ratio": 0.5,
+          "mesh_max_area_um2": 4.0,
+          "mesh_min_angle_deg": 30.0
+        }
+      }
+    },
+    {
+      "id": "solver-medium",
+      "domain_margin_um": "16",
+      "options": {
+        "jobs": 1,
+        "threads_per_job": 1,
+        "solver_timeout_seconds": 900.0,
+        "solver_controls": {
+          "@type": "type.googleapis.com/kpex.fastercap.CalibrationControls",
+          "mesh_refinement": 0.0001953125,
+          "gmres_tolerance": 1e-06,
+          "interaction_ratio": 0.5,
+          "mesh_max_area_um2": 4.0,
+          "mesh_min_angle_deg": 30.0
+        }
+      }
+    },
+    {
+      "id": "domain-small",
+      "domain_margin_um": "8",
+      "options": {
+        "jobs": 1,
+        "threads_per_job": 1,
+        "solver_timeout_seconds": 900.0,
+        "solver_controls": {
+          "@type": "type.googleapis.com/kpex.fastercap.CalibrationControls",
+          "mesh_refinement": 0.0001953125,
+          "gmres_tolerance": 1e-08,
+          "interaction_ratio": 0.5,
+          "mesh_max_area_um2": 4.0,
+          "mesh_min_angle_deg": 30.0
+        }
+      }
+    },
+    {
+      "id": "domain-medium",
+      "domain_margin_um": "12",
+      "options": {
+        "jobs": 1,
+        "threads_per_job": 1,
+        "solver_timeout_seconds": 900.0,
+        "solver_controls": {
+          "@type": "type.googleapis.com/kpex.fastercap.CalibrationControls",
+          "mesh_refinement": 0.0001953125,
+          "gmres_tolerance": 1e-08,
+          "interaction_ratio": 0.5,
+          "mesh_max_area_um2": 4.0,
+          "mesh_min_angle_deg": 30.0
+        }
+      }
+    }
+  ],
+  "tolerance": {
+    "absolute_floor_f": 2e-18,
+    "relative_tolerance": 0.02
+  },
+  "cases": [
+    {
+      "case_id": "w138_r046_oN023_l004",
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ],
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ]
+    },
+    {
+      "case_id": "w138_r046_oN023_l008",
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ],
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ]
+    },
+    {
+      "case_id": "w138_r046_oN023_l016",
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ],
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ]
+    },
+    {
+      "case_id": "w138_r046_oN023_l012",
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ],
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ]
+    },
+    {
+      "case_id": "w046_r138_o115_l004",
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ],
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ]
+    },
+    {
+      "case_id": "w046_r138_o115_l008",
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ],
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ]
+    },
+    {
+      "case_id": "w046_r138_o115_l016",
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ],
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ]
+    },
+    {
+      "case_id": "w046_r138_o115_l012",
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ],
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ]
+    },
+    {
+      "case_id": "w069_r138_oN046_l004",
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ],
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ]
+    },
+    {
+      "case_id": "w069_r138_oN046_l008",
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ],
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ]
+    },
+    {
+      "case_id": "w069_r138_oN046_l016",
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ],
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ]
+    },
+    {
+      "case_id": "w069_r138_oN046_l012",
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ],
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ]
+    },
+    {
+      "case_id": "w046_r069_oN092_l004",
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ],
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ]
+    },
+    {
+      "case_id": "w046_r069_oN092_l008",
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ],
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ]
+    },
+    {
+      "case_id": "w046_r069_oN092_l016",
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ],
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ]
+    },
+    {
+      "case_id": "w046_r069_oN092_l012",
+      "reference_collection_id": "reference",
+      "refinements": [
+        {
+          "axis": "LINEAR_SOLVER_TOLERANCE",
+          "collection_ids": [
+            "solver-coarse",
+            "solver-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "INITIAL_MESH_MAX_AREA",
+          "collection_ids": [
+            "mesh-coarse",
+            "mesh-medium",
+            "reference"
+          ]
+        },
+        {
+          "axis": "DOMAIN_MARGIN",
+          "collection_ids": [
+            "domain-small",
+            "domain-medium",
+            "reference"
+          ]
+        }
+      ],
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ]
+    }
+  ],
+  "fit": {
+    "method": "FRINGE",
+    "residual_budget_f": 1e-17,
+    "validation_offsets_um": [
+      "-0.92"
+    ]
+  },
+  "memory_limit_bytes": "5368709120"
+}

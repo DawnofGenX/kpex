@@ -31,7 +31,7 @@ import json
 import math
 import shutil
 from pathlib import Path
-from typing import Callable, List, Tuple
+from typing import Any, Callable, List, Tuple
 
 import allure
 import pytest
@@ -202,6 +202,168 @@ def test_incomplete_or_invalid_corner_imports_fail_before_writing(edit: Callable
     technology = TechInfo.parse_tech_def(PDK.SKY130A.config.tech_pb_json_path)
     with pytest.raises(ValueError, match=message):
         load_corner_capacitances(technology, path)
+
+
+def test_nominal_import_reports_order_independent_projected_changes(tmp_path: Path):
+    technology = TechInfo.parse_tech_def(PDK.SKY130A.config.tech_pb_json_path)
+    before = technology.SerializeToString(deterministic=True)
+    path = tmp_path / 'tables.json'
+    source = TABLE_DIRECTORY / 'sky130A.json'
+    document = json.loads(source.read_text(encoding='utf-8'))
+    nominal = document['capacitance']['nominal']
+    tables = nominal['base']
+    for rows in tables.values():
+        rows.reverse()
+    path.write_text(json.dumps(document), encoding='utf-8')
+    expected = load_corner_capacitances(technology, source)
+    assert load_corner_capacitances(technology, path) == expected
+
+    # Compare the projected rows used by extraction. The opposite fringe
+    # direction and the MIM perimeter coefficient are independent controls.
+    def row(table: str, *layers: str) -> List[Any]:
+        return next(r for r in tables[table] if tuple(r[:len(layers)]) == layers)
+
+    row('overlaps', 'pwell', 'dnwell')[:] = ['dnwell', 'pwell', 0.0]
+    row('sideoverlaps', 'poly', 'li1')[2] = 45.141
+    row('sidewalls', 'poly')[1:] = [0.0, math.nextafter(-0.063, -math.inf)]
+    row('substrates', 'li1')[2] = 0.0
+    nominal['mim'][0][2] = 1999.0
+    document['side_halo'] = 7.0
+
+    for _ in range(2):
+        path.write_text(json.dumps(document), encoding='utf-8')
+        with pytest.raises(ValueError) as error:
+            load_corner_capacitances(technology, path)
+        assert str(error.value).splitlines() == [
+            'Imported nominal capacitance differs from existing technology sky130A (data revision 1)',
+            "changed substrates[layer_name='li1'].perimeter_capacitance from 35.149 to 0.0 aF/um",
+            "changed overlaps[top_layer_name='capm', bottom_layer_name='met3'].capacitance from 2000.0 to 1999.0 aF/um2",
+            "added overlaps[top_layer_name='dnwell', bottom_layer_name='pwell'] capacitance=0.0 aF/um2",
+            "removed overlaps[top_layer_name='pwell', bottom_layer_name='dnwell'] capacitance=120.0 aF/um2",
+            "changed sidewalls[layer_name='poly'].capacitance from 10.71 to 0.0 aF",
+            f"changed sidewalls[layer_name='poly'].offset from -0.063 to {math.nextafter(-0.063, -math.inf)} um",
+            "changed sideoverlaps[in_layer_name='poly', out_layer_name='li1'].capacitance from 24.427 to 45.141 aF/um",
+            'changed side_halo from 8.0 to 7.0 um',
+        ]
+        for rows in tables.values():
+            rows.reverse()
+    assert technology.SerializeToString(deterministic=True) == before
+
+
+def test_corner_coverage_compares_directed_keys_after_diffusion_projection(tmp_path: Path):
+    technology = TechInfo.parse_tech_def(PDK.SKY130A.config.tech_pb_json_path)
+    document = json.loads((TABLE_DIRECTORY / 'sky130A.json').read_text(encoding='utf-8'))
+    rows = document['capacitance']['high']['base']['sideoverlaps']
+    row = next(r for r in rows if r[:2] == ['li1', 'diff'])
+    row[:] = ['diff', 'li1', 0.0]
+    path = tmp_path / 'tables.json'
+    path.write_text(json.dumps(document), encoding='utf-8')
+    with pytest.raises(ValueError, match='Incomplete high') as error:
+        load_corner_capacitances(technology, path)
+    # All other high-corner values may differ. Report just the missing and
+    # extra directions, including deliberate zeros, relative to nominal.
+    layers = ('nsdm', 'psdm', 'tap')
+    assert str(error.value).splitlines()[1:] == [
+        *(f"removed sideoverlaps[in_layer_name='li1', out_layer_name='{layer}'] capacitance=39.261 aF/um"
+          for layer in layers),
+        *(f"added sideoverlaps[in_layer_name='{layer}', out_layer_name='li1'] capacitance=0.0 aF/um"
+          for layer in layers),
+    ]
+
+
+@pytest.mark.parametrize('copies', [0, 2])
+def test_import_requires_one_extraction_table_source(copies: int, tmp_path: Path):
+    document = json.loads((TABLE_DIRECTORY / 'sky130A.json').read_text(encoding='utf-8'))
+    sources = document['provenance']['sources']
+    source = next(s for s in sources if s['id'] == 'extraction-table')
+    if copies == 0:
+        sources.remove(source)
+    else:
+        # Choosing the first matching ID would hide the conflicting units.
+        sources.append({**source, 'options': {**source['options'], 'area_unit': 'fF/um2'}})
+    path = tmp_path / 'tables.json'
+    path.write_text(json.dumps(document), encoding='utf-8')
+    technology = TechInfo.parse_tech_def(PDK.SKY130A.config.tech_pb_json_path)
+    with pytest.raises(ValueError, match='exactly one extraction-table source'):
+        load_corner_capacitances(technology, path)
+
+
+def _rejected_capacitance_import(raw: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> str:
+    technology = TechInfo.parse_tech_def(PDK.SKY130A.config.tech_pb_json_path)
+    path = tmp_path / 'catalog.pb.json'
+    before = {p: p.read_bytes() for p in write_bundled_corner_catalog(technology, path)}
+    source = shutil.copytree(TABLE_DIRECTORY, tmp_path / 'tables')
+    (source / 'sky130A.json').write_text(raw, encoding='utf-8')
+    monkeypatch.setattr(corner_data, 'TABLE_DIRECTORY', source)
+    with pytest.raises(ValueError) as error:
+        write_bundled_corner_catalog(technology, path)
+    assert {p: p.read_bytes() for p in before} == before
+    return str(error.value)
+
+
+@pytest.mark.parametrize('option, expected, supplied', [
+    ('area_unit', 'aF/um2', 'aF/um'),
+    ('edge_unit', 'aF/um', 'aF/um2'),
+    ('sidewall_numerator_unit', 'aF', 'aF/um'),
+    ('sidewall_offset_unit', 'um', 'nm'),
+])
+def test_contradictory_import_units_preserve_catalog(option: str, expected: str, supplied: str,
+                                                    tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    # The historical overlap and sidewall comments in #520 both said aF/um.
+    # A metadata-only edit must not silently relabel coefficients on generation.
+    document = json.loads((TABLE_DIRECTORY / 'sky130A.json').read_text(encoding='utf-8'))
+    evidence = next(s for s in document['provenance']['sources'] if s['id'] == 'extraction-table')
+    assert evidence['options'][option] == expected
+    evidence['options'][option] = supplied
+    error = _rejected_capacitance_import(json.dumps(document), tmp_path, monkeypatch)
+    assert f"extraction-table {option} expected '{expected}', got '{supplied}'" in error
+
+
+@pytest.mark.parametrize('key, order', [
+    (key, order) for key in ('sidewall_numerator_unit', 'options', 'sources', 'provenance')
+    for order in ('valid-last', 'invalid-last')
+] + [('sidewall_numerator_unit', 'equal'), ('sidewall_numerator_unit', 'escaped')])
+def test_duplicate_capacitance_source_keys_preserve_catalog(key: str, order: str, tmp_path: Path,
+                                                           monkeypatch: pytest.MonkeyPatch):
+    document = json.loads((TABLE_DIRECTORY / 'sky130A.json').read_text(encoding='utf-8'))
+    # Make a write observable even when the last declaration has the original units.
+    document['capacitance']['low']['base']['sidewalls'][0][1] += 1
+    provenance = document['provenance']
+    source = next(s for s in provenance['sources'] if s['id'] == 'extraction-table')
+    options = source['options']
+    owner = {'provenance': document, 'sources': provenance, 'options': source, 'sidewall_numerator_unit': options}[key]
+
+    # Only raw JSON can express two declarations in one object. Keep both
+    # parent structures complete so either order reaches unit validation.
+    raw = json.dumps(document)
+    valid = f'"{key}": {json.dumps(owner[key])}'
+    assert raw.count(valid) == 1
+    if order != 'equal':
+        options['sidewall_numerator_unit'] = 'aF/um'
+    other = f'"{key}": {json.dumps(owner[key])}'
+    if order == 'escaped':
+        other = other.replace('sidewall', r'\u0073idewall')
+    pair = (valid, other) if order == 'invalid-last' else (other, valid)
+    error = _rejected_capacitance_import(raw.replace(valid, ', '.join(pair)), tmp_path, monkeypatch)
+    assert f"Duplicate JSON key '{key}'" in error
+
+
+def test_extraction_units_are_scoped_to_the_direct_table_source(tmp_path: Path):
+    technology = TechInfo.parse_tech_def(PDK.SKY130A.config.tech_pb_json_path)
+    document = json.loads((TABLE_DIRECTORY / 'sky130A.json').read_text(encoding='utf-8'))
+    sources = {s['id']: s for s in document['provenance']['sources']}
+    options = sources['extraction-table']['options']
+    options['area_unit'] = 'aF/µm²'
+    del options['edge_unit']
+    # A device model can use different units before its explicit projection.
+    sources['mim-model-1']['options'] = {'area_unit': 'fF/um2'}
+    path = tmp_path / 'tables.json'
+    path.write_text(json.dumps(document), encoding='utf-8')
+    low, high = load_corner_capacitances(technology, path)
+    for dataset, variants in ((low, 'hrlc,lrlc'), (high, 'hrhc,lrhc')):
+        imported = {s.id: s for s in dataset.provenance.sources}
+        assert dict(imported['extraction-table'].options) == {**options, 'variants': variants}
+        assert imported['mim-model-1'].options['area_unit'] == 'fF/um2'
 
 
 @pytest.mark.parametrize('revision_date', ['2026-11-12', '2026-11-13', '2026-11-14'])

@@ -1,0 +1,60 @@
+{
+  "cases": [
+    {
+      "case_id": "plate_6x8",
+      "coupling_pairs": [
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "B"
+        },
+        {
+          "first_conductor_id": "A",
+          "second_conductor_id": "subs"
+        },
+        {
+          "first_conductor_id": "B",
+          "second_conductor_id": "subs"
+        }
+      ],
+      "reference_collection_id": "p2-reference",
+      "refinements": [
+        {
+          "axis": "INITIAL_MESH_SIZE",
+          "collection_ids": [
+            "p2-mesh-coarse",
+            "p2-mesh-medium",
+            "p2-reference"
+          ]
+        }
+      ]
+    }
+  ],
+  "collections": [
+    {
+      "collection": {
+        "path": "collected/p2-mesh-coarse/collection.pb.json",
+        "sha256": "ca36c0f4db0435682a62c3111d9961ff39b4a5f396a1b8d4fb5640b9046ccae3"
+      },
+      "id": "p2-mesh-coarse"
+    },
+    {
+      "collection": {
+        "path": "collected/p2-mesh-medium/collection.pb.json",
+        "sha256": "2675624c74f05f9fae30f8ea6f10b6af0cc395ae59f1a78a7906c6e5ea205ee3"
+      },
+      "id": "p2-mesh-medium"
+    },
+    {
+      "collection": {
+        "path": "collected/p2-reference/collection.pb.json",
+        "sha256": "6a5c49ad9712876c244337133a1492551791ab89ceb67f661794b6a13e00a041"
+      },
+      "id": "p2-reference"
+    }
+  ],
+  "schema_version": 1,
+  "tolerance": {
+    "absolute_floor_f": 2e-18,
+    "relative_tolerance": 0.02
+  }
+}

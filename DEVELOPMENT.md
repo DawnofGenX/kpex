@@ -204,6 +204,18 @@ projections and derived rows are recorded in each component's provenance. In par
 the missing low-C `gf180mcuD` `Metal2`-to-well fringe uses the same-corner substrate
 perimeter coefficient, and the `ihp-sg13g2` MIM edge law retains its literal coefficient.
 
+For an import review, generate a fresh copy with
+`poetry run python scripts/gen_tech_pb build/technology-review`. The generator compares
+the imported nominal coefficients with the existing technology after diffusion projection
+and MIM overrides. It reports added, removed and changed rows by layer role, including
+the old and new values with units. Reordering rows has no effect. For `low` and `high`
+the comparison checks coverage only, since these components have their own fitted values.
+
+The bundled importer copies the `extraction-table` numbers without rescaling. If declared,
+the source units must agree with the area (`aF/µm²`), edge (`aF/µm`), sidewall numerator
+(`aF`) and signed separation offset (`µm`) conventions in [#520](https://github.com/iic-jku/kpex/issues/520).
+Separate MIM model inputs retain their own source units.
+
 To study capacitance variation with nominal resistance, copy the entire generated catalog
 directory and append an explicitly named scenario to its `scenarios` array:
 
@@ -284,6 +296,11 @@ Standard output, `-`, takes one artifact:
 `--out-file -` or `--out-scene -`, not both.
 
 ### Preparing calibration patterns
+
+Follow the [nominal calibration walkthrough](calibration/sky130A/nominal/magic-compatible/replay.md)
+to check the recorded fits offline. With the original solver inputs,
+you can also replay the complete workflow and review the resulting catalog
+in production extraction.
 
 `kpex calibrate prepare` creates finite 3D test patterns from the same physical stack
 used by layout extraction. It needs explicit dimensions, not a layout or an LVS run.
@@ -534,8 +551,8 @@ explicitly unspecified until a reference solver is configured. The manifest's `s
 
 Solver runs, collected matrices, qualification evidence and fit reports have separate
 protobuf contracts. The fit commands write reports with candidate coefficients and their
-validation results. They leave technology tables unchanged. Reviewing and exporting updated
-technology coefficients remains a later stage of the calibration flow.
+validation results. They leave technology tables unchanged. `kpex calibrate export-candidate`
+replays each fit and compares the shipped and candidate catalogs on the held-out layouts.
 
 A later fit must separate numerical error from model error. In particular, dividing one
 finite wire's capacitance by its length mixes distributed capacitance with end effects.
@@ -545,8 +562,10 @@ reference accuracy before those measurements are used to update coefficients.
 
 ### Running calibration and collecting numerical reports
 
-`kpex calibrate solve` requires `FasterCap >= 6.4.0` and collects its full-precision
-numerical report. For a preparation in `calibration-cases-sky130A`:
+`kpex calibrate solve` runs the selected backend and collects its results.
+The following example uses `FasterCap >= 6.4.0` and its full-precision
+numerical report. Run the solve under the [resource guard](calibration/sky130A/nominal/magic-compatible/replay.md#starting-new-measurements)
+after preparing `calibration-cases-sky130A`.
 
 ```bash
 kpex calibrate solve \
@@ -640,21 +659,37 @@ physical input; the layout, LVS database and technology are not recorded yet.
 
 The result's directory can be moved or copied as a whole.
 
+For the netlist, KPEX first averages each pair of reciprocal coefficients and applies
+the scene's accounting rules. In the resulting symmetric matrix in farads, the branch
+between conductors `i` and `j` is `-C[i,j]`. The row sum gives the remaining
+capacitance to infinity. The netlist attaches that remainder to the substrate,
+omitting the substrate's own remainder. When the substrate has no matrix axis,
+the first conductor is the reference.
+
+For example, the rows `[5, -2]` and `[-2, 3]` in fF give a mutual branch of
+2 fF. With the second conductor as substrate, the first also contributes 3 fF
+to that net, for 5 fF total. Using the first conductor as substrate instead
+gives 2 fF plus the second row's 1 fF. This choice affects the netlist only.
+The saved matrix retains both original rows.
+
 ### Qualifying collected measurements
 
 `kpex calibrate qualify --study study.pb.json --out-dir qualification` consumes a
 `CalibrationQualificationStudy` from `protos/kpex/calibration/qualification.proto`.
 Use named `CalibrationCollection` paths relative to the study and their exact SHA-256
-hashes. Each case names a common reference and three required refinement series for manual
-GMRES tolerance, initial maximum triangle area and preparation domain margin. Include
-`FASTERCAP_MESH_REFINEMENT` to check FasterCap's adaptive mesh control (`-m`) separately.
+hashes. Each case names a common reference and the refinement series required
+by the backend. For `FasterCap`, vary GMRES tolerance, initial maximum triangle
+area and physical stack margin independently. Include `ADAPTIVE_MESH_REFINEMENT`
+to check the solver's panel refinement parameter (`-m`) separately. The
+[`Palace` workflows](calibration/sky130A/nominal/magic-compatible/overlap/README.md#experiment)
+also vary exterior padding independently of physical stack margin.
 
 An initial triangle area sweep needs increasing **input** panel counts. An adaptive
 mesh sweep holds the solver input files fixed and needs increasing **final** panel
 counts. The report records both counts. A study without an adaptive mesh sweep
 provides no direct evidence of stabilization with respect to `-m`.
 
-Each series needs three distinct levels ending at the reference. The two final entry-wise
+Each series needs at least three distinct levels ending at the reference. The two final entry-wise
 changes must meet the declared absolute and relative budget. Physical matrix diagnostics and
 signed refinement changes are recorded separately in `qualification/qualification.pb.json`.
 The command returns a diagnostic error for incomplete or rejected cases after writing the report.
@@ -819,6 +854,14 @@ A rerun removes the result of an earlier run in either encoding.
 
 Two extractions of the same inputs save the same connectivity snapshot, extraction geometry and result,
 with the same node IDs, but for resistances, which can differ in the last place.
+
+For `R` and `RC`, the result supplies node labels and marker boxes without loading `KLayout`.
+A point marker extends five database units in each direction. A box location keeps its bounds.
+The report writer resolves resistor endpoints by node ID within each network and uses `KLayout`
+to draw a path five database units wide between the integer box centers. Labels below 1 mΩ
+use milliohms rounded to six decimal places. Other labels use ohms rounded to three decimal
+places. This display rounding leaves the stored resistance unchanged. Writing the report
+still requires `KLayout` and runs only during extraction.
 
 `kpex extract --2.5D --from-result PATH` writes the netlists of a result again (see the README).
 For a layout-based result it checks the following before reading the layout.

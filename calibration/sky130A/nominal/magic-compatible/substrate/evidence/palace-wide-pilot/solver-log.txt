@@ -1,0 +1,43 @@
+
+_____________     _______
+_____   __   \____ __   /____ ____________
+____   /_/  /  __ ` /  /  __ ` /  ___/  _ \
+___   _____/  /_/  /  /  /_/  /  /__/  ___/
+  /__/     \___,__/__/\___,__/\_____\_____/
+
+Git changeset ID: v0.19.0-541-gbe4b5d36
+Running with 1 MPI process
+Device configuration: cpu
+Memory configuration: host-std
+libCEED backend: /cpu/self/xsmm/blocked
+
+
+[38;2;255;255;000m--> Warning![0m
+One or more external boundary attributes has no associated boundary condition!
+"PMC"/"ZeroCharge" condition is assumed!
+
+Boundary attribute list: 1-2
+
+Added 22654 boundary elements for material interfaces to the mesh
+
+Characteristic length and time scales:
+ Lc = 9.606e-05 m, tc = 3.204e-04 ns
+Finished partitioning mesh into 1 subdomain
+
+Mesh curvature order: 1
+Mesh bounding box:
+ (Xmin, Ymin, Zmin) = (-4.003e-05, -4.003e-05, -1.643e-05) m
+ (Xmax, Ymax, Zmax) = (+5.603e-05, +5.603e-05, +4.174e-05) m
+
+Parallel Mesh Stats:
+
+                minimum     average     maximum       total
+ vertices         24920       24920       24920       24920
+ edges           164316      164316      164316      164316
+ faces           273007      273007      273007      273007
+ elements        133608      133608      133608      133608
+ neighbors            0           0           0
+
+            minimum     maximum
+ h      0.000913383   0.0990451
+ kappa      1.03648     265.337
