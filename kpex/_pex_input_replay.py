@@ -98,7 +98,7 @@ class PEXInputReplay:
     def select(self, args: argparse.Namespace):
         """Explicit preparation options are assertions about the file, never overrides."""
         from .common.pex_input import pex_input_technology
-        from .klayout.lvsdb_extractor import PORT_LABEL_MODES
+        from .klayout.lvsdb_extractor import PORT_LABEL_MODES, extracted_lvs_layer_names
 
         cell = snapshot_top_circuit(self.message.connectivity).name
         selection = self.message.technology_selection
@@ -124,7 +124,16 @@ class PEXInputReplay:
         if mode == PEXMode.C and args.coupling_policy == CouplingPolicy.COUPLED:
             raise ArtifactError('--mode C means grounded coupling, use a CC input for coupled output')
 
-        args.tech_info = pex_input_technology(self.message)
+        tech = pex_input_technology(self.message)
+        # Like live extraction, both CLI replay paths require a selected layer with shapes.
+        # The geometry itself may legitimately contain only auxiliary layers or empty nets.
+        nonempty = (layer.lvs_layer_name for layer in self.message.extraction_geometry.layers
+                    if any(shapes.polygons for shapes in layer.net_shapes))
+        selected, _ = extracted_lvs_layer_names(nonempty, tech, settings.blackbox_devices)
+        if not selected:
+            raise ArtifactError('No extracted layers found')
+
+        args.tech_info = tech
         args.pdk = pdk
         args.corner = selection.scenario_id
         args.effective_cell_name = cell
