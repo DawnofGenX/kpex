@@ -1035,6 +1035,47 @@ The extraction rejects a geometry that its reader would reject, and writes none.
 
 ### Analytical capacitance and shielding
 
+The analytical engine divides into geometry operations and models. `KLayout` runs the
+geometry operations on the regions of the conductor layers, in batches of its neighborhood
+visitors, which live for one pass over a layer. The models compute the capacitances from
+the numbers that the operations hand over, and place them on the nodes of the resistor
+networks, without `KLayout`.
+
+| Batch | Geometry operation in `KLayout` | Handed to the models |
+|---|---|---|
+| Overlap patches | Each polygon with the polygons of the layers above it | Area of each patch in DBU², and its polygons |
+| Neighboring edges | Each directed edge with the polygons within the halo, in the frame of the edge | Sidewall: length, and distance at both ends of the nearest edge on the layer. Fringe: width, near and far distances of each visible part of a receiver |
+| Shielding | Polygon subtraction of the polygons between, except full-width rectangular shields | Visible strips and trapezoids of the receivers |
+| Exclusion clipping | Boolean operations of the capacitance geometry with the blocks and the pieces of nets | Kept parts with their areas or edge intervals, and their pieces of nets |
+| Placement on resistor nodes | None | Capacitance geometry and node locations |
+
+#### Overlap patches
+
+Where plates overlap, each one shields the plates below it from those above it, whatever
+its net. For example, three plates 4 µm wide in Y:
+`A` on `metal1` from 0 to 10 µm in X, `S` on `metal2` from 4 to 7 µm and `B` on `metal3`
+from 4 to 14 µm.
+
+```
+x (µm)      0         4         7         10        14
+metal3  B             ├─────────────────────────────┤
+metal2  S             ├─────────┤
+metal1  A   ├─────────────────────────────┤
+```
+
+| Patch | Bottom | Top | X | Area |
+|---|---|---|---|---|
+| `A`–substrate | substrate | `A` | 0–10 µm | 40 µm² |
+| `B`–substrate | substrate | `B` | 10–14 µm | 16 µm² |
+| `S`–`A` | `A` | `S` | 4–7 µm | 12 µm² |
+| `B`–`A` | `A` | `B` | 7–10 µm | 12 µm² |
+| `B`–`S` | `S` | `B` | 4–7 µm | 12 µm² |
+
+Each patch gets the overlap coefficient of its two layers. `A` hides `S` from the substrate
+entirely. `S` hides `A` from `B` between 4 and 7 µm, also if it were on the net of `A` or `B`.
+
+#### Neighboring edges and fringe
+
 `KLayout` finds the neighbors of each directed edge in local coordinates.
 The edge runs along positive X and the distance outwards increases along Y.
 For each edge interval and receiving layer, the visitor sorts full-width rectangular
@@ -1046,6 +1087,16 @@ For example, at 1 nm per database unit, a 4 µm edge sees a receiver from 0 to
 8,001 units. A full-width shield from 1,000 to 3,000 units and an 8 µm halo leave
 two strips. The fringe integral uses their unrounded near and far distances in µm.
 
+```
+y (DBU)
+8001 ┤                        receiver, one unit beyond the halo
+8000 ┤ · · · · · · · · · · ·  halo, where the fringe integral stops
+     │ ░░░░░░░░░░░░░░░░░░░░░  visible strip
+3000 ┤ █████████████████████  full-width shield
+1000 ┤ ░░░░░░░░░░░░░░░░░░░░░  visible strip
+   0 ┼────────────────────→   edge from 0 to 4000 along X, its plate below
+```
+
 | Visible strip along Y | Length along X | Receiver midline for `RC` placement |
 |---|---|---|
 | 0–1 µm | 4 µm | 0.5 µm |
@@ -1055,20 +1106,52 @@ Rectangles use the same integral as trapezoids with constant near and far distan
 The visitor keeps the net identities, applies the 0.0001 fF cutoff per remaining
 polygon and restores the original direction and position for reports and `RC` placement.
 
-The visitors hand each capacitance over with its geometry as plain grid values, in
-database units and layout coordinates. An overlap keeps its polygons with their holes,
-unmerged and with their points in order. An edge capacitance keeps two directed segments:
-the edge of the plate, with the metal on its right, and the facing part of the receiver in
-the same direction. The geometry is only kept in `RC` mode or with exclusion markers.
-The exclusion markers clip it in `KLayout`; the placement on the resistor networks needs
-no `KLayout`. Another implementation has to match these rounding conventions:
+#### Data handed to the models
 
+- Coordinates: integers in database units, in layout coordinates. The models compute in µm and fF
+- Orientation: an edge runs with the metal of its plate on its right. The facing segment of
+  a receiver runs in the same direction. Polygons keep their holes, unmerged, with their points
+  in the order of `KLayout`'s operations: hulls clockwise, holes counterclockwise
+- Identity: each polygon carries the name of its net. Pieces of nets at exclusion markers
+  carry names of their own. The substrate carries the net of its well or the substrate net
+- Ownership: the extraction results own the capacitances. The exclusion clipping returns
+  new parts and leaves the geometry it receives unchanged
+- Provenance: a capacitance keeps only the geometry that placement and clipping need, the
+  polygons of a patch or the two segments of an edge capacitance, and only in `RC` mode or
+  with exclusion markers. Reports receive the source polygons, receivers and lateral shields
+  in `KLayout`'s types
+
+#### Numerical conventions
+
+Another geometry implementation has to match these conventions, or show its differences
+on the fixtures and invariant tests:
+
+- The frame of a slanted edge rounds the vertices of its neighbors to the grid, so a
+  reflection or a different decomposition of the neighbors can move their boundaries
+  by half a database unit. The relative change depends on the geometry and grows as
+  the visible area shrinks. On the layouts of the invariant tests, it reached about
+  4·10⁻⁴, while translations and quarter turns kept the capacitances to 10⁻¹⁴ relative
+- The search reaches one database unit beyond the halo. The fringe integral stops at the
+  halo; the sidewall still couples one unit beyond it (#929)
+- The areas of an overlap and its clipped parts are `KLayout`'s integer areas, which
+  drop the half grid units of diagonal polygons
 - The end points of a clipped part of a segment round to the nearest grid point, half
   a grid step to the even one
 - The Voronoi split of an area by the nodes is computed relative to the center of its
   bounding box, rounded down to the grid
-- The areas of an overlap and its clipped parts are `KLayout`'s integer areas, which
-  drop the half grid units of diagonal polygons
+- The capacitances of each kind add up separately, in a fixed order, as the merging of
+  small capacitances depends on the rounding of their sums (#500)
+
+#### Requirements for a native geometry implementation
+
+- The batches above, with the same neighborhoods: upwards from each polygon for overlaps,
+  and within the halo plus one database unit on all layers, including the other edges of
+  the same polygon, for edges
+- The net name of each polygon, and the layers in stack order
+- The integrals of the models, rather than formulas of its own
+- One pass over the native geometry per batch. Neither its neighborhoods nor its geometry
+  may outlive the pass, except the geometry kept with the capacitances (#526)
+- Memory bounded by the neighborhood of one polygon or edge, plus the kept capacitances
 
 ### Top-level port order
 
