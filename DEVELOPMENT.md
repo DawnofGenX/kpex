@@ -166,9 +166,21 @@ JSON names will become compatibility contracts when the format is stabilized.
 
 Selection resolves a fresh, complete `Technology` before `TechInfo` builds any lookup caches.
 R/C table keys must match the default scenario's coverage: a missing row is not an explicit
-zero. Duplicate rows, unknown layers, mismatched dataset kinds or IDs, nonfinite values and
-negative R/C coefficients are errors. Negative fitted sidewall offsets remain valid.
+zero. Duplicate rows, unknown layers and mismatched dataset kinds or IDs are errors.
 No runtime overlays or implicit fallback to nominal values are applied.
+
+The schema declares the unit and value domain of each R/C coefficient and the key fields of
+each table row (`protos/kpex/tech/table_schema.proto`). Loading checks every value against
+its own domain and names the rejected row by its key:
+
+- Sheet, contact and via resistances and all capacitance coefficients: finite and ≥ 0.
+  Zero is an explicit value, e.g. the perimeter capacitance of a MIM plate
+- Fitted sidewall separation offsets: finite, of either sign. Extraction bounds the effective
+  separation below by half the distance
+- `side_halo`: finite and > 0
+
+Key fields state directed roles: `top_layer_name`/`bottom_layer_name` of an overlap and
+`in_layer_name`/`out_layer_name` of a fringe row. The reversed pair is a different row.
 
 `physical_stack_matches` must be true before field-solver extraction or PEX25D export.
 An analytical-only scenario may use the nominal stack for layer identities without claiming
