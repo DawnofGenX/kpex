@@ -56,7 +56,8 @@ LAYER_NAMES = (SUBSTRATE_LAYER, *METAL_LAYERS)
 
 CapacitanceKey = Union[OverlapKey, SidewallKey, SideOverlapKey]
 
-# Coefficients in aF/µm² (overlap, substrate area) and aF/µm (perimeter, sidewall, side overlap)
+# Coefficients in aF/µm² (overlap, substrate area), aF/µm (perimeter, side overlap) and aF (sidewall numerator,
+# multiplied by length / effective separation)
 _OVERLAPS = {('m2', 'm1'): 40.0, ('m3', 'm1'): 15.0, ('m3', 'm2'): 35.0}
 _SUBSTRATES = {'m1': (30.0, 40.0), 'm2': (12.0, 30.0), 'm3': (8.0, 25.0)}
 _SIDEWALLS = {'m1': (50.0, 0.05), 'm2': (45.0, 0.02), 'm3': (40.0, 0.0)}

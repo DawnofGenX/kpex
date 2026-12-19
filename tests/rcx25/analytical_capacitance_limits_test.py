@@ -113,7 +113,7 @@ def test_a_conductor_between_plates_shields_whatever_its_net(technology, shield_
 
 def sidewall_reference(gap_dbu: int, length_dbu: int = LENGTH) -> float:
     """
-    One direction of the m1 sidewall pair fit (50 aF/µm, offset 0.05 µm), in fF
+    One direction of the m1 sidewall pair fit (50 aF, offset 0.05 µm), in fF
     """
     distance = gap_dbu * DBU
     return length_dbu * DBU * 50.0 / max(distance + 0.05, distance / 2.0) / 2.0 / 1000.0
