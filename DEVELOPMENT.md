@@ -1208,6 +1208,17 @@ tessellation for wires and for the other conductor kinds, control triangulation 
 specify whether to simplify the network. Building the geometry and extracting the network still require
 KLayout.
 
+The request holds everything the extraction reads of the layout, so it runs without the LVS database:
+
+- The database unit, positive and finite, of all coordinates
+- The tap connections of the tech info whose conductor is in the request: where a conductor touches the
+  tap layer, LVS joins it to the substrate or a well
+- The names of all nets of the circuit, which the pieces of a net split at exclusion markers avoid
+- Per net, its name in the LVS netlist where KPEX names it after labels in subcells, which decides
+  the labels that name the net
+- Per net, its labels that can be ports, and those in subcells that only name the ports of the models
+  within exclusion markers
+
 By default, `R` and `RC` choose the wire algorithm separately for each net and conductor layer.
 They use tessellation for sloping edges. Separate islands of that net on the layer share
 the choice. An explicit `wire_algorithm` overrides it.

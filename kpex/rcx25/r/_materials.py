@@ -22,7 +22,10 @@
 # --------------------------------------------------------------------------------
 #
 
-"""Resolve the sheet and cut resistances of the selected LVS layers in layout order."""
+"""
+Resolve the sheet and cut resistances of the selected LVS layers in layout order,
+and check the layers of the resistance extraction requests that carry them
+"""
 
 from collections import defaultdict
 import dataclasses
