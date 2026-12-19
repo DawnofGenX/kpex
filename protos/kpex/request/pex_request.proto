@@ -60,7 +60,7 @@ message RExtractionLayers {
             KIND_SUBSTRATE = 4;
         }
 
-        kpex.layout.LayerRef layer = 10;
+        kpex.layout.LayerRef layer = 10;   // required
         Kind kind = 20;
         // In Ω per square, finite and ≥ 0. Zero for an ideal conductor, whose shapes join without resistance
         double sheet_resistance_ohm_per_square = 30;
@@ -68,7 +68,8 @@ message RExtractionLayers {
 
     // A contact or via layer, whose cuts join the conductor below them to the one above them
     message Via {
-        kpex.layout.LayerRef layer = 10;
+        kpex.layout.LayerRef layer = 10;               // required
+        // Required, two different conductors of the layers
         kpex.layout.LayerRef bottom_conductor = 20;
         kpex.layout.LayerRef top_conductor = 30;
         // The resistance of a cut times its area, in Ω·µm², finite and ≥ 0. Zero for an ideal connection
