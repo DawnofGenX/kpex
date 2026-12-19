@@ -30,7 +30,7 @@ import unittest
 import klayout.db as kdb
 
 from kpex.rcx25.extraction_results import *
-from tests.common.analytical_capacitance import add_wire_network
+from tests.common.resistor_networks import add_wire_network
 
 
 @allure.parent_suite("Unit Tests")

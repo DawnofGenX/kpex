@@ -33,7 +33,7 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass, fields, replace
 import math
-from typing import Dict, List, Mapping, Optional, Sequence, Tuple, Union
+from typing import Dict, Mapping, Optional, Sequence, Tuple, Union
 
 import klayout.db as kdb
 
@@ -44,8 +44,6 @@ from kpex.rcx25.exclusion import Exclusions
 from kpex.rcx25.extraction_reporter import ExtractionReporter
 from kpex.rcx25.extraction_results import CellExtractionResults, OverlapKey, SideOverlapKey, SidewallKey
 from kpex.tech_info import TechInfo
-import kpex_protobuf.kpex.layout.location_pb2 as location_pb2
-import kpex_protobuf.kpex.r.r_network_pb2 as r_network_pb2
 import kpex_protobuf.kpex.tech.tech_pb2 as tech_pb2
 
 DBU = 0.001  # µm
@@ -169,27 +167,3 @@ def by_kind(values: Mapping[CapacitanceKey, float]) -> Dict[Tuple[str, ...], flo
         else:
             totals[('fringe', key.layer_inside, key.layer_outside)] += value
     return dict(totals)
-
-
-def add_wire_network(results: CellExtractionResults,
-                     net_name: str,
-                     layer_name: str,
-                     nodes: List[Tuple[int, int, str]]):
-    """
-    The resistor network of a wire, each node joined to the one before
-
-    :param nodes: (x, y, node name) of a pin (the first node) and wire junctions
-    """
-    K = r_network_pb2.RNode.Kind
-    network = results.r_extraction_result.networks.add(net_name=net_name)
-    for node_id, (x, y, node_name) in enumerate(nodes, start=1):
-        node = network.nodes.add(node_id=node_id, node_name=node_name, layer_name=layer_name,
-                                 node_kind=K.KIND_PIN if node_id == 1 else K.KIND_WIRE_JUNCTION)
-        if node_id > 1:
-            node.net_name = f"{net_name}.{node_name}"
-        node.location.kind = location_pb2.Location.Kind.LOCATION_KIND_POINT
-        node.location.point.x, node.location.point.y = x, y
-        if node_id > 1:
-            element = network.elements.add(resistance=10.0)
-            element.node_a.node_id = node_id - 1
-            element.node_b.node_id = node_id

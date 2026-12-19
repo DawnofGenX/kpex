@@ -37,10 +37,11 @@ import pytest
 
 from kpex.rcx25.extraction_results import NetCoupleKey
 from tests.common.analytical_capacitance import (
-    CapacitanceKey, Conductor, add_wire_network, analytical_technology, box, by_kind, capacitances,
+    CapacitanceKey, Conductor, analytical_technology, box, by_kind, capacitances,
     extract_analytical, renamed,
 )
 from tests.common.numeric_assertions import approx
+from tests.common.resistor_networks import add_wire_network
 
 parent_suite = 'Unit Tests'
 tags = ('RCX25', 'Capacitance', 'Invariants')
