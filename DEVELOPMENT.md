@@ -1186,7 +1186,9 @@ times its area in Ω·µm². An ideal implant endpoint has exactly zero resistan
 Resolving these properties needs no KLayout bindings. The KLayout adapter assigns layer IDs and adds
 the solver settings to `RExtractorTech`. These settings select square counting or tessellation for wires
 and for substrate, wells and implants, control triangulation and via merging, and specify whether to
-simplify the network. Building the geometry and extracting the network still require KLayout.
+simplify the network. The adapter adds one conductor or via per GDS pair, which stands for all LVS layers
+on it, as KLayout would join each cut once per via of its layer. LVS layers of one GDS pair with different
+resistance models are an error. Building the geometry and extracting the network still require KLayout.
 
 By default, `R` and `RC` choose the wire algorithm separately for each net and conductor layer.
 They use tessellation for sloping edges. Separate islands of that net on the layer share
