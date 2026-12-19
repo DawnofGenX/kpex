@@ -85,8 +85,8 @@ message RExtractionRequest { // for multiple nets
     // nor a via of the resistance extraction (e.g. the contacts over a tap), so the resistance network has no
     // path there (see kpex.r.RNetwork.substrate_joined_node_ids)
     message TapConnection {
-        kpex.layout.LayerRef tap_layer = 10;
-        kpex.layout.LayerRef conductor = 20;   // a conductor of the layers
+        kpex.layout.LayerRef tap_layer = 10;   // required, neither a conductor nor a via, and below 2^24
+        kpex.layout.LayerRef conductor = 20;   // required, a conductor of the layers
     }
 
     reserved 10;

@@ -456,20 +456,53 @@ def test_request_check_needs_no_klayout():
 import sys
 sys.modules['klayout'] = None
 from kpex.rcx25.r.r_extraction_request import RExtractionTechError, check_request
-from kpex_protobuf.kpex.request.pex_request_pb2 import RExtractionRequest
-try:
-    check_request(RExtractionRequest())
-except RExtractionTechError as error:
-    assert 'database unit' in str(error), error
-else:
-    raise AssertionError('a request without database unit passed')
+from kpex_protobuf.kpex.request.pex_request_pb2 import RExtractionLayers, RExtractionRequest
+
+def rejection(request: RExtractionRequest) -> str:
+    try:
+        check_request(request)
+    except RExtractionTechError as error:
+        return str(error)
+    raise AssertionError(f'the request passed: {request}')
+
+assert 'database unit' in rejection(RExtractionRequest())
+request = RExtractionRequest(database_unit_um=0.001)
+request.layers.conductors.add(kind=RExtractionLayers.Conductor.KIND_WIRE).layer.id = 0
+request.tap_connections.add().conductor.id = 0
+assert rejection(RExtractionRequest.FromString(request.SerializeToString())) == 'tap connection 0: no tap layer'
 """)
     assert check.returncode == 0, check.stderr
 
 
-@pytest.mark.parametrize('database_unit_um', [math.ulp(0.0), 0.001, sys.float_info.max])
-def test_valid_request_database_unit(database_unit_um: float):
-    check_request(RExtractionRequest(database_unit_um=database_unit_um, layers=request_layers()))
+def tap_connection_request(tap_layer_id: int = 9, tap_conductor_id: int = 1, absent: str = '',
+                           database_unit_um: float = 0.001) -> Tuple[RExtractor, RExtractionRequest]:
+    """
+    The request of a strip on conductor 0, of the layers of request_layers, and the tap connection of the layers,
+    as read from a saved request
+
+    :param absent: the layer reference of the tap connection to leave out: 'tap_layer' or 'conductor'
+    """
+    extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING,
+                                             {0: kdb.Region(kdb.Box(0, 0, 1000, 100))}, [(0, 50, 50, 'A')])
+    request.database_unit_um = database_unit_um
+    request.layers.CopyFrom(request_layers())
+    connection = request.tap_connections.add()
+    connection.tap_layer.id = tap_layer_id
+    connection.tap_layer.lvs_layer_name = 'tap'
+    connection.conductor.id = tap_conductor_id
+    if absent:
+        connection.ClearField(absent)
+    return extractor, RExtractionRequest.FromString(request.SerializeToString())
+
+
+@pytest.mark.parametrize('changes', [
+    dict(database_unit_um=math.ulp(0.0)), dict(), dict(database_unit_um=sys.float_info.max),
+    # NOTE: an explicit reference to conductor 0, and the largest ID of a tap layer, which no layer lists
+    dict(tap_conductor_id=0), dict(tap_layer_id=(1 << 24) - 1),
+], ids=str)
+def test_valid_requests(changes: Dict[str, Any]):
+    _, request = tap_connection_request(**changes)
+    check_request(request)
 
 
 @pytest.mark.parametrize('changes,message', [
@@ -481,18 +514,15 @@ def test_valid_request_database_unit(database_unit_um: float):
     (dict(database_unit_um=math.nan), r'database unit.*> 0'),
     (dict(tap_conductor_id=2), r'tap connection of layer 9 \(tap\): its layer 2 is no conductor'),
     (dict(tap_conductor_id=7), r'tap connection of layer 9 \(tap\): its layer 7 is no conductor'),
+    # NOTE: each absent reference would read as layer 0, the conductor of the strip
+    (dict(absent='tap_layer'), r'^tap connection 0: no tap layer$'),
+    (dict(absent='conductor'), r'^tap connection of layer 9 \(tap\): no conductor$'),
+    (dict(tap_layer_id=0), r'^tap connection of layer 0 \(tap\): the tap layer is a conductor or via of the request$'),
+    (dict(tap_layer_id=2), r'^tap connection of layer 2 \(tap\): the tap layer is a conductor or via'),
+    (dict(tap_layer_id=1 << 24), r'^tap connection of layer 16777216 \(tap\): the layer ID must be below 16777216$'),
 ], ids=str)
 def test_invalid_requests_are_rejected_before_extraction(changes: Dict[str, Any], message: str):
-    extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING,
-                                             {0: kdb.Region(kdb.Box(0, 0, 1000, 100))}, [(0, 50, 50, 'A')])
-    request.layers.CopyFrom(request_layers())
-    connection = request.tap_connections.add()
-    connection.tap_layer.id = 9
-    connection.tap_layer.lvs_layer_name = 'tap'
-    connection.conductor.id = 1
-    check_request(request)
-    connection.conductor.id = changes.get('tap_conductor_id', connection.conductor.id)
-    request.database_unit_um = changes.get('database_unit_um', request.database_unit_um)
+    extractor, request = tap_connection_request(**changes)
     with pytest.raises(RExtractionTechError, match=message):
         check_request(request)
     with mock.patch('kpex.rcx25.r.r_extractor.extract_resistor_network') as solver:
