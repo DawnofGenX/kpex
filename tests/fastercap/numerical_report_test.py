@@ -247,12 +247,13 @@ def test_extraction_selects_report_by_version_and_replaces_previous_output(
 
 
 @pytest.mark.parametrize('version', ['6.2.1', '6.3.0'])
-@pytest.mark.parametrize('complete', [True, False])
+@pytest.mark.parametrize('complete,reversed_order', [(True, False), (True, True), (False, False)])
 def test_extraction_collects_exactly_the_conductors_of_its_deck(
-        tmp_path: Path, extraction_args: Namespace, version: str, complete: bool):
+        tmp_path: Path, extraction_args: Namespace, version: str, complete: bool, reversed_order: bool):
     # The deck has no conductor of the scene's buried part, so the matrix needs none, from the console
     # or from the report. A matrix without one of the deck's conductors would leave it without
     # capacitance in the netlist: it must fail before writing any result.
+    # A matrix in another order than the deck's keeps its order, which the saved conductor map follows.
     from packaging.version import Version
     from kpex import pex25d
     from kpex.kpex_cli import KpexCLI
@@ -267,7 +268,9 @@ def test_extraction_collects_exactly_the_conductors_of_its_deck(
     pex25d.write(scene, str(scene_path))
     assert len(deck.conductor_ids) == 3, deck.conductor_ids
     solved = deck.conductor_ids if complete else deck.conductor_ids[:-1]
-    labels = [f'g{index + 1}_{name}' for index, name in enumerate(solved)]
+    if reversed_order:
+        solved = list(reversed(solved))
+    labels = [f'g{deck.conductor_ids.index(name) + 1}_{name}' for name in solved]
     rows = [[3e-9 if i == j else -1e-9 for j in range(len(labels))] for i in range(len(labels))]
 
     report = json.dumps(numerical_report(labels, rows, deck.list_file)) if version == '6.3.0' else None
@@ -276,7 +279,7 @@ def test_extraction_collects_exactly_the_conductors_of_its_deck(
         pass
 
     def observe(matrix: Any) -> CapacitanceMatrix:
-        assert list(matrix.conductor_ids) == deck.conductor_ids
+        assert list(matrix.conductor_ids) == solved
         raise MatrixObserved  # Stop at the existing netlist-processing boundary.
 
     cli = KpexCLI()
@@ -297,7 +300,8 @@ def test_extraction_collects_exactly_the_conductors_of_its_deck(
         from kpex_protobuf.kpex.result.solver_conductor_pb2 import ElectricalBody
         result = read_pex_result(tmp_path / f'{CELL_NAME}_FasterCap_Result.pb')
         field = result.top_cell_extraction_result.c_result.field_solver_result
-        assert [c.conductor_id for c in field.conductors] == list(field.native_matrix.conductor_ids)
+        assert list(field.native_matrix.conductor_ids) == solved
+        assert [c.conductor_id for c in field.conductors] == solved
         assert {c.conductor_id: (c.body.kind, c.body.name, list(c.accounting_regions), c.layer, c.ground_plane)
                 for c in field.conductors} == {
             'A': (ElectricalBody.NET, 'A', [], '', False),
