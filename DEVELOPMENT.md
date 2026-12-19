@@ -606,8 +606,9 @@ numerical qualification or produce fitted coefficients.
 The result's `index_convention` is `EXCITATION_ROWS`: entry `(i, j)` records charge
 on conductor `j` when conductor `i` is excited. Values are converted from the
 micrometre-coordinate solver scale to farads by division by `1e6`, without
-transposition, symmetrization or clipping. The measured matrix selects the signal
-principal submatrix while holding the explicit finite ground conductor at zero.
+transposition, symmetrization or clipping. Calibration derives the measured matrix
+from the native one: the signal principal submatrix, with the explicit finite ground
+conductor held at zero.
 Console panel/link counts remain identified by their original source; the report's
 link count excludes diagonal panel terms counted by the console.
 
@@ -1640,6 +1641,33 @@ pex25d import design.xyz --from example --supporting process_stack=stack.xyz -o 
 From Python, call `pex25d.import_file(path, 'example', supporting_files=...)`.
 Unexpected importer exceptions, or a result that is not a `PEX25DFile`, raise
 `pex25d.ImporterExecutionError`; the CLI exits 4 for them. `NotImplementedError` exits 3.
+
+## Field-solver backend plugins
+
+A field-solver backend prepares the solver input of a scene and collects the solver's
+capacitance matrices. KPEX runs the solver process itself. Register a zero-argument factory
+returning a `FieldSolverBackend` from `kpex.plugin_api.v1.field_solver`:
+
+```toml
+[project.entry-points."kpex.field_solvers.v1"]
+example = "my_solver.plugin:create_backend"
+```
+
+The backend implements:
+- `prepare_case`: writes the solver input of one case and declares its outputs
+- `execution_arguments`: the command line; KPEX applies the deadline and thread limits
+  and records the execution, its log and the declared outputs
+- `collect_result`: reads the saved outputs without running a solver, and adds one native
+  matrix per capacitance derivation, of exactly the requested conductors in the solver's order
+
+The consumer selects grounded conductors from the native matrix, never the backend.
+Calibration holds its reference conductor at zero. Calibration qualification additionally
+needs the methods of `CalibrationQualification` from `kpex.plugin_api.v1.calibration`.
+
+A backend raises `FieldSolverError` for invalid controls, unsupported input or invalid
+evidence. Other exceptions name the backend and the method that raised them.
+Selectors and discovery work as for exporters; the built-in `fastercap` takes priority
+for its bare name.
 
 ## Debugging Hints for PyCharm
 
