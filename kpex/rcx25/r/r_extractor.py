@@ -51,7 +51,7 @@ from kpex.rcx25.exclusion import (
     listed_names,
     polygons_by_center_inside,
 )
-from kpex.rcx25.r._materials import RExtractionTechError, resistance_materials
+from kpex.rcx25.r._materials import LAYER_ID_LIMIT, RExtractionTechError, check_layers, resistance_materials
 from kpex.util.disjoint_sets import DisjointSets
 
 import kpex_protobuf.kpex.layout.device_pb2 as device_pb2
@@ -60,15 +60,16 @@ from kpex_protobuf.kpex.klayout.r_extractor_tech_pb2 import RExtractorTech as pb
 import kpex_protobuf.kpex.tech.tech_pb2 as tech_pb2
 import kpex_protobuf.kpex.r.r_network_pb2 as r_network_pb2
 import kpex_protobuf.kpex.request.pex_request_pb2 as pex_request_pb2
+from kpex_protobuf.kpex.request.pex_request_pb2 import RExtractionLayers
 import kpex_protobuf.kpex.result.pex_result_pb2 as pex_result_pb2
 
 import klayout.db as kdb
 import klayout.pex as klp
 
 
-# NOTE: the layer of what is within an exclusion marker is the one of the layout plus this (see ideal_layer_id),
+# NOTE: the layer of what is within an exclusion marker is the one of the request plus this (see ideal_layer_id),
 #       only known to the resistance extraction, which identifies its layers by these IDs
-IDEAL_LAYER_ID_OFFSET = 1 << 24
+IDEAL_LAYER_ID_OFFSET = LAYER_ID_LIMIT
 
 
 def _conducting_elements(network: klp.RNetwork) -> Iterator[Tuple[klp.RElement, float]]:
@@ -326,21 +327,21 @@ class RExtractor:
         :param exclusions: within these, the network has no resistances (see split_at_exclusions)
         """
         self.pex_context = pex_context
-        self.substrate_algorithm = substrate_algorithm
-        self.wire_algorithm = wire_algorithm
-        self.delaunay_b = delaunay_b
-        self.delaunay_amax = delaunay_amax
-        self.via_merge_distance = via_merge_distance
-        self.skip_simplify = skip_simplify
+        self.klayout_options = KLayoutResistanceOptions(
+            substrate_algorithm=substrate_algorithm,
+            wire_algorithm=wire_algorithm,
+            delaunay_b=delaunay_b,
+            delaunay_amax=delaunay_amax,
+            via_merge_distance=via_merge_distance,
+            skip_simplify=skip_simplify,
+        )
         self.exclusions = exclusions
 
         self.shapes_converter = ShapesConverter(dbu=self.pex_context.dbu)
 
-    def prepare_r_extractor_tech_pb(self,
-                                    rex_tech: pb_RExtractorTech) -> pb_RExtractorTech:
+    def prepare_layers(self, layers: RExtractionLayers) -> RExtractionLayers:
         """
-        Prepare KLayout PEXCore Technology Description based on the KPEX Tech Info data
-        :param rex_tech: RExtractorTech protobuffer message
+        Adds the conductors and vias of the layout, with their resistances from the tech info
         """
 
         materials = resistance_materials(
@@ -362,22 +363,14 @@ class RExtractor:
                 '\n'.join(f"  - {layer}" for layer in unmodeled_layers)
             )
 
-        options = KLayoutResistanceOptions(
-            substrate_algorithm=self.substrate_algorithm,
-            wire_algorithm=self.wire_algorithm,
-            delaunay_b=self.delaunay_b,
-            delaunay_amax=self.delaunay_amax,
-            via_merge_distance=self.via_merge_distance,
-            skip_simplify=self.skip_simplify,
-        )
-        options.populate(rex_tech, materials, self.pex_context.annotated_layout.layer)
+        materials.populate(layers, self.pex_context.annotated_layout.layer)
 
         # NOTE: a via joins the conductors below and above it, but the layout may have none on one side,
         #       e.g. a via without metal below, or a tech info that puts the layer below on another GDS pair
         #       (gf180mcuD before #229), so the resistance network would miss the connection there
-        conductor_layer_ids = {c.layer.id for c in rex_tech.conductors}
+        conductor_layer_ids = {c.layer.id for c in layers.conductors}
         vias_without_conductor: Set[str] = set()
-        for via in rex_tech.vias:
+        for via in layers.vias:
             for side, conductor in (('below', via.bottom_conductor), ('above', via.top_conductor)):
                 if conductor.id in conductor_layer_ids:
                     continue
@@ -394,37 +387,32 @@ class RExtractor:
                 "so their connections would be missing from the resistance network:\n" +
                 '\n'.join(f"  - {via}" for via in sorted(vias_without_conductor))
             )
-
-        if self.exclusions is not None:
-            self.add_ideal_layers(rex_tech)
-
-        return rex_tech
+        return layers
 
     @staticmethod
-    def add_ideal_layers(rex_tech: pb_RExtractorTech):
+    def add_ideal_layers(layers: RExtractionLayers):
         """
         Adds a copy without resistance of each conductor and via, for what is within an exclusion marker
         (see split_at_exclusions)
         """
-        for conductor in list(rex_tech.conductors):
-            ideal = rex_tech.conductors.add()
+        for conductor in list(layers.conductors):
+            ideal = layers.conductors.add()
             ideal.CopyFrom(conductor)
             ideal.layer.id = ideal_layer_id(conductor.layer.id)
-            ideal.resistance = 0
-        for via in list(rex_tech.vias):
-            ideal = rex_tech.vias.add()
+            ideal.sheet_resistance_ohm_per_square = 0
+        for via in list(layers.vias):
+            ideal = layers.vias.add()
             ideal.CopyFrom(via)
             ideal.layer.id = ideal_layer_id(via.layer.id)
             ideal.bottom_conductor.id = ideal_layer_id(via.bottom_conductor.id)
             ideal.top_conductor.id = ideal_layer_id(via.top_conductor.id)
-            ideal.resistance = 0
+            ideal.resistance_ohm_um2 = 0
 
     def prepare_request(self) -> pex_request_pb2.RExtractionRequest:
         info(f"LVSDB: found {self.pex_context.top_circuit.pin_count()}pins")
         rex_request = pex_request_pb2.RExtractionRequest()
 
-        # prepare tech info
-        self.prepare_r_extractor_tech_pb(rex_tech=rex_request.tech)
+        self.prepare_layers(rex_request.layers)
 
         # prepare devices
         devices_by_name = self.pex_context.devices_by_name
@@ -519,7 +507,7 @@ class RExtractor:
         return f"{prefix}{index}.{layer_name}"
 
     def split_at_exclusions(self,
-                            tech: pb_RExtractorTech,
+                            layers: RExtractionLayers,
                             regions: Dict[int, kdb.Region],
                             vertex_ports: Dict[int, List[kdb.Point]],
                             vertex_port_pins: Dict[int, List[Tuple[Label, NetName]]],
@@ -540,7 +528,7 @@ class RExtractor:
               A piece outside a block keeps its full resistance and landing metal, even if it crosses the block.
               Partition before classification so a marker in a ring's empty hole cannot remove the ring.
 
-        :param tech: the conductors and vias, with their ideal copies
+        :param layers: the conductors and vias, with their ideal copies
         :param regions: the shapes of the net by layer ID
         :param vertex_ports: the pins by layer ID
         :param vertex_port_pins: what the pins are of, by layer ID
@@ -569,7 +557,7 @@ class RExtractor:
                     polygon_port_device_terminals[layer_id].append(terminal)
 
         kept_for_vias: Dict[int, kdb.Region] = defaultdict(kdb.Region)
-        for via in {v.layer.id: v for v in tech.vias if not is_ideal(v.layer.id)}.values():
+        for via in {v.layer.id: v for v in layers.vias if not is_ideal(v.layer.id)}.values():
             shapes = regions.get(via.layer.id, None)
             # NOTE: most nets are far from the blocks
             if shapes is None or not shapes.bbox().touches(exclusions.bbox):
@@ -597,7 +585,7 @@ class RExtractor:
             kept_for_vias[via.bottom_conductor.id] += across
             kept_for_vias[via.top_conductor.id] += across
 
-        for layer_id in sorted({c.layer.id for c in tech.conductors if not is_ideal(c.layer.id)}):
+        for layer_id in sorted({c.layer.id for c in layers.conductors if not is_ideal(c.layer.id)}):
             shapes = regions.get(layer_id, None)
             if shapes is None or not shapes.bbox().touches(exclusions.bbox):
                 continue
@@ -690,7 +678,7 @@ class RExtractor:
 
         # NOTE: a removed device stands for what its model has, and where it meets the rest of its net is a port,
         #       e.g. the terminal of a coil on its lead outside its marker
-        conductor_layer_ids = {c.layer.id for c in tech.conductors}
+        conductor_layer_ids = {c.layer.id for c in layers.conductors}
         for layer_id, port, terminal in removed_terminals:
             shapes = regions.get(layer_id, None)
             if layer_id not in conductor_layer_ids or shapes is None or shapes.is_empty():
@@ -1015,17 +1003,25 @@ class RExtractor:
     def extract(self, rex_request: pex_request_pb2.RExtractionRequest) -> pex_result_pb2.RExtractionResult:
         rex_result = pex_result_pb2.RExtractionResult()
 
+        check_layers(rex_request.layers)
+        layers = RExtractionLayers()
+        layers.CopyFrom(rex_request.layers)
+        if self.exclusions is not None:
+            self.add_ideal_layers(layers)
+        klayout_tech = pb_RExtractorTech()
+        self.klayout_options.populate(klayout_tech, layers)
+
         # dicts keyed by id / klayout_index
         layer_names: Dict[int, LayerName] = {}
 
         wire_layer_ids: Set[int] = set()
         via_layer_ids: Set[int] = set()
 
-        for c in rex_request.tech.conductors:
+        for c in layers.conductors:
             layer_names[c.layer.id] = c.layer.canonical_layer_name
             wire_layer_ids.add(c.layer.id)
 
-        for v in rex_request.tech.vias:
+        for v in layers.vias:
             layer_names[v.layer.id] = v.layer.canonical_layer_name
             via_layer_ids.add(v.layer.id)
 
@@ -1033,12 +1029,7 @@ class RExtractor:
         node_layer_names: Dict[int, str] = {layer_id: f"{name}.excluded" if layer_id >= IDEAL_LAYER_ID_OFFSET else name
                                             for layer_id, name in layer_names.items()}
 
-        LP = tech_pb2.LayerInfo.Purpose
-        well_layer_ids: Set[int] = set()
-        for c in rex_request.tech.conductors:
-            computed_layer_info = self.pex_context.tech.computed_layer_info_by_name.get(c.layer.lvs_layer_name, None)
-            if computed_layer_info and computed_layer_info.layer_info.purpose in (LP.PURPOSE_NWELL, LP.PURPOSE_PWELL):
-                well_layer_ids.add(c.layer.id)
+        well_layer_ids = {c.layer.id for c in layers.conductors if c.kind == RExtractionLayers.Conductor.KIND_WELL}
 
         point_contact_layers_by_net: Dict[NetName, Set[LayerName]] = defaultdict(set)
         nets_with_isolated_wells: List[NetName] = []
@@ -1071,7 +1062,7 @@ class RExtractor:
 
             split = NetSplit()
             if self.exclusions is not None:
-                split = self.split_at_exclusions(rex_request.tech, regions,
+                split = self.split_at_exclusions(layers, regions,
                                                  vertex_ports, vertex_port_pins,
                                                  polygon_ports, polygon_port_device_terminals,
                                                  layer_names)
@@ -1091,7 +1082,7 @@ class RExtractor:
                                      self.pex_context.port_label_keys)
 
             try:
-                resistor_network = extract_resistor_network(rex_request.tech, regions, vertex_ports,
+                resistor_network = extract_resistor_network(klayout_tech, regions, vertex_ports,
                                                               polygon_ports, self.pex_context.dbu)
             except RuntimeError as exc:
                 raise RExtractionTechError(f"KLayout's resistance extraction fails for net "

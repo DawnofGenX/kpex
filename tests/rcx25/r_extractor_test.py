@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import math
 import os
+import sys
 from typing import *
 import unittest
 from unittest import mock
@@ -34,9 +35,8 @@ import klayout.db as kdb
 import klayout.pex as klp
 import pytest
 
-from kpex.klayout._resistance_tech import KLayoutResistanceOptions
 from kpex.klayout.lvsdb_extractor import KLayoutExtractionContext
-from kpex.rcx25.r._materials import resistance_materials
+from kpex.rcx25.r._materials import check_layers, resistance_materials
 from kpex.rcx25.r.r_extractor import (
     RExtractionTechError,
     RExtractor,
@@ -49,6 +49,7 @@ from kpex.util.number_range import DELAUNAY_B_MAX
 from kpex_protobuf.kpex.klayout.r_extractor_tech_pb2 import RExtractorTech
 import kpex_protobuf.kpex.layout.location_pb2 as location_pb2
 import kpex_protobuf.kpex.r.r_network_pb2 as r_network_pb2
+from kpex_protobuf.kpex.request.pex_request_pb2 import RExtractionLayers
 import kpex_protobuf.kpex.result.pex_result_pb2 as pex_result_pb2
 import kpex_protobuf.kpex.tech.tech_pb2 as tech_pb2
 from tests.common.cli_runner import run_python_script
@@ -154,8 +155,10 @@ def test_resistance_materials_and_request_without_klayout():
 import sys
 sys.modules['klayout'] = None
 from kpex.pdk_config import PDK
-from kpex.rcx25.r._materials import Conductor, Via, resistance_materials
+from kpex.rcx25.r._materials import Conductor, Via, check_layers, resistance_materials
 from kpex.tech_info import TechInfo
+from kpex_protobuf.kpex.request.pex_request_pb2 import RExtractionLayers
+K = RExtractionLayers.Conductor
 
 tech = TechInfo.from_json(PDK.IHP_SG13G2.config.tech_pb_json_path, None)
 # A cut can be the first reference to both conductors. Keep that order for layer ID assignment.
@@ -166,21 +169,31 @@ materials = resistance_materials(tech, [
 assert not materials.unmodeled_layers and not materials.wells_without_resistance
 assert materials.layers == [
     Via((6, 4401), 'Cont', 'cont_nsd_con', (7, 0), (8, 0), 17.0 * 0.16 ** 2),
-    Conductor((7, 0), 'nSD', 'nsd_fet', 0.0, False),
-    Conductor((8, 0), 'Metal1', 'metal1_n_mom', 0.11, True),
+    Conductor((7, 0), 'nSD', 'nsd_fet', 0.0, K.KIND_IMPLANT),
+    Conductor((8, 0), 'Metal1', 'metal1_n_mom', 0.11, K.KIND_WIRE),
     Via((19, 0), 'Via1', 'via1_drw', (8, 0), (10, 0), 9.0 * 0.19 ** 2),
-    Conductor((10, 0), 'Metal2', 'metal2_n_mom', 0.088, True),
+    Conductor((10, 0), 'Metal2', 'metal2_n_mom', 0.088, K.KIND_WIRE),
 ]
+
+ids = {}
+layers = RExtractionLayers()
+materials.populate(layers, lambda layer, datatype: ids.setdefault((layer, datatype), len(ids)))
+assert [(c.layer.id, c.kind, c.sheet_resistance_ohm_per_square) for c in layers.conductors] == [
+    (1, K.KIND_IMPLANT, 0.0), (2, K.KIND_WIRE, 0.11), (4, K.KIND_WIRE, 0.088)]
+assert [(v.layer.id, v.bottom_conductor.id, v.top_conductor.id, v.resistance_ohm_um2) for v in layers.vias] == [
+    (0, 1, 2, 17.0 * 0.16 ** 2), (3, 2, 4, 9.0 * 0.19 ** 2)]
+check_layers(layers)
 
 from kpex.klayout._resistance_tech import KLayoutResistanceOptions
 from kpex_protobuf.kpex.klayout.r_extractor_tech_pb2 import RExtractorTech
 
-ids = {}
 request = RExtractorTech()
 options = KLayoutResistanceOptions(RExtractorTech.ALGORITHM_TESSELATION, RExtractorTech.ALGORITHM_SQUARE_COUNTING,
                                    0.5, 0.0, 0.0, True)
-options.populate(request, materials, lambda layer, datatype: ids.setdefault((layer, datatype), len(ids)))
-assert [(c.layer.id, c.resistance) for c in request.conductors] == [(1, 0.0), (2, 0.11), (4, 0.088)]
+options.populate(request, layers)
+assert [(c.layer.id, c.resistance, c.algorithm) for c in request.conductors] == [
+    (1, 0.0, RExtractorTech.ALGORITHM_TESSELATION), (2, 0.11, RExtractorTech.ALGORITHM_SQUARE_COUNTING),
+    (4, 0.088, RExtractorTech.ALGORITHM_SQUARE_COUNTING)]
 assert [(v.layer.id, v.bottom_conductor.id, v.top_conductor.id, v.resistance) for v in request.vias] == [
     (0, 1, 2, 17.0 * 0.16 ** 2), (3, 2, 4, 9.0 * 0.19 ** 2)]
 """)
@@ -191,13 +204,16 @@ assert [(v.layer.id, v.bottom_conductor.id, v.top_conductor.id, v.resistance) fo
 @allure.tag("R", "Tech")
 def test_numerical_options_leave_materials_and_connections_unchanged():
     original = r_extractor(ihp_sg13g2_tech())
-    before = original.prepare_r_extractor_tech_pb(RExtractorTech())
+    layers = original.prepare_layers(RExtractionLayers())
     # Reverse the two algorithms and change every other solver option on the same extracted layout.
     square = RExtractorTech.ALGORITHM_SQUARE_COUNTING
     tessellation = RExtractorTech.ALGORITHM_TESSELATION
     changed = RExtractor(original.pex_context, substrate_algorithm=square, wire_algorithm=tessellation,
                          delaunay_b=0.3125, delaunay_amax=0.25, via_merge_distance=0.1, skip_simplify=True)
-    after = changed.prepare_r_extractor_tech_pb(RExtractorTech())
+    assert changed.prepare_layers(RExtractionLayers()) == layers
+    before, after = RExtractorTech(), RExtractorTech()
+    original.klayout_options.populate(before, layers)
+    changed.klayout_options.populate(after, layers)
 
     assert not before.skip_simplify and after.skip_simplify
     assert {v.merge_distance for v in before.vias} == {0.0}
@@ -217,10 +233,10 @@ def test_numerical_options_leave_materials_and_connections_unchanged():
 def test_cut_requires_resolved_conductors(name: str, field: str, side: str):
     info = TechInfo(ihp_sg13g2_tech(), None)
     setattr(info.contact_by_contact_lvs_layer_name[name], field, 'MissingEndpoint')
-    request = RExtractorTech()
+    layers = RExtractionLayers()
     with pytest.raises(RExtractionTechError, match=rf'{name}.*{side}.*MissingEndpoint'):
-        r_extractor(info.tech).prepare_r_extractor_tech_pb(request)
-    assert not request.vias and not request.conductors
+        r_extractor(info.tech).prepare_layers(layers)
+    assert not layers.vias and not layers.conductors
 
 
 @pytest.mark.parametrize('name', ['cont_nsd_con', 'via1_drw'])
@@ -251,17 +267,19 @@ def test_explicit_ideal_and_small_positive_materials_remain_distinct():
     info.layer_resistance_by_layer_name['Metal1'].resistance = 0.0
     info.contact_resistance_by_device_layer_name['nsd_fet'].resistance = 0.0
     info.via_resistance_by_layer_name['Via1'].resistance = 0.0
-    request = r_extractor(info.tech).prepare_r_extractor_tech_pb(RExtractorTech())
-    assert {c.layer.lvs_layer_name: c.resistance for c in request.conductors}['metal1_n_mom'] == 0.0
-    cuts = {v.layer.lvs_layer_name: v.resistance for v in request.vias}
+    layers = r_extractor(info.tech).prepare_layers(RExtractionLayers())
+    assert {c.layer.lvs_layer_name: c.sheet_resistance_ohm_per_square
+            for c in layers.conductors}['metal1_n_mom'] == 0.0
+    cuts = {v.layer.lvs_layer_name: v.resistance_ohm_um2 for v in layers.vias}
     assert cuts['cont_nsd_con'] == cuts['via1_drw'] == 0.0
 
     info.layer_resistance_by_layer_name['Metal1'].resistance = 1000 * math.ulp(0.0)
     info.contact_resistance_by_device_layer_name['nsd_fet'].resistance = 1000.0
     info.contact_by_contact_lvs_layer_name['cont_nsd_con'].width = 1e-160
-    request = r_extractor(info.tech).prepare_r_extractor_tech_pb(RExtractorTech())
-    assert {c.layer.lvs_layer_name: c.resistance for c in request.conductors}['metal1_n_mom'] == math.ulp(0.0)
-    assert {v.layer.lvs_layer_name: v.resistance for v in request.vias}['cont_nsd_con'] == 1e-160 ** 2 > 0
+    layers = r_extractor(info.tech).prepare_layers(RExtractionLayers())
+    assert {c.layer.lvs_layer_name: c.sheet_resistance_ohm_per_square
+            for c in layers.conductors}['metal1_n_mom'] == math.ulp(0.0)
+    assert {v.layer.lvs_layer_name: v.resistance_ohm_um2 for v in layers.vias}['cont_nsd_con'] == 1e-160 ** 2 > 0
 
 
 @pytest.mark.parametrize('name,value', [
@@ -272,19 +290,138 @@ def test_explicit_ideal_and_small_positive_materials_remain_distinct():
     ('via_merge_distance', math.inf), ('via_merge_distance', -math.ulp(0.0)), ('via_merge_distance', '0'),
     ('skip_simplify', 1), ('skip_simplify', 'false'),
 ])
-def test_invalid_resistance_options_leave_request_unchanged(name: str, value: object):
+def test_invalid_resistance_options_are_rejected_before_preparation(name: str, value: object):
     context = r_extractor(ihp_sg13g2_tech()).pex_context
-    request = RExtractorTech()
     with pytest.raises(RExtractionTechError, match=name):
-        RExtractor(context, **{name: value}).prepare_r_extractor_tech_pb(request)
-    assert request == RExtractorTech()
+        RExtractor(context, **{name: value})
+
+
+def request_layers(sheet_resistance: float = 1.0, kind: int = RExtractionLayers.Conductor.KIND_WIRE,
+                   via_resistance: float = 1.0, conductor_ids: Tuple[int, int] = (0, 1), via_layer_id: int = 2,
+                   bottom_layer_id: int = 0, top_layer_id: int = 1, absent: str = '') -> RExtractionLayers:
+    """
+    Two conductors, the first of the kind and sheet resistance, and a via, as read from a saved request
+
+    :param absent: the layer reference to leave out: of the first 'conductor', of the 'via',
+                   or its 'bottom_conductor' or 'top_conductor'
+    """
+    layers = RExtractionLayers()
+    for index, (layer_id, resistance) in enumerate(zip(conductor_ids, (sheet_resistance, 1.0))):
+        conductor = layers.conductors.add(kind=kind if index == 0 else RExtractionLayers.Conductor.KIND_WIRE,
+                                          sheet_resistance_ohm_per_square=resistance)
+        conductor.layer.id = layer_id
+        conductor.layer.canonical_layer_name = f'metal{layer_id}'
+    via = layers.vias.add(resistance_ohm_um2=via_resistance)
+    via.layer.id = via_layer_id
+    via.layer.canonical_layer_name = 'via'
+    via.bottom_conductor.id = bottom_layer_id
+    via.top_conductor.id = top_layer_id
+    match absent:
+        case '':
+            pass
+        case 'conductor':
+            layers.conductors[0].ClearField('layer')
+        case 'via':
+            via.ClearField('layer')
+        case 'bottom_conductor' | 'top_conductor':
+            via.ClearField(absent)
+        case _:
+            raise NotImplementedError(f"Leaving out the layer reference {absent!r}")
+    return RExtractionLayers.FromString(layers.SerializeToString())
+
+
+@pytest.mark.parametrize('changes', [
+    # An ideal conductor or cut has a resistance of zero, the smallest positive and the largest values stay finite
+    dict(sheet_resistance=0.0), dict(sheet_resistance=-0.0), dict(sheet_resistance=math.ulp(0.0)),
+    dict(sheet_resistance=sys.float_info.max), dict(via_resistance=0.0), dict(via_resistance=math.ulp(0.0)),
+    dict(kind=RExtractionLayers.Conductor.KIND_SUBSTRATE),  # the last kind
+    dict(kind=RExtractionLayers.Conductor.KIND_IMPLANT, sheet_resistance=0.0),
+    dict(kind=RExtractionLayers.Conductor.KIND_IMPLANT, sheet_resistance=-0.0),
+    dict(via_layer_id=(1 << 24) - 1),  # the extraction adds its own layers from 2^24 on
+    # An absent layer reference reads as layer 0, which an explicit one can still be: of a conductor,
+    # and of the conductor below it (the defaults), of the conductor above a via, and of a via
+    dict(), dict(bottom_layer_id=1, top_layer_id=0), dict(conductor_ids=(5, 1), bottom_layer_id=5, via_layer_id=0),
+], ids=str)
+def test_valid_request_layers(changes: Dict[str, Any]):
+    check_layers(request_layers(**changes))
+
+
+@pytest.mark.parametrize('changes,message', [
+    (dict(sheet_resistance=-math.ulp(0.0)), r'metal0.*sheet resistance.*>= 0'),
+    (dict(sheet_resistance=math.inf), r'metal0.*sheet resistance'),
+    (dict(sheet_resistance=math.nan), r'metal0.*sheet resistance'),
+    (dict(via_resistance=-math.ulp(0.0)), r'via.*resistance times cut area'),
+    (dict(via_resistance=-math.inf), r'via.*resistance times cut area'),
+    (dict(kind=RExtractionLayers.Conductor.KIND_UNSPECIFIED), r'metal0.*kind 0.*KIND_WIRE, KIND_WELL'),
+    (dict(kind=max(RExtractionLayers.Conductor.Kind.values()) + 1), r'metal0.*unsupported kind'),
+    (dict(via_layer_id=1), r'via layer 1.*repeats'),
+    (dict(via_layer_id=1 << 24), r'via layer 16777216.*below 16777216'),
+    (dict(top_layer_id=2), r'via.*above it, 2, is no conductor'),
+    (dict(top_layer_id=3), r'via.*above it, 3, is no conductor'),
+    (dict(top_layer_id=0), r'via layer 2 \(via\): the layers below and above it are the same, 0'),
+    (dict(kind=RExtractionLayers.Conductor.KIND_IMPLANT, sheet_resistance=math.ulp(0.0)),
+     r'metal0.*an implant has no sheet resistance, got 5e-324 Ω per square'),
+    (dict(kind=RExtractionLayers.Conductor.KIND_IMPLANT, sheet_resistance=1.0), r'metal0.*implant.*got 1.0 Ω'),
+    # NOTE: each absent reference would read as layer 0, which is free or a conductor here
+    (dict(absent='conductor'), r'^conductor 0: no layer$'),
+    (dict(conductor_ids=(5, 1), bottom_layer_id=5, absent='via'), r'^via 0: no layer$'),
+    (dict(absent='bottom_conductor'), r'^via layer 2 \(via\): no layer below it$'),
+    (dict(bottom_layer_id=1, absent='top_conductor'), r'^via layer 2 \(via\): no layer above it$'),
+], ids=lambda value: value if isinstance(value, str) else str(value))
+def test_invalid_request_layers_are_rejected_before_extraction(changes: Dict[str, Any], message: str):
+    with pytest.raises(RExtractionTechError, match=message):
+        check_layers(request_layers(**changes))
+    extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING,
+                                             {0: kdb.Region(kdb.Box(0, 0, 1000, 100))}, [(0, 50, 50, 'A')])
+    request.layers.CopyFrom(request_layers(**changes))
+    with mock.patch('kpex.rcx25.r.r_extractor.extract_resistor_network') as solver:
+        with pytest.raises(RExtractionTechError, match=message):
+            extractor.extract(request)
+    solver.assert_not_called()
+
+
+@pytest.mark.parametrize('kind, sheet_resistance, resistance', [
+    (RExtractionLayers.Conductor.KIND_WIRE, 1.0, 9.0),
+    (RExtractionLayers.Conductor.KIND_IMPLANT, 0.0, 0.0),
+], ids=['resistive_wire', 'ideal_implant'])
+def test_strip_resistance_follows_its_conductor(kind: int, sheet_resistance: float, resistance: float):
+    # NOTE: the valid neighbors of a resistive implant, which the request check rejects
+    extractor, request = request_for_regions(RExtractorTech.ALGORITHM_SQUARE_COUNTING,
+                                             {0: kdb.Region(kdb.Box(0, 0, 1000, 100))},
+                                             [(0, 50, 50, 'A'), (0, 950, 50, 'B')])
+    request.layers.CopyFrom(request_layers(sheet_resistance=sheet_resistance, kind=kind))
+    network, = extractor.extract(request).networks
+    assert [element.resistance for element in network.elements] == [pytest.approx(resistance, rel=1e-12, abs=0)]
+
+
+def test_klayout_algorithms_follow_the_conductor_kinds():
+    kinds = [kind for kind in RExtractionLayers.Conductor.Kind.values() if kind]
+    layers = RExtractionLayers()
+    for kind in kinds:
+        layers.conductors.add(kind=kind).layer.id = kind
+    tech = RExtractorTech()
+    r_extractor(ihp_sg13g2_tech()).klayout_options.populate(tech, layers)
+    wire = RExtractionLayers.Conductor.KIND_WIRE
+    assert {c.layer.id: c.algorithm for c in tech.conductors} == {
+        kind: RExtractorTech.ALGORITHM_SQUARE_COUNTING if kind == wire else RExtractorTech.ALGORITHM_TESSELATION
+        for kind in kinds}
+
+
+def test_request_schema_is_independent_of_klayout_settings():
+    check = run_python_script("""
+import sys
+import kpex_protobuf.kpex.request.pex_request_pb2
+assert 'kpex_protobuf.kpex.klayout.r_extractor_tech_pb2' not in sys.modules
+""")
+    assert check.returncode == 0, check.stderr
 
 
 @pytest.mark.parametrize('minimum_b', [0, DELAUNAY_B_MAX])
 def test_resistance_triangulation_bounds_and_disabled_limits(minimum_b: float):
     context = r_extractor(ihp_sg13g2_tech()).pex_context
-    request = RExtractor(context, delaunay_b=minimum_b, delaunay_amax=0, via_merge_distance=0) \
-        .prepare_r_extractor_tech_pb(RExtractorTech())
+    extractor = RExtractor(context, delaunay_b=minimum_b, delaunay_amax=0, via_merge_distance=0)
+    request = RExtractorTech()
+    extractor.klayout_options.populate(request, extractor.prepare_layers(RExtractionLayers()))
     assert {(c.triangulation_min_b, c.triangulation_max_area) for c in request.conductors} == {(minimum_b, 0.0)}
     assert {via.merge_distance for via in request.vias} == {0.0}
 
@@ -293,29 +430,27 @@ def test_lvs_layers_of_one_gds_pair_need_the_same_resistance_model():
     # KLayout joins each cut once per via of its layer, in parallel, so the cuts of mcon_con and mcon_vpp
     # (within MOM caps) had half their resistance (#930). It takes the first conductor of a layer and ignores
     # later ones. All bundled PDKs agree on each GDS pair, an implant on the GDS pair of a metal does not.
-    options = KLayoutResistanceOptions(RExtractorTech.ALGORITHM_TESSELATION, RExtractorTech.ALGORITHM_SQUARE_COUNTING,
-                                       0.5, 0.0, 0.0, False)
     info = TechInfo(sky130a_tech(), None)
     sources = [((67, 44), 'mcon_con'), ((67, 44), 'mcon_vpp'), ((67, 20), 'li_con'), ((67, 20), 'li_vpp')]
     def layer_id(layer: int, datatype: int) -> int:
         return 1000 * layer + datatype
 
-    tech = RExtractorTech()
-    options.populate(tech, resistance_materials(info, sources), layer_id)
-    assert [(c.layer.id, c.layer.lvs_layer_name) for c in tech.conductors] == [(67020, 'li_con')]
-    assert [(v.layer.id, v.layer.lvs_layer_name) for v in tech.vias] == [(67044, 'mcon_con')]
+    layers = RExtractionLayers()
+    resistance_materials(info, sources).populate(layers, layer_id)
+    assert [(c.layer.id, c.layer.lvs_layer_name) for c in layers.conductors] == [(67020, 'li_con')]
+    assert [(v.layer.id, v.layer.lvs_layer_name) for v in layers.vias] == [(67044, 'mcon_con')]
 
     info.computed_layer_info_by_name['li_vpp'].layer_info.purpose = tech_pb2.LayerInfo.PURPOSE_N_IMPLANT
     with pytest.raises(RExtractionTechError, match=r'li_vpp.*LVS layer li_con.*\(67, 20\)'):
-        options.populate(RExtractorTech(), resistance_materials(info, sources), layer_id)
+        resistance_materials(info, sources).populate(RExtractionLayers(), layer_id)
 
 
 @allure.parent_suite("Unit Tests")
 @allure.tag("R", "Tech")
-class RExtractorTechTest(unittest.TestCase):
+class RExtractionLayersTest(unittest.TestCase):
     def assert_unmodeled_layers_error(self, tech: tech_pb2.Technology, *layers: str):
         with self.assertRaises(RExtractionTechError) as cm:
-            r_extractor(tech).prepare_r_extractor_tech_pb(RExtractorTech())
+            r_extractor(tech).prepare_layers(RExtractionLayers())
         self.assertEqual("The tech info can't model these layers of the layout for the resistance extraction, "
                          "so their connections would be missing from the resistance network:\n" +
                          '\n'.join(f"  - {layer}" for layer in layers),
@@ -354,9 +489,11 @@ class RExtractorTechTest(unittest.TestCase):
             if layer.layer_info.name == 'metal1_n_mom':
                 layer.layer_info.purpose = tech_pb2.LayerInfo.PURPOSE_MIM_CAP
 
-        rex_tech = r_extractor(tech).prepare_r_extractor_tech_pb(RExtractorTech())
+        layers = r_extractor(tech).prepare_layers(RExtractionLayers())
 
-        self.assertEqual([0.11], [c.resistance for c in rex_tech.conductors if c.layer.lvs_layer_name == 'metal1_n_mom'])
+        self.assertEqual([(RExtractionLayers.Conductor.KIND_WIRE, 0.11)],
+                         [(c.kind, c.sheet_resistance_ohm_per_square) for c in layers.conductors
+                          if c.layer.lvs_layer_name == 'metal1_n_mom'])
 
     def test_layer_modeled_by_another_layer_of_its_gds_pair_is_no_error(self):
         # e.g. sky130A mcon_vpp (the vias within MOM caps), on the GDS pair of mcon_con:
@@ -369,17 +506,17 @@ class RExtractorTechTest(unittest.TestCase):
             if layer.metal_layer.contact_above.name == 'cont_poly_con':
                 layer.metal_layer.contact_above.name = 'renamed'
 
-        rex_tech = r_extractor(tech).prepare_r_extractor_tech_pb(RExtractorTech())
+        layers = r_extractor(tech).prepare_layers(RExtractionLayers())
 
-        self.assertIn('cont_nsd_con', [via.layer.lvs_layer_name for via in rex_tech.vias])
-        self.assertNotIn('cont_poly_con', [via.layer.lvs_layer_name for via in rex_tech.vias])
+        self.assertIn('cont_nsd_con', [via.layer.lvs_layer_name for via in layers.vias])
+        self.assertNotIn('cont_poly_con', [via.layer.lvs_layer_name for via in layers.vias])
 
     def test_inductor_pins_are_known(self):
         # IND.pin marks the ports of the inductors and joins them to their leads, a pin layer like Metal1.pin,
         # rather than an LVS layer the tech info doesn't know (#350)
         cell_name = 'inductor2_w2u_d15u48_1_turn'
         r_extractor(ihp_sg13g2_tech(), top_cell=cell_name, lvsdb_path=os.path.join(LVS_DIR, f"{cell_name}.lvsdb.gz")) \
-            .prepare_r_extractor_tech_pb(RExtractorTech())
+            .prepare_layers(RExtractionLayers())
 
 
 @allure.parent_suite("Unit Tests")
@@ -393,9 +530,9 @@ class RExtractorWellTest(unittest.TestCase):
             del tech.substrate.lvs_layer_names[:]
         if resistance is not None:
             tech.process_parasitics.resistance.layers.add(layer_name='PWell', resistance=resistance)
-        rex_tech = r_extractor(tech).prepare_r_extractor_tech_pb(RExtractorTech())
-        return sorted((c.layer.lvs_layer_name, c.resistance) for c in rex_tech.conductors
-                      if c.layer.canonical_layer_name == 'PWell')
+        layers = r_extractor(tech).prepare_layers(RExtractionLayers())
+        return sorted((c.layer.lvs_layer_name, c.sheet_resistance_ohm_per_square) for c in layers.conductors
+                      if c.layer.canonical_layer_name == 'PWell' and c.kind == RExtractionLayers.Conductor.KIND_WELL)
 
     def test_well_is_a_conductor(self):
         # NOTE: it was left out without a word, so the device terminals on it were ideally on their nets.

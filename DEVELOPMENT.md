@@ -1194,12 +1194,19 @@ resolved technology, determine the conductor sheets and the cuts that join them.
 Ω per square. Each contact or via specifies its lower and upper conductor and the resistance of one cut
 times its area in Ω·µm². An ideal implant endpoint has exactly zero resistance.
 
-Resolving these properties needs no KLayout bindings. The KLayout adapter assigns layer IDs and adds
-the solver settings to `RExtractorTech`. These settings select square counting or tessellation for wires
-and for substrate, wells and implants, control triangulation and via merging, and specify whether to
-simplify the network. The adapter adds one conductor or via per GDS pair, which stands for all LVS layers
-on it, as KLayout would join each cut once per via of its layer. LVS layers of one GDS pair with different
-resistance models are an error. Building the geometry and extracting the network still require KLayout.
+The resistance extraction request (`kpex.request.RExtractionRequest`) carries these properties as
+`RExtractionLayers`: one conductor or via per layer ID, standing for all LVS layers of its GDS pair,
+which must therefore resolve to the same properties. A conductor is a wire, a well, an implant or the
+substrate. The request names no extraction algorithm. Extraction rejects unknown kinds, repeated layer
+IDs or ones from 2²⁴ on, which it uses itself, vias without both conductors and resistances that are
+negative or not finite before any net is extracted.
+
+Resolving and checking these properties needs no KLayout bindings. A request prepared from an LVS
+database uses the layer indexes of its layout as layer IDs. The KLayout extraction translates the layers
+and its numerical settings to KLayout's `RExtractorTech`. These settings select square counting or
+tessellation for wires and for the other conductor kinds, control triangulation and via merging, and
+specify whether to simplify the network. Building the geometry and extracting the network still require
+KLayout.
 
 By default, `R` and `RC` choose the wire algorithm separately for each net and conductor layer.
 They use tessellation for sloping edges. Separate islands of that net on the layer share
