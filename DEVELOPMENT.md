@@ -630,6 +630,9 @@ solver before fitting coefficients.
 Before the netlist derives from the matrix, extraction saves it as `<cell>_FasterCap_Result.pb`,
 a `kpex.result.PEXResult` with `schema_version` 1, listed as `pex_result`. It has:
 - the native matrix, as collected, and its derivation `SURFACE_CHARGE`
+- what each conductor of the matrix is, in its order, a `kpex.result.SolverConductor`: its body, a net or
+  a floating body with its name, and which part of the body it is where capacitance accounting separates
+  parts: its accounting regions, its layer in a region with an exclusion of a layer pair, or the ground plane
 - the solver identity, arguments, return code, duration and `OMP_NUM_THREADS`
 - the physical scene, the files of the solver input (the list file first), the log and the report,
   each with its path relative to the result's directory and the SHA256 of its bytes
@@ -656,6 +659,9 @@ A result larger than the reader accepts in its encoding (see below) fails the ru
 
 The symmetrized matrix is not saved, as it derives from the native one. The scene pins the
 physical input; the layout, LVS database and technology are not recorded yet.
+The conductor map names the bodies as the scene does. A floating body is another body than a net
+of the same name, e.g. `neta` and the floating metal `neta`, whose conductor has a label of its own,
+e.g. `FLOATING:neta`.
 `kpex.common.pex_result.read_pex_result` rejects:
 - a file name without the suffix of an encoding, `.pb` or `.pb.json`
 - a file that is not a valid message of its encoding, or has fields that the schema lacks
@@ -664,6 +670,11 @@ physical input; the layout, LVS database and technology are not recorded yet.
 - a matrix that is not finite, square and in farads, of all conductors of the solver input,
   with one native label each
 - other conductors than the expected ones, listing the missing and unexpected ones
+- a conductor map that lacks a conductor of the matrix, has another, or another order
+- a conductor of an unknown body kind or of a body without name, with an empty or repeated accounting
+  region, or a layer outside accounting regions
+- two conductors that are the same part of a body, as regions are a set, or more than one ground plane,
+  or a ground plane in accounting regions or of a floating body
 - an artifact that is missing, a symlink, outside the result's directory, listed twice or changed
 - a matrix without the log or report it is collected from
 
