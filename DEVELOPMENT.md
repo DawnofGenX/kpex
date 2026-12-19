@@ -1051,8 +1051,8 @@ networks, without `KLayout`.
 
 #### Overlap patches
 
-Each polygon shields the polygons of the layers above it from those after it in stack
-order, where they overlap, whatever its net. For example, three plates 4 µm wide in Y:
+Where plates overlap, each one shields the plates below it from those above it, whatever
+its net. For example, three plates 4 µm wide in Y:
 `A` on `metal1` from 0 to 10 µm in X, `S` on `metal2` from 4 to 7 µm and `B` on `metal3`
 from 4 to 14 µm.
 
@@ -1126,9 +1126,11 @@ polygon and restores the original direction and position for reports and `RC` pl
 Another geometry implementation has to match these conventions, or show its differences
 on the fixtures and invariant tests:
 
-- The frame of a slanted edge rounds the vertices of its neighbors to the grid. Its
-  capacitances then change by up to about 4·10⁻⁴ relative under reflection or a
-  different decomposition of the neighbors. Translations and quarter turns stay exact
+- The frame of a slanted edge rounds the vertices of its neighbors to the grid, so a
+  reflection or a different decomposition of the neighbors can move their boundaries
+  by half a database unit. The relative change depends on the geometry and grows as
+  the visible area shrinks. On the layouts of the invariant tests, it reached about
+  4·10⁻⁴, while translations and quarter turns kept the capacitances to 10⁻¹⁴ relative
 - The search reaches one database unit beyond the halo. The fringe integral stops at the
   halo; the sidewall still couples one unit beyond it (#929)
 - The areas of an overlap and its clipped parts are `KLayout`'s integer areas, which
